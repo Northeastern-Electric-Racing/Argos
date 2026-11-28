@@ -321,15 +321,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!(task = "batching_loop", "task ended: {:?}", res);
     });
 
-    let recv = ZenohProcessor::new(
+    // spawn the zenoh processor, which connects in the background so the API is up while it waits for a router
+    let zenoh_conf = zenoh::Config::from_file(cli.zenoh_conf).expect("Could not find Zenoh conf");
+    let zenoh_fut = ZenohProcessor::new(
         siren_send_db,
         siren_send_socket,
         siren_recv_out,
         token.clone(),
-        cli.zenoh_conf,
+        zenoh_conf,
     )
-    .await;
-    task_tracker.spawn(recv.process_zenoh(pool.clone()));
+    .process_zenoh(pool.clone());
+    task_tracker.spawn(async move {
+        let res = tokio::spawn(zenoh_fut).await;
+        warn!(task = "zenoh_processor", "task ended: {:?}", res);
+    });
 
     let app = Router::new()
         .merge(
