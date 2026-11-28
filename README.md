@@ -56,7 +56,7 @@ Server protobuf generation is automatic. See below for client protobuf generatio
 ### Siren
 
 Siren is the Zenoh network that carries telemetry between the car, Scylla and Calypso. The Zenoh router and client configurations are in the siren-base folder.
-Note that the configuration is used in the docker compose file, but the configuration on the TPU is stored in [Odysseus.](https://github.com/Northeastern-Electric-Racing/Odysseus/tree/cb12fb3240d5fd58adfeae26262e158ad6dd889b/odysseus_tree/overlays/rootfs_overlay_tpu/etc/mosquitto)
+Note that the configuration is used in the docker compose file, but the configuration on the TPU is stored in [Odysseus.](https://github.com/Northeastern-Electric-Racing/Odysseus/tree/9bf60b88d37259a2fb9f13b8b142718867dff31e/odysseus_tree/overlays/rootfs_overlay_odyssey_common/etc/zenoh)
 
 ## CI
 
