@@ -8,7 +8,9 @@ use serde::Deserialize;
 use tokio::sync::mpsc;
 use tracing::info;
 
-use crate::{SirenSendable, error::ScyllaError, proto::command_data};
+use crate::{
+    SirenSendable, error::ScyllaError, proto::command_data, zenoh_processor::ZenohConnected,
+};
 
 /// the prefix for the calypso topic, so topic of cmd is this plus the key appended on
 pub const CALYPSO_BIDIR_CMD_PREFIX: &str = "Calypso/Bidir/Command/";
@@ -22,13 +24,22 @@ pub struct ConfigRequest {
 /// * `key` - The key of the configuration, as defined in the cangen YAML
 /// * `data_query` - The data of the configuration, a URI query list of data=<f32>.  If empty or too short, filled with cangen `YAMl` defaults
 /// * `send_siren` - The channel to the siren publisher used to send the data
+/// * `zenoh_connected` - Whether the siren publisher has a session, without which the car can't hear the command
 ///
 /// More info: This follows the specification of sending a `command_data` object over siren to topic `CALYPSO_BIDIR_CMD_PREFIX`/<key>
 pub async fn send_config_command(
     Path(key): Path<String>,
     Query(data_query): Query<ConfigRequest>,
     Extension(send_siren): Extension<mpsc::Sender<SirenSendable>>,
+    Extension(zenoh_connected): Extension<ZenohConnected>,
 ) -> Result<Json<String>, ScyllaError> {
+    if !zenoh_connected.is_connected() {
+        return Err(ScyllaError::HttpError(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "Not connected to Zenoh yet, so the car can't hear commands".to_string(),
+        ));
+    }
+
     info!(
         "Sending car config with key: {}, and values: {:?}",
         key, data_query.data
@@ -75,4 +86,54 @@ pub async fn authenticate_password(
         ));
     }
     Ok(Json::from("Successfully Authenticated".to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use axum::response::IntoResponse;
+
+    use super::*;
+
+    async fn send_fan_command(
+        send_siren: mpsc::Sender<SirenSendable>,
+        zenoh_connected: ZenohConnected,
+    ) -> Result<Json<String>, ScyllaError> {
+        send_config_command(
+            Path("fan".to_owned()),
+            Query(ConfigRequest { data: None }),
+            Extension(send_siren),
+            Extension(zenoh_connected),
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn commands_are_refused_before_zenoh_connects() {
+        let (send, mut recv) = mpsc::channel(1);
+
+        let res = send_fan_command(send, ZenohConnected::default()).await;
+
+        assert_eq!(
+            res.unwrap_err().into_response().status(),
+            StatusCode::SERVICE_UNAVAILABLE
+        );
+        assert!(
+            recv.try_recv().is_err(),
+            "queued a command the car can't hear"
+        );
+    }
+
+    #[tokio::test]
+    async fn commands_are_queued_once_zenoh_connects() {
+        let (send, mut recv) = mpsc::channel(1);
+        let connected = ZenohConnected::default();
+        connected.set(true);
+
+        let _ = send_fan_command(send, connected).await.unwrap();
+
+        assert_eq!(
+            recv.try_recv().unwrap().topic,
+            format!("{CALYPSO_BIDIR_CMD_PREFIX}fan")
+        );
+    }
 }
