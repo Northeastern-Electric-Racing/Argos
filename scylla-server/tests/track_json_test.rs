@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use scylla_server::{
     lap_timing::{GeoPoint, Lap, LineKind, TimingLine},
-    track_handler::RunLaps,
+    track_handler::{MeteredLap, RunLaps},
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -28,14 +28,26 @@ fn the_tracks_and_laps_messages_are_camel_case() {
         start_line: Some(start_line()),
         finish_line: None,
     };
-    let laps = [Lap {
+    let lap = Lap {
         start_ms: 1_712_345_678_901.25,
         end_ms: 1_712_345_751_005.5,
         duration_ms: 72_104.25,
-    }];
+    };
     let run_laps = RunLaps {
         run_id: 3,
-        laps: BTreeMap::from([(7, &laps[..])]),
+        laps: BTreeMap::from([(
+            7,
+            vec![
+                MeteredLap {
+                    lap,
+                    energy_wh: Some(14.5),
+                },
+                MeteredLap {
+                    lap,
+                    energy_wh: None,
+                },
+            ],
+        )]),
     };
 
     assert_eq!(
@@ -51,7 +63,10 @@ fn the_tracks_and_laps_messages_are_camel_case() {
         serde_json::to_value(&run_laps).unwrap(),
         json!({
             "runId": 3,
-            "laps": { "7": [{ "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25 }] }
+            "laps": { "7": [
+                { "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "energyWh": 14.5 },
+                { "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "energyWh": null }
+            ] }
         })
     );
 }

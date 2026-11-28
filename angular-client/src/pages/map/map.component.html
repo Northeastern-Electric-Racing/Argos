@@ -135,6 +135,7 @@
             <th [class]="lapClasses.header">#</th>
             <th [class]="lapClasses.header">Time</th>
             <th [class]="lapClasses.header">Δ best</th>
+            <th [class]="lapClasses.header">Energy</th>
           </tr>
         </thead>
         <tbody>
@@ -143,10 +144,12 @@
               <td [class]="lapClasses.cell">{{ lap.number }}</td>
               <td [class]="lapClasses.cell">{{ lap.time }}</td>
               <td [class]="lap.isBest ? lapClasses.cell : lapClasses.delta">{{ lap.deltaToBest }}</td>
+              <td [class]="lapClasses.cell">{{ lap.energy }}</td>
             </tr>
           }
         </tbody>
       </table>
+      <p class="mt-3 text-xs text-fg-label">Energy is the motor controller's, less regen; — where its data has a gap.</p>
     } @else if (!selectedTrack()) {
       <p class="text-xs text-fg-label">Select or create a track.</p>
     } @else if (!selectedTrack()?.startLine) {
