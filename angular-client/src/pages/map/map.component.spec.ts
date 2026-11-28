@@ -201,13 +201,13 @@ describe('MapComponent live trace and laps', () => {
     storage.setLiveLaps({ runId: 1, laps: { 7: [{ ...laps[0], energyWh: null }] } });
     fixture.detectChanges();
 
-    expect(cells('aside th')).toEqual(['#', 'Time', 'Δ best', 'Energy']);
-    expect(cells('aside td')).toEqual(['1', '01:12.50', '±00:00.00', '—']);
+    expect(cells('aside th')).toEqual(['#', 'Time', 'Energy', 'Δ best']);
+    expect(cells('aside td')).toEqual(['1', '01:12.50', '—', '±00:00.00']);
 
     storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
     fixture.detectChanges();
 
-    expect(cells('aside td').at(-1)).toBe('14.2 Wh');
+    expect(cells('aside td')[2]).toBe('14.2 Wh');
   });
 });
 
