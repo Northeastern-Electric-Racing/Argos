@@ -254,9 +254,10 @@ impl ZenohProcessor {
         let (save, Some(mut data)) = decode_msg(
             &mut self.rate_limiter,
             msg.key_expr().as_str(),
-            &mut msg.payload().reader(),
+            &msg.payload().to_bytes(),
             static_rate_limit,
             Instant::now(),
+            chrono::Utc::now(),
         ) else {
             return (false, None);
         };
@@ -305,14 +306,16 @@ impl ZenohProcessor {
 /// * `topic` - The message's key expression
 /// * `payload` - The message's protobuf payload
 /// * `static_rate_limit` - The static rate limit, if in static rate limiting mode
-/// * `now` - The time the message was received
+/// * `now` - The time the message was received, for rate limiting
+/// * `now_utc` - The system time the message was received, used when its own time is bad
 ///   returns the `ClientData` and whether it should be saved
 fn decode_msg(
     rate_limiter: &mut FxHashMap<String, Instant>,
     topic: &str,
-    payload: &mut dyn std::io::Read,
+    payload: &[u8],
     static_rate_limit: Option<Duration>,
     now: Instant,
+    now_utc: chrono::DateTime<chrono::Utc>,
 ) -> (bool, Option<ClientData>) {
     // ignore command messages, less confusing in logs than just failing to decode protobuf
     if topic.starts_with(CALYPSO_BIDIR_CMD_PREFIX) {
@@ -336,7 +339,7 @@ fn decode_msg(
     }
 
     // look at data after topic as if we dont have a topic the protobuf is useless anyways
-    let Ok(data) = serverdata::ServerData::parse_from_reader(payload) else {
+    let Ok(data) = serverdata::ServerData::parse_from_bytes(payload) else {
         warn!("Could not parse message payload:{:?}", topic);
         return (false, None);
     };
@@ -364,7 +367,7 @@ fn decode_msg(
     let unix_clean = if unix_time < YEAR_2000 {
         debug!("Timestamp before year 2000: {}", unix_time.to_string());
         // B
-        let sys_time = chrono::offset::Utc::now();
+        let sys_time = now_utc;
         if sys_time < YEAR_2000 {
             warn!("System has no good time, not saving message!");
             save = false;
@@ -388,12 +391,17 @@ fn decode_msg(
 
 #[cfg(test)]
 mod tests {
+    use chrono::{DateTime, TimeDelta, Utc};
+
     use super::*;
 
     const TOPIC: &str = "BMS/Status/Temp_Average";
     const LIMIT: Duration = Duration::from_millis(100);
     /// 2024-01-01T00:00:00Z
     const GOOD_TIME_US: u64 = 1_704_067_200_000_000;
+    /// 2025-06-01T00:00:00Z, the system time the tests receive messages at
+    const SYSTEM_TIME: DateTime<Utc> =
+        DateTime::from_timestamp_micros(1_748_736_000_000_000).unwrap();
 
     fn payload(time_us: u64) -> Vec<u8> {
         serverdata::ServerData {
@@ -406,34 +414,24 @@ mod tests {
         .unwrap()
     }
 
-    fn decode(
-        limiter: &mut FxHashMap<String, Instant>,
-        topic: &str,
-        time_us: u64,
-        static_rate_limit: Option<Duration>,
-        now: Instant,
-    ) -> (bool, Option<ClientData>) {
-        decode_msg(
-            limiter,
-            topic,
-            &mut payload(time_us).as_slice(),
-            static_rate_limit,
-            now,
-        )
+    fn time_us(time: DateTime<Utc>) -> u64 {
+        time.timestamp_micros().cast_unsigned()
     }
 
     #[test]
     fn decodes_a_datapoint_and_keeps_its_timestamp() {
-        let (save, data) = decode(
+        let (save, data) = decode_msg(
             &mut FxHashMap::default(),
             TOPIC,
-            GOOD_TIME_US,
+            &payload(GOOD_TIME_US),
             None,
             Instant::now(),
+            SYSTEM_TIME,
         );
 
         let data = data.expect("datapoint");
         assert!(save);
+        assert_eq!(data.run_id, -1);
         assert_eq!(data.name, TOPIC);
         assert_eq!(data.unit, "C");
         assert_eq!(data.values, vec![21.5, 22.0]);
@@ -448,12 +446,13 @@ mod tests {
         let mut limiter = FxHashMap::default();
         let topic = format!("{CALYPSO_BIDIR_CMD_PREFIX}set_mode");
 
-        let result = decode(
+        let result = decode_msg(
             &mut limiter,
             &topic,
-            GOOD_TIME_US,
+            &payload(GOOD_TIME_US),
             Some(LIMIT),
             Instant::now(),
+            SYSTEM_TIME,
         );
 
         assert!(matches!(result, (false, None)));
@@ -468,26 +467,57 @@ mod tests {
         let mut limiter = FxHashMap::default();
         let start = Instant::now();
         let mut at = |topic: &str, ms: u64| {
-            decode(
+            let (save, data) = decode_msg(
                 &mut limiter,
                 topic,
-                GOOD_TIME_US,
+                &payload(GOOD_TIME_US),
                 Some(LIMIT),
                 start + Duration::from_millis(ms),
-            )
-            .1
-            .is_some()
+                SYSTEM_TIME,
+            );
+            (save, data.map(|data| data.name))
         };
+        let passed = |topic: &str| (true, Some(topic.to_owned()));
 
-        assert!(at(TOPIC, 0), "first message of a data type passes");
-        assert!(!at(TOPIC, 60), "inside the limit is dropped");
-        assert!(
+        assert_eq!(
+            at(TOPIC, 0),
+            passed(TOPIC),
+            "first message of a data type passes"
+        );
+        assert_eq!(at(TOPIC, 60), (false, None), "inside the limit is dropped");
+        assert_eq!(
             at("VCU/CarState/speed", 60),
+            passed("VCU/CarState/speed"),
             "other data types are limited separately"
         );
         // the dropped message did not restart the window, so 110ms after the first one passes
-        assert!(at(TOPIC, 110), "past the limit passes");
-        assert!(!at(TOPIC, 150), "a passed message restarts the window");
+        assert_eq!(at(TOPIC, 110), passed(TOPIC), "past the limit passes");
+        assert_eq!(
+            at(TOPIC, 150),
+            (false, None),
+            "a passed message restarts the window"
+        );
+    }
+
+    #[test]
+    fn a_message_exactly_at_the_rate_limit_passes() {
+        let mut limiter = FxHashMap::default();
+        let start = Instant::now();
+        let mut at = |now: Instant| {
+            let (save, data) = decode_msg(
+                &mut limiter,
+                TOPIC,
+                &payload(GOOD_TIME_US),
+                Some(LIMIT),
+                now,
+                SYSTEM_TIME,
+            );
+            (save, data.is_some())
+        };
+
+        assert_eq!(at(start), (true, true));
+        assert_eq!(at(start + LIMIT - Duration::from_nanos(1)), (false, false));
+        assert_eq!(at(start + LIMIT), (true, true));
     }
 
     #[test]
@@ -495,39 +525,95 @@ mod tests {
         let mut limiter = FxHashMap::default();
         let now = Instant::now();
 
+        for _ in 0..2 {
+            let (save, data) = decode_msg(
+                &mut limiter,
+                TOPIC,
+                &payload(GOOD_TIME_US),
+                None,
+                now,
+                SYSTEM_TIME,
+            );
+            assert!(save);
+            assert_eq!(data.expect("datapoint").name, TOPIC);
+        }
         assert!(
-            decode(&mut limiter, TOPIC, GOOD_TIME_US, None, now)
-                .1
-                .is_some()
-        );
-        assert!(
-            decode(&mut limiter, TOPIC, GOOD_TIME_US, None, now)
-                .1
-                .is_some()
+            limiter.is_empty(),
+            "no rate-limit window outside static mode"
         );
     }
 
+    // YEAR_2000 is really 2000-07-08T00:09:26Z, so the cutoff is tested around it, not at 2000-01-01
+
     #[test]
-    fn timestamps_before_2000_are_replaced_with_system_time() {
-        // 1970 (an unset protobuf time) and 1999-12-31T23:59:59Z
-        for time_us in [0, 946_684_799_000_000] {
-            let before = chrono::Utc::now();
-            let (save, data) = decode(
+    fn timestamps_before_year_2000_are_replaced_with_system_time() {
+        // an unset protobuf time (1970) and the last microsecond before the cutoff
+        let just_before = YEAR_2000 - TimeDelta::microseconds(1);
+        for time_us in [0, time_us(just_before)] {
+            let (save, data) = decode_msg(
                 &mut FxHashMap::default(),
                 TOPIC,
-                time_us,
+                &payload(time_us),
                 None,
                 Instant::now(),
+                SYSTEM_TIME,
             );
-            let after = chrono::Utc::now();
 
-            let timestamp = data.expect("datapoint").timestamp;
             assert!(save);
-            assert!(
-                (before..=after).contains(&timestamp),
-                "{time_us}us became {timestamp}, not the system time"
+            assert_eq!(
+                data.expect("datapoint").timestamp,
+                SYSTEM_TIME,
+                "{time_us}us was not replaced with the system time"
             );
         }
+    }
+
+    #[test]
+    fn timestamps_from_year_2000_on_are_kept() {
+        for time in [YEAR_2000, YEAR_2000 + TimeDelta::microseconds(1)] {
+            let (save, data) = decode_msg(
+                &mut FxHashMap::default(),
+                TOPIC,
+                &payload(time_us(time)),
+                None,
+                Instant::now(),
+                SYSTEM_TIME,
+            );
+
+            assert!(save);
+            assert_eq!(data.expect("datapoint").timestamp, time);
+        }
+    }
+
+    #[test]
+    fn messages_are_not_saved_when_the_system_time_is_also_before_year_2000() {
+        let system_time = YEAR_2000 - TimeDelta::microseconds(1);
+        let (save, data) = decode_msg(
+            &mut FxHashMap::default(),
+            TOPIC,
+            &payload(0),
+            None,
+            Instant::now(),
+            system_time,
+        );
+
+        assert!(!save);
+        assert_eq!(data.expect("datapoint").timestamp, system_time);
+    }
+
+    #[test]
+    fn corrupted_timestamps_are_dropped() {
+        // past chrono's range; u64::MAX would cast to -1us and take the system-time fallback
+        let result = decode_msg(
+            &mut FxHashMap::default(),
+            TOPIC,
+            &payload(i64::MAX.cast_unsigned()),
+            None,
+            Instant::now(),
+            SYSTEM_TIME,
+        );
+
+        assert!(matches!(result, (false, None)));
     }
 
     #[test]
@@ -535,9 +621,10 @@ mod tests {
         let result = decode_msg(
             &mut FxHashMap::default(),
             TOPIC,
-            &mut [0xff_u8, 0xff].as_slice(),
+            &[0xff, 0xff],
             None,
             Instant::now(),
+            SYSTEM_TIME,
         );
 
         assert!(matches!(result, (false, None)));
