@@ -192,9 +192,10 @@ impl Subscriptions {
     ///
     /// Call it from the connect handler, which socketioxide runs only once it
     /// has accepted the socket, so its disconnect handler is sure to run and
-    /// uncount it. Does nothing if the socket was unregistered first, or
-    /// already applied a list sent before this handler ran (a socket whose
-    /// flag was lost keeps the topics it listed). The check and the join run
+    /// uncount it. Does nothing if the socket was unregistered first. If it
+    /// already applied a list sent before this handler ran, it keeps that list
+    /// (a socket whose flag was lost keeps the topics it listed) and logs the
+    /// same warning as a list that replaces `#`. The check and the join run
     /// under the socket's [`DeliveryHandle`] lock, which [`Self::unregister`]
     /// also takes, so they cannot interleave with it.
     pub fn start(&self, socket: &SocketRef, old_client: bool) {
@@ -206,7 +207,12 @@ impl Subscriptions {
             return;
         };
         let mut delivery = handle.lock();
-        if delivery.gone || delivery.seq != 0 {
+        if delivery.gone {
+            return;
+        }
+        if delivery.seq != 0 {
+            // its list started from empty, so set_subscriptions did not warn
+            warn_listed_without_flag(socket.id);
             return;
         }
         delivery.topics = std::iter::once(EVERY_TOPIC_ROOM.to_string()).collect();
@@ -258,10 +264,7 @@ impl Subscriptions {
             };
         }
         if *seq == 0 && current.contains(EVERY_TOPIC_ROOM) {
-            warn!(
-                "Socket {} sent {} without connecting with {}=1",
-                socket.id, SET_SUBSCRIPTIONS_EVENT, SUBSCRIPTIONS_QUERY_KEY
-            );
+            warn_listed_without_flag(socket.id);
         }
         let wanted = valid_topics(socket.id, list.topics);
         // An emit may target a room the socket is about to join, or skip one
@@ -338,6 +341,15 @@ impl Subscriptions {
     fn readers_mut(&self) -> RwLockWriteGuard<'_, FxHashMap<String, usize>> {
         self.readers.write().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// A socket that connected without the flag sent a list: its client sends
+/// topics, so its flag was lost on the way.
+fn warn_listed_without_flag(sid: Sid) {
+    warn!(
+        "Socket {} sent {} without connecting with {}=1",
+        sid, SET_SUBSCRIPTIONS_EVENT, SUBSCRIPTIONS_QUERY_KEY
+    );
 }
 
 fn remove_reader(readers: &mut FxHashMap<String, usize>, topic: &str) {
@@ -549,6 +561,54 @@ mod tests {
         }
     }
 
+    /// The warning for a list from a socket that connected without the flag.
+    const NO_FLAG_WARNING: &str = "sent set_subscriptions without connecting with subscriptions=1";
+
+    /// Warnings logged on this thread while the guard [`Self::capture`]
+    /// returns lives. A `#[tokio::test]` runtime runs its tasks on the test's
+    /// thread, so this sees the socket handlers' warnings too.
+    #[derive(Clone, Default)]
+    struct Warnings(Arc<Mutex<Vec<u8>>>);
+
+    impl Warnings {
+        fn capture() -> (Self, tracing::subscriber::DefaultGuard) {
+            let warnings = Self::default();
+            let subscriber = tracing_subscriber::fmt()
+                .with_writer(warnings.clone())
+                .with_max_level(tracing::Level::WARN)
+                .with_ansi(false)
+                .finish();
+            (warnings, tracing::subscriber::set_default(subscriber))
+        }
+
+        /// How many logged lines contain `text`.
+        fn count(&self, text: &str) -> usize {
+            String::from_utf8_lossy(&self.0.lock().unwrap())
+                .lines()
+                .filter(|line| line.contains(text))
+                .count()
+        }
+    }
+
+    impl std::io::Write for Warnings {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl tracing_subscriber::fmt::MakeWriter<'_> for Warnings {
+        type Writer = Self;
+
+        fn make_writer(&self) -> Self {
+            self.clone()
+        }
+    }
+
     fn subscriber_auth() -> serde_json::Value {
         json!({ SUBSCRIPTIONS_QUERY_KEY: 1 })
     }
@@ -622,21 +682,28 @@ mod tests {
     /// means the list still finds its handler.
     #[tokio::test]
     async fn list_sent_right_after_connecting_is_applied() {
+        let (warnings, _guard) = Warnings::capture();
         let srv = Server::with(SocketIo::builder(), Duration::from_millis(100));
-        let (tx, mut rx, _) = srv.connect_unstarted(subscriber_auth()).await;
+        let (tx, mut rx, sid) = srv.connect_unstarted(subscriber_auth()).await;
         let ack = send_set(&tx, &mut rx, 1, r#"["VCU/Speed"]"#).await;
         assert_eq!(ack, r#"30[{"count":1,"seq":1}]"#);
         assert_eq!(srv.rooms().await, ["VCU/Speed"]);
+        srv.wait_started(sid).await;
+        assert_eq!(warnings.count(NO_FLAG_WARNING), 0);
     }
 
     /// A client whose flag was lost and whose first list is applied before
-    /// its connect handler runs keeps that list: starting it adds no `#`.
+    /// its connect handler runs keeps that list: starting it adds no `#`, and
+    /// logs the warning its list did not.
     #[tokio::test]
     async fn list_applied_before_the_connect_handler_runs_is_kept() {
+        let (warnings, _guard) = Warnings::capture();
         let srv = Server::with(SocketIo::builder(), Duration::from_millis(100));
         let (tx, mut rx, sid) = srv.connect_unstarted(json!({})).await;
         send_set(&tx, &mut rx, 1, r#"["VCU/Speed"]"#).await;
+        assert_eq!(warnings.count(NO_FLAG_WARNING), 0);
         srv.wait_started(sid).await;
+        assert_eq!(warnings.count(NO_FLAG_WARNING), 1);
         srv.emit("BMS/Pack/SOC").await;
         srv.emit("VCU/Speed").await;
         assert_eq!(received_topics(&mut rx).await, ["VCU/Speed"]);
@@ -651,6 +718,7 @@ mod tests {
     /// list replaces `#` like any other room.
     #[tokio::test]
     async fn socket_without_flag_leaves_every_topic_on_its_first_list() {
+        let (warnings, _guard) = Warnings::capture();
         let srv = Server::new();
         let (tx, mut rx) = srv.connect_old().await;
         let (_peer_tx, mut peer_rx) = srv.connect_old().await;
@@ -658,6 +726,7 @@ mod tests {
             send_set(&tx, &mut rx, 1, r#"["VCU/Speed"]"#).await,
             r#"30[{"count":1,"seq":1}]"#
         );
+        assert_eq!(warnings.count(NO_FLAG_WARNING), 1);
         srv.emit("BMS/Pack/SOC").await;
         srv.emit("VCU/Speed").await;
         assert_eq!(received_topics(&mut rx).await, ["VCU/Speed"]);
