@@ -1,15 +1,15 @@
-use std::{path::PathBuf, sync::atomic::Ordering, time::Duration};
+use std::{sync::atomic::Ordering, time::Duration};
 
 use diesel_async::{AsyncPgConnection, pooled_connection::bb8::Pool};
 use protobuf::Message;
 use rustc_hash::FxHashMap;
 use tokio::{
-    sync::{broadcast, mpsc},
-    time::Instant,
+    sync::{broadcast, mpsc, oneshot},
+    time::{Instant, Interval},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{Level, debug, instrument, trace, warn};
-use zenoh::{bytes::ZBytes, qos::CongestionControl, sample::Sample};
+use tracing::{Level, debug, info, instrument, trace, warn};
+use zenoh::{Wait, bytes::ZBytes, qos::CongestionControl, sample::Sample};
 
 use crate::{
     RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable,
@@ -21,6 +21,9 @@ use super::ClientData;
 
 const YEAR_2000: chrono::DateTime<chrono::Utc> =
     chrono::DateTime::from_timestamp_millis(963_014_966_000).unwrap();
+
+/// How often the processor logs that it is alive
+const HEARTBEAT_PERIOD: Duration = Duration::from_secs(30);
 
 /// The chief processor of incoming siren data, this handles
 /// - zenoh session state
@@ -36,7 +39,7 @@ pub struct ZenohProcessor {
     cancel_token: CancellationToken,
     /// static rate limiter
     rate_limiter: FxHashMap<String, Instant>,
-    session: zenoh::Session,
+    config: zenoh::Config,
 }
 
 impl ZenohProcessor {
@@ -44,24 +47,17 @@ impl ZenohProcessor {
     /// * `db_channel` - The mpsc channel to send the database data to
     /// * `socket_channel` - The mpsc channel to send the socket data to
     /// * `cancel_token` - The token which indicates cancellation of the task
-    /// * `conf_path` - The zenoh conf path
+    /// * `config` - The zenoh conf, which `process_zenoh` opens its session with
     ///   Returns the instance which is then used in the `process_zenoh` loop
-    /// # Panics
-    /// Panics if zenoh conf invalid
     #[must_use]
-    pub async fn new(
+    pub fn new(
         db_channel: broadcast::Sender<ClientData>,
         socket_channel: broadcast::Sender<ClientData>,
         send_channel: mpsc::Receiver<SirenSendable>,
         cancel_token: CancellationToken,
-        conf_path: PathBuf,
+        config: zenoh::Config,
     ) -> Self {
         zenoh::init_log_from_env_or("info");
-
-        let session =
-            zenoh::open(zenoh::Config::from_file(conf_path).expect("Could not find Zenoh conf"))
-                .await
-                .expect("Invalid zenoh conf");
 
         ZenohProcessor {
             db_channel,
@@ -69,29 +65,78 @@ impl ZenohProcessor {
             send_channel,
             cancel_token,
             rate_limiter: FxHashMap::default(),
-            session,
+            config,
         }
     }
 
-    /// This handles the reception of zenoh messages, will not return
+    /// Opens the zenoh session, which waits until a router is reachable (forever, with siren-base's conf).
+    /// `zenoh::open` blocks its thread while it waits, so it gets a thread of its own: on a tokio worker it would
+    /// stall the runtime, and as a blocking task it would hold up shutdown.
+    /// Commands sent meanwhile are dropped, as the car can't hear them.
+    /// * `heartbeat` - ticks while waiting, to log that the processor is still waiting
+    ///   Returns the session, or `None` if cancelled first
+    /// # Panics
+    /// Panics if the zenoh conf is invalid
+    async fn open_session(&mut self, heartbeat: &mut Interval) -> Option<zenoh::Session> {
+        let config = self.config.clone();
+        let (send, mut opened) = oneshot::channel();
+        std::thread::Builder::new()
+            .name("zenoh-open".to_owned())
+            .spawn(move || {
+                // the receiver is gone if the processor was cancelled meanwhile, so the session is dropped
+                let _ = send.send(zenoh::open(config).wait());
+            })
+            .expect("Could not spawn the Zenoh open thread");
+
+        loop {
+            tokio::select! {
+                () = self.cancel_token.cancelled() => return None,
+                res = &mut opened => {
+                    let session = res
+                        .expect("Zenoh open thread ended without a session")
+                        .expect("Invalid zenoh conf");
+                    info!(task = "zenoh_processor", "Zenoh session open");
+                    return Some(session);
+                },
+                // the car can't hear commands yet, and holding them would send stale ones once connected
+                Some(cmd) = self.send_channel.recv() => warn!("No Zenoh session yet, dropping command {}", cmd.topic),
+                _ = heartbeat.tick() => info!(task = "zenoh_processor", "heartbeat: waiting for a Zenoh router"),
+            }
+        }
+    }
+
+    /// This handles the reception of zenoh messages, returning once cancelled.
+    /// It connects first, which may take forever, so nothing should wait on it.
     /// * `pool` - The database pool, used to create the initial run
     /// # Panics
-    /// Panics if subscription call fails
+    /// Panics if the zenoh conf is invalid or the subscription call fails
     pub async fn process_zenoh(mut self, pool: Pool<AsyncPgConnection>) {
+        info!(task = "zenoh_processor", "starting");
+        let mut heartbeat = tokio::time::interval(HEARTBEAT_PERIOD);
+
+        let Some(session) = self.open_session(&mut heartbeat).await else {
+            debug!("Shutting down Zenoh processor before it connected!");
+            return;
+        };
+
         debug!("Subscribing to siren");
-        let subscriber = self
-            .session
+        let subscriber = session
             .declare_subscriber("**")
             .await
             .expect("Could not subscribe to Zenoh");
 
+        let mut iter_count: u64 = 0;
+        let mut msgs_since_hb: u64 = 0;
+
         loop {
+            iter_count = iter_count.wrapping_add(1);
             tokio::select! {
                 () = self.cancel_token.cancelled() => {
                     debug!("Shutting down Zenoh processor!");
                     break;
                 },
                 Ok(msg_raw) = subscriber.recv_async() =>  {
+                        msgs_since_hb = msgs_since_hb.wrapping_add(1);
                         trace!("Received zenoh message: {:?}", msg_raw);
                         // parse the message into the data and the node name it falls under
                         let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
@@ -105,7 +150,7 @@ impl ZenohProcessor {
                 Some(res) = self.send_channel.recv() => {
                     let (data, ref mut topic) = Self::convert_to_zenoh(res);
                     trace!("Sending zenoh message {}", topic);
-                    if let Err(err)= self.session.put(topic, data)
+                    if let Err(err)= session.put(topic, data)
                         .encoding(zenoh::bytes::Encoding::APPLICATION_PROTOBUF)
                         // commands must not be silently dropped under congestion;
                         // zenoh defaults pushes to CongestionControl::Drop
@@ -113,7 +158,18 @@ impl ZenohProcessor {
                         .await {
                         warn!("Error sending zenoh message: {}", err);
                     }
-                }
+                },
+                _ = heartbeat.tick() => {
+                    info!(
+                        task = "zenoh_processor",
+                        iter = iter_count,
+                        db_channel_len = self.db_channel.len(),
+                        socket_channel_len = self.socket_channel.len(),
+                        msgs_in_window = msgs_since_hb,
+                        "heartbeat"
+                    );
+                    msgs_since_hb = 0;
+                },
             }
         }
     }
