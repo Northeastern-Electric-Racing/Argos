@@ -94,10 +94,18 @@ pub struct SubscribesTopics(pub bool);
 impl<A: Adapter> FromConnectParts<A> for SubscribesTopics {
     type Error = Infallible;
 
-    fn from_connect_parts(s: &Arc<Socket<A>>, _: &Option<Value>) -> Result<Self, Infallible> {
-        Ok(SubscribesTopics(subscribes_topics(
-            s.req_parts().uri.query(),
-        )))
+    fn from_connect_parts(
+        s: &Arc<Socket<A>>,
+        #[cfg_attr(not(test), expect(unused_variables))] auth: &Option<Value>,
+    ) -> Result<Self, Infallible> {
+        let subscribes = subscribes_topics(s.req_parts().uri.query());
+        // dummy test sockets have no query string, so tests send the flag in the auth payload
+        #[cfg(test)]
+        let subscribes = subscribes || {
+            let Ok(TryData(auth)) = TryData::<serde_json::Value>::from_connect_parts(s, auth);
+            auth.is_ok_and(|auth| auth.get(SUBSCRIPTIONS_QUERY_KEY) == Some(&1.into()))
+        };
+        Ok(SubscribesTopics(subscribes))
     }
 }
 
@@ -143,6 +151,12 @@ pub struct Subscriptions {
     /// Rooms with at least one socket, and how many each has. Read by every
     /// emit to pick its rooms; written briefly to update counts.
     readers: RwLock<FxHashMap<String, usize>>,
+    /// Test hook: how long the connect handler waits before it starts a socket.
+    #[cfg(test)]
+    start_delay: std::time::Duration,
+    /// Test hook: sockets whose connect handler has called [`Self::start`].
+    #[cfg(test)]
+    started: tokio::sync::watch::Sender<FxHashSet<Sid>>,
 }
 
 impl Subscriptions {
@@ -384,6 +398,18 @@ fn valid_topics(sid: Sid, topics: Vec<String>) -> FxHashSet<String> {
 
 #[cfg(test)]
 impl Subscriptions {
+    /// Run by the connect handler before [`Self::start`].
+    pub(crate) async fn before_start(&self) {
+        tokio::time::sleep(self.start_delay).await;
+    }
+
+    /// Run by the connect handler after [`Self::start`].
+    pub(crate) fn after_start(&self, sid: Sid) {
+        self.started.send_modify(|started| {
+            started.insert(sid);
+        });
+    }
+
     /// Sockets in [`EVERY_TOPIC_ROOM`], and each read topic's socket count, sorted.
     fn reader_counts(&self) -> (usize, Vec<(String, usize)>) {
         let readers = self.readers();
@@ -410,10 +436,8 @@ mod tests {
     use super::*;
     use engineioxide::Packet;
     use serde_json::json;
-    use socketioxide::handler::ConnectHandler;
     use std::time::Duration;
     use tokio::sync::mpsc::{Receiver, Sender};
-    use tokio::sync::watch;
 
     fn client_data(name: &str) -> ClientData {
         ClientData {
@@ -444,8 +468,6 @@ mod tests {
     struct Server {
         io: SocketIo,
         subs: Arc<Subscriptions>,
-        /// Sockets whose connect handler has called `start`.
-        started: watch::Sender<FxHashSet<Sid>>,
     }
 
     impl Server {
@@ -453,42 +475,19 @@ mod tests {
             Self::with(SocketIo::builder(), Duration::ZERO)
         }
 
-        /// Registers sockets the way `socket_handler_with_metadata` does: in
-        /// connect middleware, which attaches the disconnect handler and
-        /// registers, and a connect handler that takes `handler_delay`, then
-        /// starts the socket. Dummy sockets carry no query string, so the flag
-        /// comes in the auth payload, `{"subscriptions": 1}`.
+        /// Attaches the namespace's handlers with the same `attach_namespace` as
+        /// `socket_handler_with_metadata`; its connect handler takes
+        /// `handler_delay` before it starts the socket. Dummy sockets carry no
+        /// query string, so the flag comes in the auth payload,
+        /// `{"subscriptions": 1}`.
         fn with(builder: socketioxide::SocketIoBuilder, handler_delay: Duration) -> Self {
             let (_svc, io) = builder.build_svc();
-            let subs = Arc::new(Subscriptions::default());
-            let (started, _) = watch::channel(FxHashSet::default());
-            let mw_subs = subs.clone();
-            let register = move |socket: SocketRef| {
-                let subs = mw_subs.clone();
-                async move {
-                    let gone_subs = subs.clone();
-                    socket.on_disconnect(async move |socket: SocketRef| {
-                        gone_subs.unregister(&socket);
-                    });
-                    subs.register(&socket);
-                    Ok::<(), Infallible>(())
-                }
-            };
-            let start_subs = subs.clone();
-            let start_started = started.clone();
-            let start =
-                async move |socket: SocketRef, TryData(auth): TryData<serde_json::Value>| {
-                    tokio::time::sleep(handler_delay).await;
-                    let flag = auth
-                        .ok()
-                        .and_then(|auth| auth.get(SUBSCRIPTIONS_QUERY_KEY).cloned());
-                    start_subs.start(&socket, flag != Some(json!(1)));
-                    start_started.send_modify(|started| {
-                        started.insert(socket.id);
-                    });
-                };
-            io.ns("/", start.with(register));
-            Server { io, subs, started }
+            let subs = Arc::new(Subscriptions {
+                start_delay: handler_delay,
+                ..Subscriptions::default()
+            });
+            crate::socket_handler::attach_namespace(&io, subs.clone(), Arc::default());
+            Server { io, subs }
         }
 
         /// Connects and returns once the connection is acked, with the
@@ -513,7 +512,7 @@ mod tests {
 
         /// Waits until the socket's connect handler has called `start`.
         async fn wait_started(&self, sid: Sid) {
-            let mut started = self.started.subscribe();
+            let mut started = self.subs.started.subscribe();
             tokio::time::timeout(
                 Duration::from_secs(1),
                 started.wait_for(|started| started.contains(&sid)),

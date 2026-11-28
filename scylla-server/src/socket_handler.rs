@@ -153,62 +153,12 @@ pub async fn socket_handler_with_metadata(
     // END METADATA
 
     // BEGIN rules
-    // socket_map must not be written outside of these closures.
-    // a map of client_ids to their respective socket IDs for identifying where notifications go
+    // a map of client_ids to their respective socket IDs for identifying where notifications go;
+    // written only by the handlers attach_namespace attaches
     let client_socket_map: Arc<RwLock<FxHashMap<String, Sid>>> =
         Arc::new(RwLock::new(FxHashMap::default()));
-    let writable_socket_map = client_socket_map.clone();
     let subscriptions = Arc::new(Subscriptions::default());
-    // `data`: every topic, or only the topics of the socket's `set_subscriptions` lists. Registered
-    // in connect middleware, which socketioxide awaits before it acks the connection, so a list the
-    // client sends as soon as it is acked finds its handler. Counted only from the connect handler:
-    // socketioxide accepts the socket after middleware returns, and drops one whose transport
-    // closes before that without running its disconnect handler.
-    let mw_subscriptions = subscriptions.clone();
-    let register_subscriptions =
-        move |socket: SocketRef, SocketClientId(client_id): SocketClientId| {
-            let subscriptions = mw_subscriptions.clone();
-            let socket_map = writable_socket_map.clone();
-            async move {
-                // Attached before the socket is mapped or started, so once it is accepted, whenever it
-                // drops, both are undone, even before its connect handler has run.
-                let gone_subscriptions = subscriptions.clone();
-                let gone_socket_map = socket_map.clone();
-                let gone_client_id = client_id.clone();
-                socket.on_disconnect(async move |socket: SocketRef| {
-                    gone_subscriptions.unregister(&socket);
-                    if !gone_client_id.is_empty() {
-                        unmap_if_current(
-                            &mut *gone_socket_map.write().await,
-                            &gone_client_id,
-                            socket.id,
-                        );
-                    }
-                });
-                if !client_id.is_empty() {
-                    debug!(
-                        "Establishing client connection with {} on socket_id {}",
-                        client_id, socket.id
-                    );
-                    socket_map.write().await.insert(client_id, socket.id);
-                }
-                subscriptions.register(&socket);
-                Ok::<(), Infallible>(())
-            }
-        };
-    let start_subscriptions = subscriptions.clone();
-    io.ns(
-        "/",
-        (async move |socket: SocketRef,
-                     SubscribesTopics(subscribes): SubscribesTopics,
-                     SocketClientId(client_id): SocketClientId| {
-            if client_id.is_empty() {
-                warn!("Could not extract clientId query parameter, client unauthenticated");
-            }
-            start_subscriptions.start(&socket, !subscribes);
-        })
-        .with(register_subscriptions),
-    );
+    attach_namespace(&io, subscriptions.clone(), client_socket_map.clone());
 
     let mut msg_cnt = 0u64;
     let mut last_instant = tokio::time::Instant::now();
@@ -332,6 +282,69 @@ pub async fn socket_handler_with_metadata(
             }
         }
     }
+}
+
+/// Attaches the `/` namespace's connect middleware and connect handler: each socket's `clientId`
+/// is mapped to it in `client_socket_map`, and its `data` delivery goes through `subscriptions`.
+///
+/// `set_subscriptions` is registered in connect middleware, which socketioxide awaits before it
+/// acks the connection, so a list the client sends as soon as it is acked finds its handler. The
+/// socket is counted only from the connect handler: socketioxide accepts the socket after
+/// middleware returns, and drops one whose transport closes before that without running its
+/// disconnect handler.
+pub(crate) fn attach_namespace(
+    io: &SocketIo,
+    subscriptions: Arc<Subscriptions>,
+    client_socket_map: Arc<RwLock<FxHashMap<String, Sid>>>,
+) {
+    let mw_subscriptions = subscriptions.clone();
+    let register_subscriptions =
+        move |socket: SocketRef, SocketClientId(client_id): SocketClientId| {
+            let subscriptions = mw_subscriptions.clone();
+            let socket_map = client_socket_map.clone();
+            async move {
+                // Attached before the socket is mapped or started, so once it is accepted, whenever it
+                // drops, both are undone, even before its connect handler has run.
+                let gone_subscriptions = subscriptions.clone();
+                let gone_socket_map = socket_map.clone();
+                let gone_client_id = client_id.clone();
+                socket.on_disconnect(async move |socket: SocketRef| {
+                    gone_subscriptions.unregister(&socket);
+                    if !gone_client_id.is_empty() {
+                        unmap_if_current(
+                            &mut *gone_socket_map.write().await,
+                            &gone_client_id,
+                            socket.id,
+                        );
+                    }
+                });
+                if !client_id.is_empty() {
+                    debug!(
+                        "Establishing client connection with {} on socket_id {}",
+                        client_id, socket.id
+                    );
+                    socket_map.write().await.insert(client_id, socket.id);
+                }
+                subscriptions.register(&socket);
+                Ok::<(), Infallible>(())
+            }
+        };
+    io.ns(
+        "/",
+        (async move |socket: SocketRef,
+                     SubscribesTopics(subscribes): SubscribesTopics,
+                     SocketClientId(client_id): SocketClientId| {
+            if client_id.is_empty() {
+                warn!("Could not extract clientId query parameter, client unauthenticated");
+            }
+            #[cfg(test)]
+            subscriptions.before_start().await;
+            subscriptions.start(&socket, !subscribes);
+            #[cfg(test)]
+            subscriptions.after_start(socket.id);
+        })
+        .with(register_subscriptions),
+    );
 }
 
 /// Removes `client_id` from the client map if it still maps to `sid`: a reconnect with the same
