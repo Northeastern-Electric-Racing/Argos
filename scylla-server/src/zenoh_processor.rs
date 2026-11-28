@@ -1,14 +1,20 @@
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
 
 use diesel_async::{AsyncPgConnection, pooled_connection::bb8::Pool};
 use protobuf::Message;
 use rustc_hash::FxHashMap;
 use tokio::{
     sync::{broadcast, mpsc, oneshot},
-    time::{Instant, Interval},
+    time::{Instant, Interval, interval_at},
 };
 use tokio_util::sync::CancellationToken;
-use tracing::{Level, debug, info, instrument, trace, warn};
+use tracing::{Level, debug, error, info, instrument, trace, warn};
 use zenoh::{Wait, bytes::ZBytes, qos::CongestionControl, sample::Sample};
 
 use crate::{
@@ -25,6 +31,21 @@ const YEAR_2000: chrono::DateTime<chrono::Utc> =
 /// How often the processor logs that it is alive
 const HEARTBEAT_PERIOD: Duration = Duration::from_secs(30);
 
+/// Whether the zenoh processor has a session, so the car can hear commands sent to it
+#[derive(Clone, Default, Debug)]
+pub struct ZenohConnected(Arc<AtomicBool>);
+
+impl ZenohConnected {
+    #[must_use]
+    pub fn is_connected(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, connected: bool) {
+        self.0.store(connected, Ordering::Relaxed);
+    }
+}
+
 /// The chief processor of incoming siren data, this handles
 /// - zenoh session state
 /// - reception via siren and subsequent parsing
@@ -40,6 +61,7 @@ pub struct ZenohProcessor {
     /// static rate limiter
     rate_limiter: FxHashMap<String, Instant>,
     config: zenoh::Config,
+    connected: ZenohConnected,
 }
 
 impl ZenohProcessor {
@@ -66,18 +88,26 @@ impl ZenohProcessor {
             cancel_token,
             rate_limiter: FxHashMap::default(),
             config,
+            connected: ZenohConnected::default(),
         }
+    }
+
+    /// Whether this processor has a session yet, for those sending it commands
+    #[must_use]
+    pub fn connected(&self) -> ZenohConnected {
+        self.connected.clone()
     }
 
     /// Opens the zenoh session, which waits until a router is reachable (forever, with siren-base's conf).
     /// `zenoh::open` blocks its thread while it waits, so it gets a thread of its own: on a tokio worker it would
     /// stall the runtime, and as a blocking task it would hold up shutdown.
-    /// Commands sent meanwhile are dropped, as the car can't hear them.
+    /// The command API refuses commands meanwhile, as the car can't hear them; any that slip in are dropped.
     /// * `heartbeat` - ticks while waiting, to log that the processor is still waiting
     ///   Returns the session, or `None` if cancelled first
-    /// # Panics
-    /// Panics if the zenoh conf is invalid
-    async fn open_session(&mut self, heartbeat: &mut Interval) -> Option<zenoh::Session> {
+    async fn open_session(
+        &mut self,
+        heartbeat: &mut Interval,
+    ) -> Result<Option<zenoh::Session>, zenoh::Error> {
         let config = self.config.clone();
         let (send, mut opened) = oneshot::channel();
         std::thread::Builder::new()
@@ -90,13 +120,11 @@ impl ZenohProcessor {
 
         loop {
             tokio::select! {
-                () = self.cancel_token.cancelled() => return None,
+                () = self.cancel_token.cancelled() => return Ok(None),
                 res = &mut opened => {
-                    let session = res
-                        .expect("Zenoh open thread ended without a session")
-                        .expect("Invalid zenoh conf");
+                    let session = res.map_err(|_| "Zenoh open thread ended without a session")??;
                     info!(task = "zenoh_processor", "Zenoh session open");
-                    return Some(session);
+                    return Ok(Some(session));
                 },
                 // the car can't hear commands yet, and holding them would send stale ones once connected
                 Some(cmd) = self.send_channel.recv() => warn!("No Zenoh session yet, dropping command {}", cmd.topic),
@@ -108,16 +136,32 @@ impl ZenohProcessor {
     /// This handles the reception of zenoh messages, returning once cancelled.
     /// It connects first, which may take forever, so nothing should wait on it.
     /// * `pool` - The database pool, used to create the initial run
+    ///   Returns an error if the session could not be opened (an invalid conf, or a router it gave up on)
     /// # Panics
-    /// Panics if the zenoh conf is invalid or the subscription call fails
-    pub async fn process_zenoh(mut self, pool: Pool<AsyncPgConnection>) {
+    /// Panics if the subscription call fails
+    pub async fn process_zenoh(
+        mut self,
+        pool: Pool<AsyncPgConnection>,
+    ) -> Result<(), zenoh::Error> {
         info!(task = "zenoh_processor", "starting");
-        let mut heartbeat = tokio::time::interval(HEARTBEAT_PERIOD);
+        // the first tick waits a period, so the processor doesn't report waiting before it has
+        let mut heartbeat = interval_at(Instant::now() + HEARTBEAT_PERIOD, HEARTBEAT_PERIOD);
 
-        let Some(session) = self.open_session(&mut heartbeat).await else {
-            debug!("Shutting down Zenoh processor before it connected!");
-            return;
+        let session = match self.open_session(&mut heartbeat).await {
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                debug!("Shutting down Zenoh processor before it connected!");
+                return Ok(());
+            }
+            Err(err) => {
+                error!(
+                    task = "zenoh_processor",
+                    "Could not open a Zenoh session: {}", err
+                );
+                return Err(err);
+            }
         };
+        self.connected.set(true);
 
         debug!("Subscribing to siren");
         let subscriber = session
@@ -172,6 +216,8 @@ impl ZenohProcessor {
                 },
             }
         }
+        self.connected.set(false);
+        Ok(())
     }
 
     /// Parse the message, labeling it with the current run (creating the first run if needed)
