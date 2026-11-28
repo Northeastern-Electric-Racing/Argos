@@ -23,11 +23,11 @@
 //!
 //! Each `set_subscriptions` list carries a number, `seq`, that the client
 //! raises with every list. socketioxide runs each event in its own task, so
-//! lists sent close together can be handled out of order; the server applies
-//! a list only if its number is higher than the last one applied to that
-//! socket (0 at connect), and drops older ones. A client can so change its
-//! topics as often as it likes and the socket always ends up on its latest
-//! list.
+//! lists sent close together can be handled out of order; scylla-server
+//! applies a list only if its number is higher than the last one applied to
+//! that socket (0 at connect), and drops older ones. A client can so change
+//! its topics as often as it likes and the socket always ends up on its
+//! latest list.
 //!
 //! socketioxide creates a room on its first join and removes it on its last
 //! leave (or disconnect), so a topic room exists only while a socket reads the

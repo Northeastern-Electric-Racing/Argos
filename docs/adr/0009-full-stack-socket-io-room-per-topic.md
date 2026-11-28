@@ -4,9 +4,9 @@ scylla-server sends the live `data` event for a topic only to clients that asked
 
 ## Considered Options
 
-- Keep broadcasting every topic to every client. Rejected: each client gets every topic (about 900 of them under the simulator) and drops most of them, and scylla serializes every message even when no screen shows it.
+- Keep broadcasting every topic to every client. Rejected: each client gets every topic (about 900 of them under the Calypso simulator) and drops most of them, and scylla serializes every message even when no screen shows it.
 - A per-socket topic index in scylla, emitting to each interested socket. Rejected: it rebuilds the membership bookkeeping socketioxide's rooms already do.
-- Browsers subscribe to the MQTT broker directly, or through a NATS side-car. Rejected: live data would lose the runId that scylla stamps on it, the socket would still be needed for metadata, history and rules, and exposing the broker to browsers needs authentication and ACLs first.
+- Browsers subscribe to Siren directly, or through a NATS side-car. Rejected: live data would lose the runId that scylla stamps on it, the socket would still be needed for metadata, history and rules, and exposing Siren to browsers needs authentication and ACLs first.
 - One room per topic, with the every-topic room as the default (chosen).
 
 ## Why this shape
