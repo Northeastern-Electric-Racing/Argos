@@ -35,10 +35,11 @@
     </div>
   } @else {
     <div class="mb-5">
-      <typography variant="large-header" content="Car Commands" />
+      <!-- Takes focus after Authenticate, so it never drops to the body. -->
+      <h1 #heading tabindex="-1" [class]="headingClass">Car Commands</h1>
     </div>
 
-    <div #commands class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+    <div class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
       @for (command of carCommandTopics(); track command.title) {
         <command-card [command]="command" (sendCommand)="confirmSendCommand($event.title, $event.value)" />
       }
