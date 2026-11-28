@@ -34,12 +34,11 @@
       </info-background>
     </div>
   } @else {
-    <div #commandsHeader class="mb-5 flex items-center justify-between">
+    <div class="mb-5">
       <typography variant="large-header" content="Car Commands" />
-      <argos-button label="Update Videos" [onClick]="onUpdateVideosPressed" />
     </div>
 
-    <div class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
+    <div #commands class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">
       @for (command of carCommandTopics(); track command.title) {
         <command-card [command]="command" (sendCommand)="confirmSendCommand($event.title, $event.value)" />
       }

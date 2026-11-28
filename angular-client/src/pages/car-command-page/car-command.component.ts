@@ -24,7 +24,6 @@ import {
   toggleUpload
 } from 'src/api/car-command.api';
 import { getAllDatatypes } from 'src/api/datatype.api';
-import { updateVideos } from 'src/api/video.api';
 import APIService from 'src/services/api.service';
 import { DataType, ScyllaSettings } from 'src/utils/types.utils';
 import { groupCarCommands } from 'src/utils/topic.utils';
@@ -65,7 +64,7 @@ export default class CarCommandComponent implements OnInit {
   private confirmationService = inject(ConfirmService);
   private destroyRef = inject(DestroyRef);
   private focusAfterRender = injectFocusAfterRender();
-  private commandsHeader = viewChild<ElementRef<HTMLElement>>('commandsHeader');
+  private commands = viewChild<ElementRef<HTMLElement>>('commands');
 
   private dataTypesResponse = this.serverService.query<DataType[]>(getAllDatatypes);
   private allDataTypes = toSignal(this.dataTypesResponse.data, { initialValue: [] as DataType[] });
@@ -148,24 +147,12 @@ export default class CarCommandComponent implements OnInit {
   };
 
   /**
-   * The password form leaves with the Authenticate button; focus goes to the commands' first control, not <body>,
-   * with a ring only after a keyboard Authenticate.
+   * The password form leaves with the Authenticate button; focus goes to the first command's value field, not
+   * <body>, with a ring only after a keyboard Authenticate.
    */
   private focusCommands() {
-    this.focusAfterRender(() => this.commandsHeader()?.nativeElement.querySelector('button'));
+    this.focusAfterRender(() => this.commands()?.nativeElement.querySelector<HTMLElement>('input, button'));
   }
-
-  onUpdateVideosPressed = () => {
-    const updateVideoQueryResponse = this.serverService.query(() => updateVideos(), { invalidates: ['videos'] });
-    this.toastService.add({
-      severity: 'success',
-      summary: 'Update Videos',
-      detail: 'A request was made for scylla to update its videos, this may take a minute, please refresh in a moment'
-    });
-    updateVideoQueryResponse.error.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((error) => {
-      if (error) this.toastService.add({ severity: 'error', summary: 'Error', detail: error.message });
-    });
-  };
 
   confirmSaveSettings = () => {
     this.confirmationService.confirm({

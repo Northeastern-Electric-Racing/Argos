@@ -79,6 +79,19 @@ describe('CarCommandComponent', () => {
     expect(el().contains(document.activeElement)).toBe(true);
   });
 
+  it('offers no Update Videos button and never asks Scylla to update its videos', async () => {
+    await authenticate('secret');
+
+    expect(button('Update Videos', el())).toBeUndefined();
+    expect(calls('/videos/update')).toHaveLength(0);
+  });
+
+  it("moves focus to the first command's value field after authenticating", async () => {
+    await authenticate('secret');
+
+    expect(document.activeElement).toBe(el().querySelector('command-row input'));
+  });
+
   it('shows no ring on the moved focus after a mouse Authenticate, even after a failed keyboard try', async () => {
     const focus = vi.spyOn(HTMLElement.prototype, 'focus');
     // a failed keyboard try first: focus-visible must not carry over to the mouse retry

@@ -32,7 +32,7 @@ The base docker compose (`compose.yml`) contains some important features to note
 
 #### Running multiple dev stacks side-by-side
 
-Every published host port in the dev compose files reads from an env var with today's value as the default: `ODYSSEY_DB_PORT` (5432), `ARGOS_DB_PORT` (5433), `SCYLLA_HOST_PORT` (8000), `CLIENT_HOST_PORT` (80), `SIREN_MQTT_PORT` (1883), `SIREN_WS_PORT` (9002), `GRAFANA_HOST_PORT` (3000). With no env vars set, behavior is byte-identical to before.
+Every published host port in the dev compose files reads from an env var with today's value as the default: `ODYSSEY_DB_PORT` (5432), `ARGOS_DB_PORT` (5433), `SCYLLA_HOST_PORT` (8000), `CLIENT_HOST_PORT` (80), `GRAFANA_HOST_PORT` (3000). With no env vars set, behavior is byte-identical to before.
 
 The Zenoh router (`siren-base/compose.zenohd.yml`) publishes 7447/tcp and 7446/udp as fixed ports, so stacks using it cannot yet be offset and will collide if run side-by-side.
 
@@ -47,8 +47,7 @@ To run a second dev stack alongside the first, set those vars (shifted to free v
 N=10
 env STACK_OFFSET=$N \
     ODYSSEY_DB_PORT=$((5432+N))   SCYLLA_HOST_PORT=$((8000+N)) \
-    CLIENT_HOST_PORT=$((80+N))    SIREN_MQTT_PORT=$((1883+N)) \
-    SIREN_WS_PORT=$((9002+N))     GRAFANA_HOST_PORT=$((3000+N)) \
+    CLIENT_HOST_PORT=$((80+N))    GRAFANA_HOST_PORT=$((3000+N)) \
     ARGOS_DB_PORT=$((5433+N)) \
     ./argos.sh fake-data up -d
 
@@ -63,7 +62,7 @@ STACK_OFFSET=$N ./argos.sh fake-data down
 #### Examples with and without profiles
 
 - To send some simulated data to a client you are running with `npm`: `./argos.sh client-dev up`
-- To start a mqtt server with simulated data you want to send to an instance of scylla running through `cargo`: `CALYPSO_ZENOH=false CALYPSO_SIREN_HOST_URL=siren:1883 docker compose -f ./siren-base/compose.siren.yml -f ./siren-base/compose.calypso.yml up` (the Calypso fragment defaults to Zenoh, so MQTT needs those two overrides)
+- To start a Zenoh router with simulated data you want to send to an instance of scylla running through `cargo`: `docker compose -f ./siren-base/compose.zenohd.yml -f ./siren-base/compose.calypso.yml up`
 
 
 #### Customizing runtime profiles of the project via docker compose
