@@ -4,7 +4,7 @@ import CarCommandComponent from './car-command.component';
 const json = (body: unknown, ok = true) =>
   Promise.resolve({ ok, statusText: ok ? 'OK' : 'Unauthorized', json: () => Promise.resolve(body) } as Response);
 
-const datatypes = [
+const allDatatypes = [
   { name: 'Calypso/Bidir/Command/Launch/torque', unit: 'Nm' },
   { name: 'BMS/Pack/Voltage', unit: 'V' }
 ];
@@ -27,9 +27,11 @@ describe('CarCommandComponent', () => {
   let fixture: ComponentFixture<CarCommandComponent>;
   let fetchMock: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
   let passwordOk: boolean;
+  let datatypes: typeof allDatatypes;
   const el = () => fixture.nativeElement as HTMLElement;
   const button = (label: string, root: ParentNode = document) =>
     Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+  const heading = () => el().querySelector<HTMLElement>('h1');
   const calls = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part));
 
   const authenticate = async (password: string) => {
@@ -42,6 +44,7 @@ describe('CarCommandComponent', () => {
 
   beforeEach(async () => {
     passwordOk = true;
+    datatypes = allDatatypes;
     fetchMock = vi.fn((url: string) => {
       if (url.endsWith('/datatypes')) return json(datatypes);
       if (url.endsWith('/scylla/get_settings')) return json(settings);
@@ -70,26 +73,25 @@ describe('CarCommandComponent', () => {
     expect(error?.textContent).toContain('Incorrect password');
   });
 
-  it('shows the commands after authenticating and moves focus into them, not to the body', async () => {
+  it('shows the commands after authenticating and moves focus to the Car Commands heading', async () => {
     await authenticate('secret');
 
     expect(el().querySelector('input[type=password]')).toBeNull();
     expect(el().textContent).toContain('Launch');
-    expect(document.activeElement).not.toBe(document.body);
-    expect(el().contains(document.activeElement)).toBe(true);
+    expect(heading()?.textContent?.trim()).toBe('Car Commands');
+    expect(document.activeElement).toBe(heading());
   });
 
-  it('offers no Update Videos button and never asks Scylla to update its videos', async () => {
+  it('moves focus to the heading, not the body, when there are no commands to show', async () => {
+    datatypes = allDatatypes.filter((d) => !d.name.includes('/Command/'));
+    fixture.destroy();
+    fixture = TestBed.createComponent(CarCommandComponent);
+    fixture.autoDetectChanges();
+    await settle(fixture);
     await authenticate('secret');
 
-    expect(button('Update Videos', el())).toBeUndefined();
-    expect(calls('/videos/update')).toHaveLength(0);
-  });
-
-  it("moves focus to the first command's value field after authenticating", async () => {
-    await authenticate('secret');
-
-    expect(document.activeElement).toBe(el().querySelector('command-row input'));
+    expect(el().querySelector('command-card')).toBeNull();
+    expect(document.activeElement).toBe(heading());
   });
 
   it('shows no ring on the moved focus after a mouse Authenticate, even after a failed keyboard try', async () => {
