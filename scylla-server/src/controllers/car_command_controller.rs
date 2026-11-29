@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use tracing::info;
 
 use crate::{
-    SirenSendable, error::ScyllaError, proto::command_data, zenoh_processor::ZenohConnected,
+    SirenSendable, error::ScyllaError, proto::command_data, zenoh_processor::ZenohSessionOpen,
 };
 
 /// the prefix for the calypso topic, so topic of cmd is this plus the key appended on
@@ -24,16 +24,16 @@ pub struct ConfigRequest {
 /// * `key` - The key of the configuration, as defined in the cangen YAML
 /// * `data_query` - The data of the configuration, a URI query list of data=<f32>.  If empty or too short, filled with cangen `YAMl` defaults
 /// * `send_siren` - The channel to the siren publisher used to send the data
-/// * `zenoh_connected` - Whether the siren publisher has a session, without which the car can't hear the command
+/// * `zenoh_session_open` - Whether the siren publisher's session is open, without which the car can't hear the command
 ///
 /// More info: This follows the specification of sending a `command_data` object over siren to topic `CALYPSO_BIDIR_CMD_PREFIX`/<key>
 pub async fn send_config_command(
     Path(key): Path<String>,
     Query(data_query): Query<ConfigRequest>,
     Extension(send_siren): Extension<mpsc::Sender<SirenSendable>>,
-    Extension(zenoh_connected): Extension<ZenohConnected>,
+    Extension(zenoh_session_open): Extension<ZenohSessionOpen>,
 ) -> Result<Json<String>, ScyllaError> {
-    if !zenoh_connected.is_connected() {
+    if !zenoh_session_open.is_open() {
         return Err(ScyllaError::HttpError(
             StatusCode::SERVICE_UNAVAILABLE,
             "Not connected to Zenoh yet, so the car can't hear commands".to_string(),
@@ -96,13 +96,13 @@ mod tests {
 
     async fn send_fan_command(
         send_siren: mpsc::Sender<SirenSendable>,
-        zenoh_connected: ZenohConnected,
+        zenoh_session_open: ZenohSessionOpen,
     ) -> Result<Json<String>, ScyllaError> {
         send_config_command(
             Path("fan".to_owned()),
             Query(ConfigRequest { data: None }),
             Extension(send_siren),
-            Extension(zenoh_connected),
+            Extension(zenoh_session_open),
         )
         .await
     }
@@ -111,7 +111,7 @@ mod tests {
     async fn commands_are_refused_before_zenoh_connects() {
         let (send, mut recv) = mpsc::channel(1);
 
-        let res = send_fan_command(send, ZenohConnected::default()).await;
+        let res = send_fan_command(send, ZenohSessionOpen::default()).await;
 
         assert_eq!(
             res.unwrap_err().into_response().status(),
@@ -126,10 +126,10 @@ mod tests {
     #[tokio::test]
     async fn commands_are_queued_once_zenoh_connects() {
         let (send, mut recv) = mpsc::channel(1);
-        let connected = ZenohConnected::default();
-        connected.set(true);
+        let session_open = ZenohSessionOpen::default();
+        session_open.set(true);
 
-        let _ = send_fan_command(send, connected).await.unwrap();
+        let _ = send_fan_command(send, session_open).await.unwrap();
 
         assert_eq!(
             recv.try_recv().unwrap().topic,
