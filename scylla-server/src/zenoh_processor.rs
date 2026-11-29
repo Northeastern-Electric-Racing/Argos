@@ -31,18 +31,36 @@ const YEAR_2000: chrono::DateTime<chrono::Utc> =
 /// How often the processor logs that it is alive
 const HEARTBEAT_PERIOD: Duration = Duration::from_secs(30);
 
-/// Whether the zenoh processor has a session, so the car can hear commands sent to it
+/// Whether the zenoh processor's session is open, so the car can hear commands sent to it.
+/// It is set once the session opens, and does not track later router disconnects: in client mode the session
+/// stays open while zenoh reconnects to its router.
 #[derive(Clone, Default, Debug)]
-pub struct ZenohConnected(Arc<AtomicBool>);
+pub struct ZenohSessionOpen(Arc<AtomicBool>);
 
-impl ZenohConnected {
+impl ZenohSessionOpen {
     #[must_use]
-    pub fn is_connected(&self) -> bool {
+    pub fn is_open(&self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
 
-    pub fn set(&self, connected: bool) {
-        self.0.store(connected, Ordering::Relaxed);
+    pub fn set(&self, open: bool) {
+        self.0.store(open, Ordering::Relaxed);
+    }
+}
+
+/// Runs the zenoh processor's task (`process_zenoh`), cancelling `cancel_token` if it ends other than cleanly:
+/// scylla is no use without Zenoh, so if the session can't open, or the task panics, scylla shuts down rather than
+/// serve no data
+/// * `task` - The zenoh processor's task
+/// * `cancel_token` - The token which shuts scylla down
+pub async fn run_zenoh_task(
+    task: impl Future<Output = Result<(), zenoh::Error>> + Send + 'static,
+    cancel_token: CancellationToken,
+) {
+    let res = tokio::spawn(task).await;
+    warn!(task = "zenoh_processor", "task ended: {:?}", res);
+    if !matches!(res, Ok(Ok(()))) {
+        cancel_token.cancel();
     }
 }
 
@@ -61,7 +79,7 @@ pub struct ZenohProcessor {
     /// static rate limiter
     rate_limiter: FxHashMap<String, Instant>,
     config: zenoh::Config,
-    connected: ZenohConnected,
+    session_open: ZenohSessionOpen,
 }
 
 impl ZenohProcessor {
@@ -88,20 +106,20 @@ impl ZenohProcessor {
             cancel_token,
             rate_limiter: FxHashMap::default(),
             config,
-            connected: ZenohConnected::default(),
+            session_open: ZenohSessionOpen::default(),
         }
     }
 
-    /// Whether this processor has a session yet, for those sending it commands
+    /// Whether this processor's session is open yet, for those sending it commands
     #[must_use]
-    pub fn connected(&self) -> ZenohConnected {
-        self.connected.clone()
+    pub fn session_open(&self) -> ZenohSessionOpen {
+        self.session_open.clone()
     }
 
     /// Opens the zenoh session, which waits until a router is reachable (forever, with siren-base's conf).
     /// `zenoh::open` blocks its thread while it waits, so it gets a thread of its own: on a tokio worker it would
     /// stall the runtime, and as a blocking task it would hold up shutdown.
-    /// The command API refuses commands meanwhile, as the car can't hear them; any that slip in are dropped.
+    /// The command API refuses commands meanwhile, as the car can't hear them.
     /// * `heartbeat` - ticks while waiting, to log that the processor is still waiting
     ///   Returns the session, or `None` if cancelled first
     async fn open_session(
@@ -126,8 +144,6 @@ impl ZenohProcessor {
                     info!(task = "zenoh_processor", "Zenoh session open");
                     return Ok(Some(session));
                 },
-                // the car can't hear commands yet, and holding them would send stale ones once connected
-                Some(cmd) = self.send_channel.recv() => warn!("No Zenoh session yet, dropping command {}", cmd.topic),
                 _ = heartbeat.tick() => info!(task = "zenoh_processor", "heartbeat: waiting for a Zenoh router"),
             }
         }
@@ -161,7 +177,7 @@ impl ZenohProcessor {
                 return Err(err);
             }
         };
-        self.connected.set(true);
+        self.session_open.set(true);
 
         debug!("Subscribing to siren");
         let subscriber = session
@@ -216,7 +232,6 @@ impl ZenohProcessor {
                 },
             }
         }
-        self.connected.set(false);
         Ok(())
     }
 
