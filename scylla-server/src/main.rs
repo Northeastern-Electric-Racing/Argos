@@ -33,7 +33,7 @@ use scylla_server::{
     rule_structs::RuleManager,
     socket_handler::{socket_handler, socket_handler_with_metadata},
     track_handler::{LiveRunHandle, TracksChanged, track_handler},
-    zenoh_processor::ZenohProcessor,
+    zenoh_processor::{ZenohProcessor, run_zenoh_task},
 };
 use scylla_server::{ClientData, argos_inserter::ArgosInserter, db_handler};
 use socketioxide::{SocketIo, extract::SocketRef};
@@ -330,17 +330,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         token.clone(),
         zenoh_conf,
     );
-    let zenoh_connected = zenoh_processor.connected();
-    let zenoh_fut = zenoh_processor.process_zenoh(pool.clone());
-    let zenoh_token = token.clone();
-    task_tracker.spawn(async move {
-        let res = tokio::spawn(zenoh_fut).await;
-        warn!(task = "zenoh_processor", "task ended: {:?}", res);
-        // Scylla is no use without Zenoh, so if it can't connect, shut down rather than serve no data
-        if matches!(res, Ok(Err(_))) {
-            zenoh_token.cancel();
-        }
-    });
+    let zenoh_session_open = zenoh_processor.session_open();
+    task_tracker.spawn(run_zenoh_task(
+        zenoh_processor.process_zenoh(pool.clone()),
+        token.clone(),
+    ));
 
     let app = Router::new()
         .merge(
@@ -391,7 +385,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     post(car_command_controller::send_config_command),
                 )
                 .layer(Extension(siren_send_out))
-                .layer(Extension(zenoh_connected)),
+                .layer(Extension(zenoh_session_open)),
         )
         .merge(
             Router::new()
