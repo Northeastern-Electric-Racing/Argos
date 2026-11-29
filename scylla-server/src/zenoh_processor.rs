@@ -249,14 +249,18 @@ impl ZenohProcessor {
             .try_into()
             .unwrap_or(RateLimitMode::None)
             == RateLimitMode::Static)
-            .then(|| Duration::from_millis(STATIC_RATE_LIMIT_VALUE.load(Ordering::Relaxed).into()));
+            .then(|| {
+                (
+                    Duration::from_millis(STATIC_RATE_LIMIT_VALUE.load(Ordering::Relaxed).into()),
+                    Instant::now(),
+                )
+            });
 
         let (save, Some(mut data)) = decode_msg(
             &mut self.rate_limiter,
             msg.key_expr().as_str(),
             &msg.payload().to_bytes(),
             static_rate_limit,
-            Instant::now(),
             chrono::Utc::now(),
         ) else {
             return (false, None);
@@ -305,16 +309,15 @@ impl ZenohProcessor {
 /// * `rate_limiter` - When each topic last passed the static rate limit
 /// * `topic` - The message's key expression
 /// * `payload` - The message's protobuf payload
-/// * `static_rate_limit` - The static rate limit, if in static rate limiting mode
-/// * `now` - The time the message was received, for rate limiting
+/// * `static_rate_limit` - The static rate limit and the time the message was received,
+///   if in static rate limiting mode
 /// * `now_utc` - The system time the message was received, used when its own time is bad
 ///   returns the `ClientData` and whether it should be saved
 fn decode_msg(
     rate_limiter: &mut FxHashMap<String, Instant>,
     topic: &str,
     payload: &[u8],
-    static_rate_limit: Option<Duration>,
-    now: Instant,
+    static_rate_limit: Option<(Duration, Instant)>,
     now_utc: chrono::DateTime<chrono::Utc>,
 ) -> (bool, Option<ClientData>) {
     // ignore command messages, less confusing in logs than just failing to decode protobuf
@@ -324,7 +327,7 @@ fn decode_msg(
     }
 
     // handle static rate limiting mode
-    if let Some(limit) = static_rate_limit {
+    if let Some((limit, now)) = static_rate_limit {
         // check if we have a previous time for a message based on its topic
         if let Some(old) = rate_limiter.get(topic) {
             // if the message is less than the rate limit, skip it and do not update the map
@@ -418,16 +421,14 @@ mod tests {
         time.timestamp_micros().cast_unsigned()
     }
 
+    /// Decode a message on `TOPIC` outside static rate limiting mode
+    fn decode(payload: &[u8], now_utc: DateTime<Utc>) -> (bool, Option<ClientData>) {
+        decode_msg(&mut FxHashMap::default(), TOPIC, payload, None, now_utc)
+    }
+
     #[test]
     fn decodes_a_datapoint_and_keeps_its_timestamp() {
-        let (save, data) = decode_msg(
-            &mut FxHashMap::default(),
-            TOPIC,
-            &payload(GOOD_TIME_US),
-            None,
-            Instant::now(),
-            SYSTEM_TIME,
-        );
+        let (save, data) = decode(&payload(GOOD_TIME_US), SYSTEM_TIME);
 
         let data = data.expect("datapoint");
         assert!(save);
@@ -450,8 +451,7 @@ mod tests {
             &mut limiter,
             &topic,
             &payload(GOOD_TIME_US),
-            Some(LIMIT),
-            Instant::now(),
+            Some((LIMIT, Instant::now())),
             SYSTEM_TIME,
         );
 
@@ -471,8 +471,7 @@ mod tests {
                 &mut limiter,
                 topic,
                 &payload(GOOD_TIME_US),
-                Some(LIMIT),
-                start + Duration::from_millis(ms),
+                Some((LIMIT, start + Duration::from_millis(ms))),
                 SYSTEM_TIME,
             );
             (save, data.map(|data| data.name))
@@ -508,8 +507,7 @@ mod tests {
                 &mut limiter,
                 TOPIC,
                 &payload(GOOD_TIME_US),
-                Some(LIMIT),
-                now,
+                Some((LIMIT, now)),
                 SYSTEM_TIME,
             );
             (save, data.is_some())
@@ -523,7 +521,6 @@ mod tests {
     #[test]
     fn messages_are_not_rate_limited_without_static_mode() {
         let mut limiter = FxHashMap::default();
-        let now = Instant::now();
 
         for _ in 0..2 {
             let (save, data) = decode_msg(
@@ -531,7 +528,6 @@ mod tests {
                 TOPIC,
                 &payload(GOOD_TIME_US),
                 None,
-                now,
                 SYSTEM_TIME,
             );
             assert!(save);
@@ -550,14 +546,7 @@ mod tests {
         // an unset protobuf time (1970) and the last microsecond before the cutoff
         let just_before = YEAR_2000 - TimeDelta::microseconds(1);
         for time_us in [0, time_us(just_before)] {
-            let (save, data) = decode_msg(
-                &mut FxHashMap::default(),
-                TOPIC,
-                &payload(time_us),
-                None,
-                Instant::now(),
-                SYSTEM_TIME,
-            );
+            let (save, data) = decode(&payload(time_us), SYSTEM_TIME);
 
             assert!(save);
             assert_eq!(
@@ -571,14 +560,7 @@ mod tests {
     #[test]
     fn timestamps_from_year_2000_on_are_kept() {
         for time in [YEAR_2000, YEAR_2000 + TimeDelta::microseconds(1)] {
-            let (save, data) = decode_msg(
-                &mut FxHashMap::default(),
-                TOPIC,
-                &payload(time_us(time)),
-                None,
-                Instant::now(),
-                SYSTEM_TIME,
-            );
+            let (save, data) = decode(&payload(time_us(time)), SYSTEM_TIME);
 
             assert!(save);
             assert_eq!(data.expect("datapoint").timestamp, time);
@@ -588,14 +570,7 @@ mod tests {
     #[test]
     fn messages_are_not_saved_when_the_system_time_is_also_before_year_2000() {
         let system_time = YEAR_2000 - TimeDelta::microseconds(1);
-        let (save, data) = decode_msg(
-            &mut FxHashMap::default(),
-            TOPIC,
-            &payload(0),
-            None,
-            Instant::now(),
-            system_time,
-        );
+        let (save, data) = decode(&payload(0), system_time);
 
         assert!(!save);
         assert_eq!(data.expect("datapoint").timestamp, system_time);
@@ -604,28 +579,14 @@ mod tests {
     #[test]
     fn corrupted_timestamps_are_dropped() {
         // past chrono's range; u64::MAX would cast to -1us and take the system-time fallback
-        let result = decode_msg(
-            &mut FxHashMap::default(),
-            TOPIC,
-            &payload(i64::MAX.cast_unsigned()),
-            None,
-            Instant::now(),
-            SYSTEM_TIME,
-        );
+        let result = decode(&payload(i64::MAX.cast_unsigned()), SYSTEM_TIME);
 
         assert!(matches!(result, (false, None)));
     }
 
     #[test]
     fn undecodable_payloads_are_dropped() {
-        let result = decode_msg(
-            &mut FxHashMap::default(),
-            TOPIC,
-            &[0xff, 0xff],
-            None,
-            Instant::now(),
-            SYSTEM_TIME,
-        );
+        let result = decode(&[0xff, 0xff], SYSTEM_TIME);
 
         assert!(matches!(result, (false, None)));
     }
