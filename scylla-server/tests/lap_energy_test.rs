@@ -99,3 +99,13 @@ fn a_reading_that_is_not_a_number_or_is_out_of_order_is_dropped() {
 
     assert_wh(meter.energy_wh(0.0, 2000.0), 2.0);
 }
+
+#[test]
+fn readings_stamped_far_ahead_dont_stop_the_metering_after_them() {
+    let mut meter = EnergyMeter::default();
+    metered(&mut meter, 0, 1000, AMPS);
+    metered(&mut meter, 3_600_000, 3_600_100, AMPS);
+    metered(&mut meter, 1100, 2000, AMPS);
+
+    assert_wh(meter.energy_wh(0.0, 2000.0), 2.0);
+}
