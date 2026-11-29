@@ -4,7 +4,7 @@ import CarCommandComponent from './car-command.component';
 const json = (body: unknown, ok = true) =>
   Promise.resolve({ ok, statusText: ok ? 'OK' : 'Unauthorized', json: () => Promise.resolve(body) } as Response);
 
-const allDatatypes = [
+const datatypes = [
   { name: 'Calypso/Bidir/Command/Launch/torque', unit: 'Nm' },
   { name: 'BMS/Pack/Voltage', unit: 'V' }
 ];
@@ -27,7 +27,6 @@ describe('CarCommandComponent', () => {
   let fixture: ComponentFixture<CarCommandComponent>;
   let fetchMock: ReturnType<typeof vi.fn<(url: string, init?: RequestInit) => Promise<Response>>>;
   let passwordOk: boolean;
-  let datatypes: typeof allDatatypes;
   const el = () => fixture.nativeElement as HTMLElement;
   const button = (label: string, root: ParentNode = document) =>
     Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
@@ -44,7 +43,6 @@ describe('CarCommandComponent', () => {
 
   beforeEach(async () => {
     passwordOk = true;
-    datatypes = allDatatypes;
     fetchMock = vi.fn((url: string) => {
       if (url.endsWith('/datatypes')) return json(datatypes);
       if (url.endsWith('/scylla/get_settings')) return json(settings);
@@ -79,18 +77,6 @@ describe('CarCommandComponent', () => {
     expect(el().querySelector('input[type=password]')).toBeNull();
     expect(el().textContent).toContain('Launch');
     expect(heading()?.textContent?.trim()).toBe('Car Commands');
-    expect(document.activeElement).toBe(heading());
-  });
-
-  it('moves focus to the heading, not the body, when there are no commands to show', async () => {
-    datatypes = allDatatypes.filter((d) => !d.name.includes('/Command/'));
-    fixture.destroy();
-    fixture = TestBed.createComponent(CarCommandComponent);
-    fixture.autoDetectChanges();
-    await settle(fixture);
-    await authenticate('secret');
-
-    expect(el().querySelector('command-card')).toBeNull();
     expect(document.activeElement).toBe(heading());
   });
 

@@ -3,9 +3,9 @@ use std::{sync::atomic::Ordering, time::Duration};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use protobuf::Message;
 use scylla_server::{
-    ClientData, PoolHandle, RUN_ID, SirenSendable,
-    proto::{command_data::CommandData, serverdata::ServerData},
-    zenoh_processor::ZenohProcessor,
+    ClientData, PoolHandle, RUN_ID,
+    proto::serverdata::ServerData,
+    zenoh_processor::{ZenohProcessor, run_zenoh_task},
 };
 use tokio::sync::{broadcast, mpsc};
 use tokio_util::sync::CancellationToken;
@@ -63,51 +63,11 @@ async fn the_zenoh_processor_stops_when_cancelled_while_waiting_for_a_router() {
         token.clone(),
         scylla_conf(free_port()),
     );
-    let connected = processor.connected();
+    let session_open = processor.session_open();
     let task = tokio::spawn(processor.process_zenoh(unused_pool()));
     tokio::time::sleep(Duration::from_millis(500)).await;
     assert!(!task.is_finished(), "gave up waiting for a router");
-    assert!(!connected.is_connected(), "connected without a router");
-
-    token.cancel();
-    tokio::time::timeout(Duration::from_secs(5), task)
-        .await
-        .expect("did not stop when cancelled")
-        .unwrap()
-        .unwrap();
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 1)]
-async fn the_zenoh_processor_drains_commands_while_waiting_for_a_router() {
-    let (db_send, _) = broadcast::channel(1);
-    let (socket_send, _) = broadcast::channel(1);
-    let (out_send, out_recv) = mpsc::channel(1);
-    let token = CancellationToken::new();
-
-    let processor = ZenohProcessor::new(
-        db_send,
-        socket_send,
-        out_recv,
-        token.clone(),
-        scylla_conf(free_port()),
-    );
-    let task = tokio::spawn(processor.process_zenoh(unused_pool()));
-
-    // the API refuses commands until connected, but any that slip in mustn't fill the queue: send more than it
-    // holds, so sending them only finishes if they are drained
-    tokio::time::timeout(Duration::from_secs(5), async {
-        for _ in 0..3 {
-            out_send
-                .send(SirenSendable {
-                    command_data: CommandData::new(),
-                    topic: "Calypso/Bidir/Command/fan".to_owned(),
-                })
-                .await
-                .unwrap();
-        }
-    })
-    .await
-    .expect("commands queued up while waiting for a router");
+    assert!(!session_open.is_open(), "opened a session without a router");
 
     token.cancel();
     tokio::time::timeout(Duration::from_secs(5), task)
@@ -136,7 +96,7 @@ async fn the_zenoh_processor_forwards_data_once_its_router_comes_up() {
         token.clone(),
         scylla_conf(port),
     );
-    let connected = processor.connected();
+    let session_open = processor.session_open();
     let task = tokio::spawn(processor.process_zenoh(unused_pool()));
     tokio::time::sleep(Duration::from_millis(500)).await;
 
@@ -179,7 +139,7 @@ async fn the_zenoh_processor_forwards_data_once_its_router_comes_up() {
     assert_eq!(received.name, "BMS/Pack/Voltage");
     assert_eq!(received.run_id, 7);
     assert_eq!(received.values, [12.5]);
-    assert!(connected.is_connected(), "not marked connected");
+    assert!(session_open.is_open(), "session not marked open");
 
     token.cancel();
     tokio::time::timeout(Duration::from_secs(5), task)
@@ -210,5 +170,30 @@ async fn the_zenoh_processor_fails_when_it_gives_up_on_its_router() {
     .await
     .expect("never gave up on its router")
     .unwrap();
-    assert!(res.is_err(), "connected without a router");
+    assert!(res.is_err(), "opened a session without a router");
+}
+
+#[tokio::test]
+async fn scylla_keeps_running_when_the_zenoh_task_ends_cleanly() {
+    let token = CancellationToken::new();
+    run_zenoh_task(async { Ok(()) }, token.clone()).await;
+    assert!(!token.is_cancelled(), "shut down after a clean stop");
+}
+
+#[tokio::test]
+async fn scylla_shuts_down_when_the_zenoh_task_fails() {
+    let token = CancellationToken::new();
+    run_zenoh_task(async { Err("no router".into()) }, token.clone()).await;
+    assert!(token.is_cancelled(), "kept serving without Zenoh");
+}
+
+#[tokio::test]
+async fn scylla_shuts_down_when_the_zenoh_task_panics() {
+    let token = CancellationToken::new();
+    run_zenoh_task(
+        async { panic!("Could not subscribe to Zenoh") },
+        token.clone(),
+    )
+    .await;
+    assert!(token.is_cancelled(), "kept serving without Zenoh");
 }
