@@ -39,7 +39,7 @@ pub struct TracksChanged(pub Arc<Notify>);
 #[derive(Clone, Default)]
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
-/// A lap and the energy it used, as sent to the client
+/// A completed lap, as sent to the client
 #[derive(Serialize, Debug, PartialEq)]
 pub struct MeteredLap {
     #[serde(flatten)]
@@ -58,7 +58,8 @@ pub struct RunLaps {
     pub laps: BTreeMap<i32, Vec<MeteredLap>>,
 }
 
-/// The current run's GPS fixes and the laps they time on each track with a start line, with the energy each used
+/// The current run's GPS fixes and the laps they time on each track with a start line, with the energy each lap
+/// used
 #[derive(Default)]
 pub struct LiveRun {
     run_id: i32,
@@ -133,6 +134,7 @@ impl LiveRun {
         self.fixes.iter().step_by(every).copied().collect()
     }
 
+    /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends
     #[must_use]
     pub fn run_laps(&self) -> RunLaps {
         let metered = |&lap: &Lap| MeteredLap {
@@ -151,10 +153,11 @@ impl LiveRun {
 
     fn follow(&mut self, run_id: i32) {
         if run_id != self.run_id {
-            self.run_id = run_id;
-            self.fixes.clear();
-            self.last_received = None;
-            self.energy = EnergyMeter::default();
+            *self = LiveRun {
+                run_id,
+                lines: std::mem::take(&mut self.lines),
+                ..LiveRun::default()
+            };
             self.retime();
         }
     }
@@ -167,6 +170,18 @@ impl LiveRun {
                 (track_id, LapTimer::from_fixes(&self.fixes, start, finish))
             })
             .collect();
+    }
+}
+
+/// Takes one reading of a run: its run id, time in ms and value
+type PushReading = fn(&mut LiveRun, i32, f64, f64);
+
+/// How the live run takes the readings of `topic`, if laps are measured by them
+fn push_reading(topic: &str) -> Option<PushReading> {
+    match topic {
+        DC_CURRENT_TOPIC => Some(LiveRun::push_current),
+        INPUT_VOLTAGE_TOPIC => Some(LiveRun::push_voltage),
+        _ => None,
     }
 }
 
@@ -199,7 +214,7 @@ pub async fn track_handler(
             biased;
             () = cancel_token.cancelled() => {
                 debug!("Shutting down track handler!");
-                save_laps(argos_pool.clone(), lap_rows(&live_run.lock().await.run_laps())).await;
+                save_laps(argos_pool.clone(), lap_rows(&*live_run.lock().await)).await;
                 break;
             },
             () = tracks_changed.notified() => {
@@ -215,12 +230,12 @@ pub async fn track_handler(
                             (GPS_LOCATION_TOPIC, &[lat, lon, ..]) => following(&live_run, run_id, &argos_pool)
                                 .await
                                 .push(run_id, GpsFix::new(lat, lon, timestamp_us)),
-                            (DC_CURRENT_TOPIC, &[amps, ..]) => following(&live_run, run_id, &argos_pool)
-                                .await
-                                .push_current(run_id, time_ms, f64::from(amps)),
-                            (INPUT_VOLTAGE_TOPIC, &[volts, ..]) => following(&live_run, run_id, &argos_pool)
-                                .await
-                                .push_voltage(run_id, time_ms, f64::from(volts)),
+                            (topic, &[value, ..]) => {
+                                if let Some(push) = push_reading(topic) {
+                                    let mut live_run = following(&live_run, run_id, &argos_pool).await;
+                                    push(&mut live_run, run_id, time_ms, f64::from(value));
+                                }
+                            }
                             _ => (),
                         }
                     }
@@ -253,10 +268,7 @@ async fn following<'a>(
 ) -> MutexGuard<'a, LiveRun> {
     let live_run = live_run.lock().await;
     if run_id != live_run.run_id() {
-        tokio::spawn(save_laps(
-            argos_pool.clone(),
-            lap_rows(&live_run.run_laps()),
-        ));
+        tokio::spawn(save_laps(argos_pool.clone(), lap_rows(&live_run)));
     }
     live_run
 }
@@ -294,14 +306,14 @@ async fn load_tracks(argos_pool: &ArgosPoolHandle) -> Result<Vec<PublicTrack>, S
     Ok(tracks.into_iter().map(PublicTrack::from).collect())
 }
 
-/// The laps of `run_laps` as rows to save
-fn lap_rows(run_laps: &RunLaps) -> Vec<NewLap> {
-    run_laps
-        .laps
+/// The laps of `live_run` as rows to save
+fn lap_rows(live_run: &LiveRun) -> Vec<NewLap> {
+    live_run
+        .timers
         .iter()
-        .flat_map(|(&track_id, laps)| {
-            laps.iter().map(move |MeteredLap { lap, .. }| NewLap {
-                runId: run_laps.run_id,
+        .flat_map(|(&track_id, timer)| {
+            timer.laps().iter().map(move |lap| NewLap {
+                runId: live_run.run_id,
                 trackId: track_id,
                 startMs: lap.start_ms,
                 endMs: lap.end_ms,

@@ -64,8 +64,14 @@ fn the_tracks_and_laps_messages_are_camel_case() {
         json!({
             "runId": 3,
             "laps": { "7": [
-                { "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "energyWh": 14.5 },
-                { "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "energyWh": null }
+                {
+                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
+                    "energyWh": 14.5
+                },
+                {
+                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
+                    "energyWh": null
+                }
             ] }
         })
     );

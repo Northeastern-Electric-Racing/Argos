@@ -5,7 +5,7 @@ use scylla_server::{
     ArgosPoolHandle, ClientData, PoolHandle,
     lap_energy::{DC_CURRENT_TOPIC, INPUT_VOLTAGE_TOPIC},
     lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, METRES_PER_DEGREE, TimingLine},
-    track_handler::{LiveRun, LiveRunHandle, MeteredLap, RunLaps, TracksChanged, track_handler},
+    track_handler::{LiveRun, LiveRunHandle, TracksChanged, track_handler},
     transformers::track_transformer::PublicTrack,
 };
 use socketioxide::{SocketIo, extract::SocketRef};
@@ -56,20 +56,29 @@ fn push_seconds(live_run: &mut LiveRun, run_id: i32, seconds: &[i64]) {
     }
 }
 
+/// A lap's times and energy, what most tests here check of it
+type Timed = (Lap, Option<f64>);
+
 /// A lap without its energy, as the run has no motor controller readings in it
-fn lap(start_ms: f64, end_ms: f64) -> MeteredLap {
+fn lap(start_ms: f64, end_ms: f64) -> Timed {
     metered_lap(start_ms, end_ms, None)
 }
 
-fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> MeteredLap {
-    MeteredLap {
-        lap: Lap {
-            start_ms,
-            end_ms,
-            duration_ms: end_ms - start_ms,
-        },
-        energy_wh,
-    }
+fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> Timed {
+    let lap = Lap {
+        start_ms,
+        end_ms,
+        duration_ms: end_ms - start_ms,
+    };
+    (lap, energy_wh)
+}
+
+/// The times and energy of the run's laps on `track_id`
+fn laps_on(live_run: &LiveRun, track_id: i32) -> Vec<Timed> {
+    live_run.run_laps().laps[&track_id]
+        .iter()
+        .map(|metered| (metered.lap, metered.energy_wh))
+        .collect()
 }
 
 /// 360 V at 80 A every 125 ms, so 1 Wh exactly between readings and 8 Wh a second
@@ -79,9 +88,14 @@ const READING_MS: usize = 125;
 
 /// The motor controller's readings of `run_id` from `from_ms` to `to_ms` inclusive
 fn push_power(live_run: &mut LiveRun, run_id: i32, from_ms: i32, to_ms: i32) {
+    push_current(live_run, run_id, from_ms, to_ms, AMPS);
+}
+
+/// As [`push_power`], at `amps`: negative while the motor regenerates
+fn push_current(live_run: &mut LiveRun, run_id: i32, from_ms: i32, to_ms: i32, amps: f64) {
     for time_ms in (from_ms..=to_ms).step_by(READING_MS) {
         live_run.push_voltage(run_id, f64::from(time_ms), VOLTS);
-        live_run.push_current(run_id, f64::from(time_ms), AMPS);
+        live_run.push_current(run_id, f64::from(time_ms), amps);
     }
 }
 
@@ -96,33 +110,13 @@ fn laps_are_timed_on_every_track_with_a_start_line_as_fixes_arrive() {
 
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
+    assert_eq!(live_run.run_laps().run_id, 3);
     assert_eq!(
-        live_run.run_laps(),
-        RunLaps {
-            run_id: 3,
-            laps: BTreeMap::from([
-                (7, vec![lap(1000.0, 3000.0), lap(3000.0, 5000.0)]),
-                (8, vec![]),
-            ]),
-        }
+        laps_on(&live_run, 7),
+        [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
-}
-
-#[test]
-fn a_new_run_starts_timing_over() {
-    let mut live_run = LiveRun::default();
-    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
-    push_seconds(&mut live_run, 3, &[0, 2, 4]);
-
-    push_seconds(&mut live_run, 4, &[6, 8, 10]);
-
-    assert_eq!(
-        live_run.run_laps(),
-        RunLaps {
-            run_id: 4,
-            laps: BTreeMap::from([(7, vec![lap(7000.0, 9000.0)])]),
-        }
-    );
+    assert_eq!(laps_on(&live_run, 8), []);
+    assert!(!live_run.run_laps().laps.contains_key(&9));
 }
 
 #[test]
@@ -134,7 +128,7 @@ fn each_lap_has_the_energy_used_between_its_crossings_once_the_readings_cover_it
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     assert_eq!(
-        live_run.run_laps().laps[&7],
+        laps_on(&live_run, 7),
         [
             metered_lap(1000.0, 3000.0, Some(16.0)),
             metered_lap(3000.0, 5000.0, None)
@@ -144,20 +138,9 @@ fn each_lap_has_the_energy_used_between_its_crossings_once_the_readings_cover_it
     push_power(&mut live_run, 3, 4125, 5000);
 
     assert_eq!(
-        live_run.run_laps().laps[&7][1],
+        laps_on(&live_run, 7)[1],
         metered_lap(3000.0, 5000.0, Some(16.0))
     );
-}
-
-#[test]
-fn a_new_run_starts_metering_over() {
-    let mut live_run = LiveRun::default();
-    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
-    push_power(&mut live_run, 3, 0, 4000);
-
-    push_seconds(&mut live_run, 4, &[0, 2, 4]);
-
-    assert_eq!(live_run.run_laps().laps[&7], [lap(1000.0, 3000.0)]);
 }
 
 #[test]
@@ -171,7 +154,7 @@ fn a_fix_no_newer_than_the_last_is_dropped() {
     push_seconds(&mut live_run, 3, &[6]);
 
     assert_eq!(
-        live_run.run_laps().laps[&7],
+        laps_on(&live_run, 7),
         [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
 }
@@ -184,7 +167,26 @@ fn setting_the_tracks_times_the_run_so_far() {
 
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
-    assert_eq!(live_run.run_laps().laps[&7], [lap(1000.0, 3000.0)]);
+    assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
+}
+
+#[test]
+fn a_new_run_starts_its_laps_and_their_energy_over() {
+    let [mut live_run, mut fresh] = [(); 2].map(|()| {
+        let mut live_run = LiveRun::default();
+        live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+        live_run
+    });
+    push_power(&mut live_run, 3, 0, 4000);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    // no lap yet, then one with the same times as run 3's first
+    for seconds in [&[0][..], &[2, 4]] {
+        push_seconds(&mut live_run, 4, seconds);
+        push_seconds(&mut fresh, 4, seconds);
+
+        assert_eq!(live_run.run_laps(), fresh.run_laps());
+    }
 }
 
 /// A fix at `point` at `time_ms`
@@ -314,6 +316,16 @@ fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {
     }
 }
 
+/// `fix(second)` as the car sends it; its degrees survive the f32 exactly
+fn gps_data(second: i64) -> ClientData {
+    let fix = fix(second);
+    client_data(
+        GPS_LOCATION_TOPIC,
+        vec![fix.point.lat as f32, fix.point.lon as f32],
+        second * 1000,
+    )
+}
+
 /// The live run once the track handler, with `argos_pool` for its tracks, has read `data`
 async fn live_run_after(
     argos_pool: ArgosPoolHandle,
@@ -360,36 +372,20 @@ async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
 }
 
 #[tokio::test]
-async fn the_track_handler_meters_the_motor_controllers_current_and_voltage() {
-    let data = (0..=4000).step_by(READING_MS).flat_map(|time_ms| {
-        let fix = fix(time_ms / 1000);
-        [
-            Some(client_data(
-                INPUT_VOLTAGE_TOPIC,
-                vec![VOLTS as f32],
-                time_ms,
-            )),
-            Some(client_data(DC_CURRENT_TOPIC, vec![AMPS as f32], time_ms)),
-            (time_ms % 2000 == 0).then(|| {
-                client_data(
-                    GPS_LOCATION_TOPIC,
-                    vec![fix.point.lat as f32, fix.point.lon as f32],
-                    time_ms,
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
+async fn the_track_handler_meters_each_laps_energy() {
+    let power = (0..=4000).step_by(READING_MS).flat_map(|time_ms| {
+        [(INPUT_VOLTAGE_TOPIC, VOLTS), (DC_CURRENT_TOPIC, AMPS)]
+            .map(|(topic, value)| client_data(topic, vec![value as f32], time_ms))
     });
+    let data = power.chain([0, 2, 4].map(gps_data));
 
     let live_run = live_run_after(ArgosPoolHandle::default(), data).await;
 
     let mut live_run = live_run.0.lock().await;
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
-    assert_eq!(
-        live_run.run_laps().laps[&7],
-        [metered_lap(1000.0, 3000.0, Some(16.0))]
-    );
+    let laps = &live_run.run_laps().laps[&7];
+    assert_eq!(laps.len(), 1);
+    assert_eq!(laps[0].energy_wh, Some(16.0));
 }
 
 #[tokio::test]
