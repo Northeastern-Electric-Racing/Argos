@@ -7,9 +7,10 @@ import { fieldClasses, INPUT_SIZES, inputClass } from './field';
 import { GRID_COL_SPANS, GRID_ROW_HEIGHTS, GRID_ROW_SPANS, gridTileClass, tileGridClass } from './grid';
 import { iconClasses } from './icon';
 import { listboxClasses, listboxPopupClass, LISTBOX_SIZES, LISTBOX_WIDTHS } from './listbox';
-import { appsMenuClasses, menuItemClass, menuPanelClass } from './menu';
+import { appsMenuClasses, menuChoiceItemClass, menuItemClass, menuPanelClass, menuSeparatorClass } from './menu';
 import { NUMBER_INPUT_WIDTHS, numberInputClass } from './number-input';
 import { segmentedClasses } from './segmented';
+import { SELECT_SIZES, selectArrowClass, selectTriggerClass } from './select';
 import { SPINNER_SIZES, spinnerClass } from './spinner';
 import {
   cellClass,
@@ -51,13 +52,15 @@ const everyRecipeList = (): [string, string][] => {
   add('icon', iconClasses);
   for (const w of LISTBOX_WIDTHS) for (const s of LISTBOX_SIZES) add(`listbox popup ${w} ${s}`, listboxPopupClass(w, s));
   add('listbox', listboxClasses);
-  add('menu', [menuPanelClass, menuItemClass, appsMenuClasses]);
+  add('menu', [menuPanelClass, menuItemClass, menuChoiceItemClass, menuSeparatorClass, appsMenuClasses]);
   for (const w of NUMBER_INPUT_WIDTHS) add(`number input ${w}`, numberInputClass(w));
   add('grid', [
     ...GRID_ROW_HEIGHTS.map((rows) => tileGridClass({ rows })),
     ...GRID_COL_SPANS.flatMap((c) => GRID_ROW_SPANS.map((r) => gridTileClass(c, r)))
   ]);
   add('segmented', segmentedClasses);
+  for (const s of SELECT_SIZES) add(`select trigger ${s}`, selectTriggerClass(s));
+  add('select arrow', selectArrowClass);
   for (const s of SPINNER_SIZES) add(`spinner ${s}`, spinnerClass(s));
   for (const s of TABLE_SIZES) add(`table ${s}`, tableClass(s));
   for (const d of TABLE_DENSITIES)
