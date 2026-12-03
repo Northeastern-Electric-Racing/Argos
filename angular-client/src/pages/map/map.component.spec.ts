@@ -1,33 +1,42 @@
 import { Component, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl';
+import { TestbedHarnessEnvironment } from '@angular/cdk/testing/testbed';
+import { TabsHarness } from '@angular/aria/tabs/testing';
+import { LngLatBounds, Map as MapLibreMap, Marker } from 'maplibre-gl';
 import Storage from 'src/services/storage.service';
-import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Fix, TimedLap, Track } from 'src/utils/types.utils';
+import { Fix, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
+import { MapPageService } from './map-page.service';
+import { failed, json, laps, liveFix, pending, placed, settle, track } from './map.testing';
 
-const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
-const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
-const liveFix = (lat: number, timeMs: number) => ({ values: [String(lat), '-84'], time: String(timeMs), unit: 'deg' });
-const laps: TimedLap[] = [{ startMs: 0, endMs: 72500, durationMs: 72500, energyWh: 14.23 }];
-const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
-const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
-const pending = new Promise<Response>(() => undefined);
-const settle = () => new Promise((resolve) => setTimeout(resolve));
 
 @Component({ selector: 'map-canvas', template: '' })
 class StubMapCanvasComponent {
   loaded = output<MapLibreMap>();
 }
 
+/** A map that shows all of the trace and draws nothing (a real one needs WebGL), with `more` of what a test needs */
+const fakeMap = (more: object = {}) =>
+  ({
+    getSource: () => undefined,
+    getCanvas: () => ({ style: {} }),
+    on: () => undefined,
+    fitBounds: () => undefined,
+    getBounds: () => new LngLatBounds([-85, 41], [-83, 43]),
+    project: () => ({ x: 300, y: 300 }),
+    ...more
+  }) as unknown as MapLibreMap;
+
 /** The map page, with `respond` answering its requests by URL */
 const setup = (respond: (url: string) => Promise<Response> = () => pending) => {
   const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation((url) => respond(String(url)));
+  // The timing lines' ends, which only a real map takes
+  vi.spyOn(Marker.prototype, 'addTo').mockReturnThis();
   TestBed.overrideComponent(MapComponent, {
     remove: { imports: [MapCanvasComponent] },
     add: { imports: [StubMapCanvasComponent] }
@@ -35,53 +44,54 @@ const setup = (respond: (url: string) => Promise<Response> = () => pending) => {
   const storage = TestBed.inject(Storage);
   const fixture = TestBed.createComponent(MapComponent);
   const calls = (path: RegExp) => fetchSpy.mock.calls.filter(([url]) => path.test(String(url)));
-  return { calls, storage, fixture, map: fixture.componentInstance };
+  const page = fixture.debugElement.injector.get(MapPageService);
+  return { calls, storage, fixture, map: fixture.componentInstance, page };
 };
 
 describe('MapComponent live trace and laps', () => {
   it('follows the current run', () => {
-    const { storage, map } = setup();
+    const { storage, page } = setup();
     storage.setCurrentRunId(1);
     storage.setCurrentRunId(2);
 
-    expect(map.runId()).toBe(2);
+    expect(page.runId()).toBe(2);
   });
 
   it('clears the trace and laps when the run changes', () => {
-    const { storage, fixture, map } = setup();
+    const { storage, fixture, page } = setup();
     storage.setCurrentRunId(1);
     storage.setTracks([track(7)]);
-    map.selectedTrackId.set(7);
+    page.selectedTrackId.set(7);
     storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
     fixture.detectChanges();
     storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
 
-    expect(map.trace()).toEqual([fix(42, 1000)]);
-    expect(map.lapTable()?.best).toBe('01:12.50');
+    expect(page.trace()).toEqual([fix(42, 1000)]);
+    expect(page.laps()).toEqual(laps);
 
     storage.setCurrentRunId(2);
     fixture.detectChanges();
 
-    expect(map.trace()).toEqual([]);
-    expect(map.lapTable()).toBeNull();
+    expect(page.trace()).toEqual([]);
+    expect(page.laps()).toEqual([]);
   });
 
   it("shows the run's stored trace, then appends only newer live fixes", async () => {
-    const { storage, fixture, map } = setup((url) =>
-      url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000), fix(42.1, 2000)])) : pending
+    const { storage, fixture, page } = setup((url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000), fix(42.0001, 2000)])) : pending
     );
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    [liveFix(42.2, 3000), liveFix(43, 2500), liveFix(44, 3000)].forEach((value) =>
+    [liveFix(42.0002, 3000), liveFix(42.0003, 2500), liveFix(42.0003, 3000)].forEach((value) =>
       storage.addValue(topics.gpsLocation(), value)
     );
 
-    expect(map.trace()).toEqual([fix(42, 1000), fix(42.1, 2000), fix(42.2, 3000)]);
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.0001, 2000), fix(42.0002, 3000)]);
   });
 
   it('keeps the trace when the socket drops and comes back on the same run', async () => {
-    const { calls, storage, fixture, map } = setup((url) =>
+    const { calls, storage, fixture, page } = setup((url) =>
       url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000)])) : pending
     );
     storage.setCurrentRunId(1);
@@ -93,27 +103,27 @@ describe('MapComponent live trace and laps', () => {
     fixture.detectChanges();
     await settle();
 
-    expect(map.trace()).toEqual([fix(42, 1000)]);
+    expect(page.trace()).toEqual([fix(42, 1000)]);
     expect(calls(/\/trace\//).length).toBe(1);
   });
 
   it('keeps the live fixes newer than the stored trace when it arrives', async () => {
     let finishTrace: (response: Response) => void = () => undefined;
-    const { storage, fixture, map } = setup((url) =>
+    const { storage, fixture, page } = setup((url) =>
       url.endsWith('/trace/1') ? new Promise((resolve) => (finishTrace = resolve)) : pending
     );
     storage.setCurrentRunId(1);
     fixture.detectChanges();
-    storage.addValue(topics.gpsLocation(), liveFix(42.1, 2000));
-    storage.addValue(topics.gpsLocation(), liveFix(42.3, 3000));
-    finishTrace(json([fix(42, 1000), fix(42.2, 2000)]));
+    storage.addValue(topics.gpsLocation(), liveFix(42.0001, 2000));
+    storage.addValue(topics.gpsLocation(), liveFix(42.0003, 3000));
+    finishTrace(json([fix(42, 1000), fix(42.0002, 2000)]));
     await settle();
 
-    expect(map.trace()).toEqual([fix(42, 1000), fix(42.2, 2000), fix(42.3, 3000)]);
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.0002, 2000), fix(42.0003, 3000)]);
   });
 
   it('toasts a failed stored trace and keeps drawing live fixes', async () => {
-    const { storage, fixture, map } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(failed) : pending));
+    const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(failed) : pending));
     const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
     storage.setCurrentRunId(1);
     fixture.detectChanges();
@@ -121,7 +131,7 @@ describe('MapComponent live trace and laps', () => {
     storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
 
     expect(toast).toHaveBeenCalledExactlyOnceWith({ severity: 'error', summary: 'GPS History Unavailable', detail: 'Down' });
-    expect(map.trace()).toEqual([fix(42, 1000)]);
+    expect(page.trace()).toEqual([fix(42, 1000)]);
   });
 
   it.each([
@@ -129,24 +139,18 @@ describe('MapComponent live trace and laps', () => {
     ['an off-the-globe', ['91', '-84']],
     ['a (0, 0)', ['0', '0']]
   ])('skips %s live fix and keeps drawing the ones after it', (_, values) => {
-    const { storage, fixture, map } = setup();
-    map.onMapLoaded({
-      getSource: () => undefined,
-      getCanvas: () => ({ style: {} }),
-      on: () => undefined,
-      fitBounds: () => undefined,
-      getBounds: () => new LngLatBounds([-85, 41], [-83, 43])
-    } as unknown as MapLibreMap);
+    const { storage, fixture, map, page } = setup();
+    map.onMapLoaded(fakeMap());
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     storage.addValue(topics.gpsLocation(), { values, time: '500', unit: 'deg' });
     storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
 
-    expect(map.trace()).toEqual([fix(42, 1000)]);
+    expect(page.trace()).toEqual([fix(42, 1000)]);
   });
 
   it('skips a live fix far ahead of the one before it and keeps drawing the ones after it', () => {
-    const { storage, fixture, map } = setup();
+    const { storage, fixture, page } = setup();
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     // a clock an hour ahead, then a real minute-long dropout
@@ -154,132 +158,234 @@ describe('MapComponent live trace and laps', () => {
       storage.addValue(topics.gpsLocation(), liveFix(42 + index / 10, timeMs))
     );
 
-    expect(map.trace()).toEqual([fix(42, 1000), fix(42.2, 2000), fix(42.4, 71_000)]);
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.2, 2000), fix(42.4, 71_000)]);
   });
 
   it('keeps every other fix once the trace passes the 10,000 scylla caps it at, and only every other new one after', async () => {
     const stored = Array.from({ length: 10_000 }, (_, index) => fix(42, index));
-    const { storage, fixture, map } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
+    const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
     storage.addValue(topics.gpsLocation(), liveFix(42.1, 10_000));
 
-    expect(map.trace().length).toBe(5_001);
-    expect([map.trace()[0], map.trace().at(-1)]).toEqual([fix(42, 0), fix(42.1, 10_000)]);
+    expect(page.trace().length).toBe(5_001);
+    expect([page.trace()[0], page.trace().at(-1)]).toEqual([fix(42, 0), fix(42.1, 10_000)]);
 
     [10_001, 10_002, 10_003].forEach((timeMs) => storage.addValue(topics.gpsLocation(), liveFix(42.1, timeMs)));
 
     // evenly spaced, with the newest fix drawn until the next replaces it
-    expect(map.trace().slice(-4)).toEqual([fix(42, 9_998), fix(42.1, 10_000), fix(42.1, 10_002), fix(42.1, 10_003)]);
+    expect(page.trace().slice(-4)).toEqual([fix(42, 9_998), fix(42.1, 10_000), fix(42.1, 10_002), fix(42.1, 10_003)]);
   });
 
-  it('shows the live laps of the selected track on the current run only', () => {
-    const { storage, map } = setup();
+  it("keeps the selected track's laps as they were when scylla resends them unchanged with another track's", () => {
+    const { storage, page } = setup();
     storage.setCurrentRunId(1);
     storage.setTracks([track(7), track(8)]);
-    map.selectedTrackId.set(7);
+    page.selectedTrackId.set(7);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] } });
+    const shown = page.laps();
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps], 8: laps } });
 
-    storage.setLiveLaps({ runId: 1, laps: { 8: laps } });
-    expect(map.lapTable()).toBeNull();
-
-    storage.setLiveLaps({ runId: 2, laps: { 7: laps } });
-    expect(map.lapTable()).toBeNull();
-
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] } });
-    expect(map.lapTable()?.best).toBe('01:12.50');
+    expect(page.laps()).toBe(shown);
   });
 
-  it("shows each lap's energy beside its times, updating as scylla sends it", () => {
-    const { storage, fixture } = setup();
+  it('shows the laps of the selected track on the current run only', () => {
+    const { storage, page } = setup();
     storage.setCurrentRunId(1);
-    storage.setTracks([placed]);
-    fixture.componentInstance.selectedTrackId.set(7);
-    const cells = (selector: string) =>
-      [...fixture.nativeElement.querySelectorAll(selector)].map((cell: HTMLElement) => cell.textContent?.trim());
+    storage.setTracks([track(7), track(8)]);
+    page.selectedTrackId.set(7);
 
-    storage.setLiveLaps({ runId: 1, laps: { 7: [{ ...laps[0], energyWh: null }] } });
-    fixture.detectChanges();
+    storage.setLiveLaps({ runId: 1, laps: { 8: laps } });
+    expect(page.laps()).toEqual([]);
 
-    expect(cells('aside th')).toEqual(['#', 'Time', 'Energy', 'Δ best']);
-    expect(cells('aside td')).toEqual(['1', '01:12.50', '—', '±00:00.00']);
+    storage.setLiveLaps({ runId: 2, laps: { 7: laps } });
+    expect(page.laps()).toEqual([]);
 
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
-    fixture.detectChanges();
-
-    expect(cells('aside td')[2]).toBe('14.2 Wh');
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] } });
+    expect(page.laps()).toEqual(laps);
   });
 });
 
-describe('MapComponent tracks', () => {
+describe('MapComponent sidebar', () => {
+  type Shown = Awaited<ReturnType<typeof shown>>;
+  /** The page with `tracks`, `id` selected, rendered and settled, so the Aria tabs have registered */
+  const shown = async (tracks: Track[], id: number | null = 7, respond?: (url: string) => Promise<Response>) => {
+    const view = setup(respond);
+    view.storage.setTracks(tracks);
+    view.page.selectedTrackId.set(id);
+    view.fixture.autoDetectChanges();
+    await view.fixture.whenStable();
+    const tabs = await TestbedHarnessEnvironment.loader(view.fixture).getHarness(TabsHarness);
+    const selectedTab = async () => (await tabs.getSelectedTab())?.getTitle();
+    const openTab = async (title: string) => {
+      await tabs.selectTab({ title });
+      await view.fixture.whenStable();
+    };
+    /** The text of the selected tab's panel */
+    const panel = () => view.fixture.nativeElement.querySelector('[role="tabpanel"]:not([inert])')?.textContent ?? '';
+    return { ...view, tabs, selectedTab, openTab, panel };
+  };
+
+  it('heads the sidebar with Track and Laps tabs, Track first', async () => {
+    const { tabs } = await shown([placed]);
+    const titles = await Promise.all((await tabs.getTabs()).map((tab) => tab.getTitle()));
+
+    expect(titles).toEqual(['Track', 'Laps']);
+  });
+
+  it.each([
+    ['Laps', 'the selected track has a start line', [placed], 7],
+    ['Track', 'the selected track has no start line', [track(7)], 7],
+    ['Track', 'no track is selected', [placed], null]
+  ])('opens on %s when %s', async (title, _, tracks, id) => {
+    const { selectedTab } = await shown(tracks, id);
+
+    expect(await selectedTab()).toBe(title);
+  });
+
+  it('holds the track and its timing lines on the Track tab, and the laps on the Laps tab', async () => {
+    const { storage, openTab, panel } = await shown([placed]);
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    await openTab('Track');
+
+    expect(panel()).toContain('Timing lines');
+    expect(panel()).not.toContain('01:12.50');
+
+    await openTab('Laps');
+
+    expect(panel()).toContain('01:12.50');
+    expect(panel()).not.toContain('Timing lines');
+  });
+
+  it('goes to the Laps tab once the start line is placed, and back to Track once it is cleared', async () => {
+    const { storage, fixture, selectedTab } = await shown([track(7)]);
+    storage.setTracks([placed]);
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Laps');
+
+    storage.setTracks([track(7)]);
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Track');
+  });
+
+  it('keeps the tab picked while the start line moves or another track with one is selected', async () => {
+    const { storage, page, fixture, openTab, selectedTab } = await shown([placed, { ...placed, id: 8 }]);
+    await openTab('Track');
+    storage.setTracks([
+      { ...placed, startLine: { ...placed.startLine!, b: { lat: 42.002, lon: -84 } } },
+      { ...placed, id: 8 }
+    ]);
+    page.selectedTrackId.set(8);
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Track');
+  });
+
+  it('moves focus to the Laps tab when it opens on its own, as placing the start line from the Track tab does', async () => {
+    const { storage, fixture } = await shown([track(7)]);
+    fixture.nativeElement.querySelector('button[aria-label="Place start line"]').focus();
+    storage.setTracks([placed]);
+    await fixture.whenStable();
+
+    expect(document.activeElement?.getAttribute('role')).toBe('tab');
+    expect(document.activeElement?.textContent?.trim()).toBe('Laps');
+  });
+
+  it("leaves focus where it is when the tab changes on its own while focus isn't in the sidebar", async () => {
+    const { storage, fixture } = await shown([track(7)]);
+    const outside = document.body.appendChild(document.createElement('button'));
+    outside.focus();
+    storage.setTracks([placed]);
+    await fixture.whenStable();
+
+    expect(document.activeElement).toBe(outside);
+    outside.remove();
+  });
+
+  it.each([
+    ['is saved', async ({ page }: Shown) => page.placeEnd({ lat: 42, lon: -84 })],
+    ['is canceled by Esc', async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))]
+  ])('stays on the Track tab as a line placed from it %s', async (_, finish) => {
+    const view = await shown([placed], 7, () => Promise.resolve(json(placed)));
+    await view.openTab('Track');
+    view.page.togglePlacing(LINES[1]);
+    view.page.placeEnd({ lat: 42, lon: -84.001 });
+    await finish(view);
+    await settle();
+    await view.fixture.whenStable();
+
+    expect(view.page.placing()).toBeNull();
+    expect(await view.selectedTab()).toBe('Track');
+  });
+
+  // Esc closes menus, the delete confirm and fields on the page too, and the page's Esc sees them all.
+  it('leaves the tab alone on an Esc while nothing is being placed', async () => {
+    const { fixture, openTab, selectedTab } = await shown([placed]);
+    await openTab('Track');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Track');
+  });
+
+  it('keeps the © OpenStreetMap link on the map, outside the tabs', async () => {
+    const { fixture } = await shown([placed]);
+    const link = fixture.nativeElement.querySelector('map-canvas ~ a[href="https://www.openstreetmap.org/copyright"]');
+
+    expect(link?.textContent).toContain('© OpenStreetMap contributors');
+  });
+});
+
+describe('MapComponent map', () => {
   const selected = (tracks: Track[], respond?: (url: string) => Promise<Response>) => {
-    const page = setup(respond);
-    page.storage.setTracks(tracks);
-    page.map.selectedTrackId.set(7);
-    return page;
+    const view = setup(respond);
+    view.storage.setTracks(tracks);
+    view.page.selectedTrackId.set(7);
+    return view;
   };
-  const latitudeInput = (page: ReturnType<typeof selected>): HTMLInputElement => {
-    page.fixture.detectChanges();
-    return page.fixture.nativeElement.querySelector('input[aria-label="Start line end 1 latitude"]');
-  };
-
-  it('heads each sidebar section', () => {
-    const page = selected([placed]);
-    page.fixture.detectChanges();
-    const headings = [...page.fixture.nativeElement.querySelectorAll('aside h2')].map((h: HTMLElement) => h.textContent);
-
-    expect(headings).toEqual(['Track', 'Timing lines', 'Laps']);
-  });
-
-  it("names each line's buttons by its line", () => {
-    const page = selected([placed]);
-    page.fixture.detectChanges();
-    const names = [...page.fixture.nativeElement.querySelectorAll('aside button[aria-label]')].map((button: HTMLElement) =>
-      button.getAttribute('aria-label')
-    );
-
-    expect(names).toEqual(['Clear start line', 'Place finish line']);
-  });
-
-  it("labels each line end's coordinates", () => {
-    const label = latitudeInput(selected([placed])).closest('label');
-
-    expect(label?.querySelector('span')?.textContent).toBe('End 1: latitude, longitude');
-  });
 
   it('keeps the same selected track when scylla resends unchanged tracks', () => {
-    const { storage, map } = selected([track(7), track(8)]);
-    const shown = map.selectedTrack();
+    const { storage, page } = selected([track(7), track(8)]);
+    const shown = page.selectedTrack();
     storage.setTracks([track(7), track(8)]);
 
-    expect(map.selectedTrack()).toBe(shown);
+    expect(page.selectedTrack()).toBe(shown);
   });
 
   it('stops placing when another track is selected', () => {
-    const { map } = selected([track(7), track(8)]);
-    map.togglePlacing(LINES[0]);
-    map.selectedTrackId.set(8);
+    const { page } = selected([track(7), track(8)]);
+    page.togglePlacing(LINES[0]);
+    page.selectedTrackId.set(8);
 
-    expect(map.placing()).toBeNull();
+    expect(page.placing()).toBeNull();
   });
 
   it('stops placing when the selected track is deleted', () => {
-    const { storage, map } = selected([track(7), track(8)]);
-    map.togglePlacing(LINES[0]);
+    const { storage, page } = selected([track(7), track(8)]);
+    page.togglePlacing(LINES[0]);
     storage.setTracks([track(8)]);
 
-    expect(map.selectedTrack()).toBeNull();
-    expect(map.placing()).toBeNull();
+    expect(page.selectedTrack()).toBeNull();
+    expect(page.placing()).toBeNull();
   });
 
-  const loadMap = (page: ReturnType<typeof selected>, coverage?: [number, number, number, number]) => {
+  it('stops placing on Escape', () => {
+    const { page } = selected([track(7)]);
+    page.togglePlacing(LINES[0]);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+
+    expect(page.placing()).toBeNull();
+  });
+
+  const loadMap = (view: ReturnType<typeof selected>, coverage?: [number, number, number, number]) => {
     const fitBounds = vi.fn();
-    page.map.onMapLoaded({
-      getSource: (id: string) => (id === 'basemap' && coverage ? { bounds: coverage } : undefined),
-      getCanvas: () => ({ style: {} }),
-      on: () => undefined,
-      fitBounds
-    } as unknown as MapLibreMap);
+    view.map.onMapLoaded(
+      fakeMap({ getSource: (id: string) => (id === 'basemap' && coverage ? { bounds: coverage } : undefined), fitBounds })
+    );
     return fitBounds;
   };
 
@@ -290,13 +396,11 @@ describe('MapComponent tracks', () => {
   });
 
   it("frames a selected track's lines while there is no trace", () => {
-    const page = selected([track(8), placed]);
-    const fitBounds = loadMap(page);
-    page.map.selectTrack(track(8));
-    page.map.selectTrack(placed);
+    const view = selected([track(8), placed]);
+    const fitBounds = loadMap(view);
+    view.page.selectTrack(placed);
 
-    expect(page.map.selectedTrackId()).toBe(7);
-    expect(fitBounds).toHaveBeenCalledOnce();
+    expect(view.page.selectedTrackId()).toBe(7);
     expect(fitBounds.mock.lastCall?.[0].toArray()).toEqual([
       [-84, 42],
       [-84, 42.001]
@@ -304,14 +408,12 @@ describe('MapComponent tracks', () => {
   });
 
   it('saves the line placed by two map clicks where they were clicked, and only that line', () => {
-    const { calls, map } = selected([track(7)]);
+    const { calls, map, page } = selected([track(7)]);
     const clicks: ((event: { lngLat: { lng: number; lat: number } }) => void)[] = [];
-    map.onMapLoaded({
-      getSource: () => undefined,
-      getCanvas: () => ({ style: {} }),
-      on: (type: string, handler: (typeof clicks)[number]) => type === 'click' && clicks.push(handler)
-    } as unknown as MapLibreMap);
-    map.togglePlacing(LINES[0]);
+    map.onMapLoaded(
+      fakeMap({ on: (type: string, handler: (typeof clicks)[number]) => type === 'click' && clicks.push(handler) })
+    );
+    page.togglePlacing(LINES[0]);
     clicks[0]({ lngLat: { lng: -84, lat: 42 } });
     clicks[0]({ lngLat: { lng: -84, lat: 42.001 } });
 
@@ -323,86 +425,79 @@ describe('MapComponent tracks', () => {
     ]);
   });
 
-  it('saves a typed coordinate as that end of the line', () => {
-    const page = selected([placed]);
-    const latitude = latitudeInput(page);
-    latitude.value = '42.0005';
-    latitude.dispatchEvent(new Event('change'));
+  it('draws the line being placed from its first end to the cursor, and redraws nothing as the cursor moves otherwise', () => {
+    const { map, page } = selected([track(7)]);
+    const setData = vi.fn();
+    map.onMapLoaded(fakeMap({ getSource: (id: string) => (id === 'draft' ? { setData } : undefined) }));
+    const moveTo = (lat: number) => {
+      page.cursor.set({ point: { lat, lon: -84 }, fix: null });
+      TestBed.tick();
+    };
+    TestBed.tick();
+    setData.mockClear();
+    moveTo(42);
+    moveTo(42.0005);
 
-    expect(page.calls(/\/tracks\//)).toEqual([
-      [
-        expect.stringMatching(/\/tracks\/edit\/7\/start$/),
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ ...placed.startLine, a: { lat: 42.0005, lon: -84 } })
-        }
+    expect(setData).not.toHaveBeenCalled();
+
+    page.togglePlacing(LINES[0]);
+    page.placeEnd({ lat: 42, lon: -84 });
+    moveTo(42.001);
+
+    expect(setData.mock.lastCall?.[0].features.map(({ geometry }: { geometry: unknown }) => geometry)).toContainEqual({
+      type: 'LineString',
+      coordinates: [
+        [-84, 42],
+        [-84, 42.001]
       ]
-    ]);
+    });
   });
 
-  it('puts back a typed coordinate that scylla rejects', async () => {
-    const page = selected([placed], (url) => (url.includes('/tracks/edit/') ? Promise.resolve(failed) : pending));
-    const latitude = latitudeInput(page);
-    latitude.value = '91';
-    latitude.dispatchEvent(new Event('change'));
-    await settle();
+  it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {
+    const { map, page } = selected([track(7)]);
+    const handlers = new Map<string, (event: unknown) => void>();
+    map.onMapLoaded(fakeMap({ on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler) }));
+    const marker = document.createElement('div');
+    marker.className = 'maplibregl-marker';
+    const moveOver = (target: Element) => {
+      const event = new MouseEvent('mousemove');
+      Object.defineProperty(event, 'target', { value: target });
+      handlers.get('mousemove')?.({ lngLat: { lng: -84, lat: 42 }, originalEvent: event });
+    };
+    moveOver(document.createElement('canvas'));
 
-    expect(latitude.value).toBe('42.000000');
+    expect(page.cursor()).toEqual({ point: { lat: 42, lon: -84 }, fix: null });
+
+    // a pan's start, and its end once it has coasted on past the pointer
+    for (const type of ['movestart', 'moveend']) {
+      moveOver(document.createElement('canvas'));
+      handlers.get(type)?.({});
+
+      expect(page.cursor()).toBeNull();
+    }
+
+    moveOver(document.createElement('canvas'));
+    moveOver(marker.appendChild(document.createElement('span')));
+
+    expect(page.cursor()).toBeNull();
   });
 
-  it('ignores a second write while one is saving', async () => {
-    const { calls, map } = selected([placed]);
-    map.clearLine(LINES[0]);
-    map.clearLine(LINES[0]);
-    await settle();
+  // MapLibre's own drag takes any button, so a right drag would move the end, and could leave it stuck to the pointer.
+  it("moves a line's end only on a left drag, as only a left press on it reaches the map", () => {
+    const view = selected([placed]);
+    const container = document.createElement('div');
+    vi.spyOn(Marker.prototype, 'addTo').mockImplementation(function (this: Marker) {
+      container.appendChild(this.getElement());
+      return this;
+    });
+    loadMap(view);
+    TestBed.tick();
+    const reached: number[] = [];
+    container.addEventListener('mousedown', ({ button }) => reached.push(button));
+    const end = container.firstElementChild;
+    [2, 1, 0].forEach((button) => end?.dispatchEvent(new MouseEvent('mousedown', { button, bubbles: true })));
 
-    expect(calls(/\/tracks\/edit\//).length).toBe(1);
-  });
-
-  it('deletes a track once the dialog confirms it', () => {
-    const { calls, map } = selected([track(7)]);
-    vi.spyOn(TestBed.inject(ConfirmService), 'confirm').mockImplementation(({ accept }) => accept?.());
-    map.confirmDelete(track(7));
-
-    expect(calls(/\/tracks\//)).toEqual([[expect.stringMatching(/\/tracks\/delete\/7$/), { method: 'POST' }]]);
-  });
-});
-
-describe('MapComponent new track', () => {
-  const create = async (addResponse: Promise<Response>) => {
-    const page = setup((url) => (url.endsWith('/tracks/add') ? addResponse : pending));
-    page.fixture.detectChanges();
-    await page.fixture.whenStable();
-    const nameInput: HTMLInputElement = page.fixture.nativeElement.querySelector('input[placeholder="New track name"]');
-    nameInput.value = 'Gainesville';
-    nameInput.dispatchEvent(new Event('input'));
-    const pressEnter = () => nameInput.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    pressEnter();
-    return { ...page, nameInput, pressEnter };
-  };
-
-  it('clears the name and selects the track once it is created', async () => {
-    const { map, nameInput } = await create(Promise.resolve(json(track(9, 'Gainesville'))));
-    await settle();
-
-    expect(nameInput.value).toBe('');
-    expect(map.selectedTrackId()).toBe(9);
-  });
-
-  it('keeps the name when the create fails', async () => {
-    const { map, nameInput } = await create(Promise.resolve(failed));
-    await settle();
-
-    expect(nameInput.value).toBe('Gainesville');
-    expect(map.selectedTrackId()).toBeNull();
-  });
-
-  it('ignores Enter while a create is in flight', async () => {
-    const { calls, pressEnter } = await create(pending);
-    pressEnter();
-    await settle();
-
-    expect(calls(/\/tracks\/add$/).length).toBe(1);
+    expect(container.children.length).toBe(2);
+    expect(reached).toEqual([0]);
   });
 });

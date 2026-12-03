@@ -10,7 +10,8 @@ import {
 } from '@angular/core';
 import { Map as MapLibreMap, NavigationControl, addProtocol, setWorkerUrl } from 'maplibre-gl';
 import { Protocol } from 'pmtiles';
-import { MAP_STYLE } from 'src/utils/map.utils';
+import { mapStyle } from 'src/utils/map.utils';
+import { OVERLAYS } from '../layers/overlays';
 import { linkMapLibreStyles } from '../maplibre-styles';
 
 addProtocol('pmtiles', new Protocol().tile);
@@ -31,7 +32,7 @@ export default class MapCanvasComponent {
     const destroyRef = inject(DestroyRef);
     linkMapLibreStyles(inject(DOCUMENT));
     afterNextRender(() => {
-      const map = new MapLibreMap({ container, style: MAP_STYLE, zoom: 1, attributionControl: false });
+      const map = new MapLibreMap({ container, style: mapStyle(OVERLAYS), zoom: 1, attributionControl: false });
       destroyRef.onDestroy(() => map.remove());
       map.addControl(new NavigationControl({ showCompass: false }), 'top-right');
       map.on('load', () => this.loaded.emit(map));
