@@ -17,12 +17,12 @@ pub mod services;
 
 pub mod argos_inserter;
 pub mod db_handler;
-pub mod mqtt_processor;
 pub mod zenoh_processor;
 
 pub mod metadata_structs;
 pub mod rule_structs;
 pub mod socket_handler;
+pub mod socket_subscriptions;
 pub mod track_handler;
 
 #[allow(non_snake_case)]

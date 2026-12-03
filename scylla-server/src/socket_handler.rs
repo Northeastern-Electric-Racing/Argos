@@ -22,6 +22,7 @@ use crate::metadata_structs::{
     map_dti_flt,
 };
 use crate::rule_structs::{RULE_SOCKET_KEY, RuleManager};
+use crate::socket_subscriptions::{SubscribesTopics, Subscriptions};
 use crate::{ClientData, SOCKET_DISCARD_PERCENT};
 
 pub async fn socket_handler(
@@ -43,7 +44,10 @@ pub async fn socket_handler(
             },
             res = data_channel.recv() => {
                 match res {
-                    Ok(data) => send_socket_msg(&data, &mut upload_counter, &io, DATA_SOCKET_KEY).await,
+                    Ok(data) => {
+                        msgs_since_hb += 1;
+                        send_socket_msg(&data, &mut upload_counter, &io, DATA_SOCKET_KEY).await;
+                    }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!("Socket handler lagged behind, skipped {} messages!", n);
                     }
@@ -149,51 +153,12 @@ pub async fn socket_handler_with_metadata(
     // END METADATA
 
     // BEGIN rules
-    // socket_map must not be written outside of these closures.
-    // a map of client_ids to their respective socket IDs for identifying where notifications go
+    // a map of client_ids to their respective socket IDs for identifying where notifications go;
+    // written only by the handlers attach_namespace attaches
     let client_socket_map: Arc<RwLock<FxHashMap<String, Sid>>> =
         Arc::new(RwLock::new(FxHashMap::default()));
-    // Map the client in connect middleware, which socketioxide awaits before it sends the
-    // CONNECT ack. Mapping in the handler instead runs after the ack, so a Rule firing in
-    // between finds no socket for an already-connected client and drops its subscriptions.
-    let mapping_socket_map = client_socket_map.clone();
-    let map_client = move |socket: SocketRef, SocketClientId(client_id): SocketClientId| {
-        let socket_map = mapping_socket_map.clone();
-        async move {
-            if client_id.is_empty() {
-                // still connect: telemetry doesn't need a client id, only Rule notifications do
-                warn!("Could not extract clientId query parameter, client unauthenticated");
-            } else {
-                debug!(
-                    "Establishing client connection with {} on socket_id {}",
-                    client_id, socket.id
-                );
-                socket_map.write().await.insert(client_id, socket.id);
-            }
-            Ok::<(), Infallible>(())
-        }
-    };
-    let unmapping_socket_map = client_socket_map.clone();
-    io.ns(
-        "/",
-        (move |socket: SocketRef, SocketClientId(client_id): SocketClientId| {
-            let socket_map = unmapping_socket_map.clone();
-            async move {
-                if client_id.is_empty() {
-                    return;
-                }
-                let sid = socket.id;
-                socket.on_disconnect(async move || {
-                    let mut socket_map = socket_map.write().await;
-                    // a reconnect may already have mapped this client to a newer socket
-                    if socket_map.get(&client_id) == Some(&sid) {
-                        socket_map.remove(&client_id);
-                    }
-                });
-            }
-        })
-        .with(map_client),
-    );
+    let subscriptions = Arc::new(Subscriptions::default());
+    attach_namespace(&io, subscriptions.clone(), client_socket_map.clone());
 
     let mut msg_cnt = 0u64;
     let mut last_instant = tokio::time::Instant::now();
@@ -213,18 +178,18 @@ pub async fn socket_handler_with_metadata(
                 match res {
                     Ok(data) => {
                         msg_cnt += 1;
+                        msgs_since_hb += 1;
                         // DIAGNOSTIC PROBE (disabled): sample 1/500 messages to localize lag --
                         // emit() duration vs data age at emit. Re-enable when isolating socket
                         // vs upstream latency.
                         // let sample = msg_cnt % 500 == 0;
                         // let age_ms = sample.then(|| (Utc::now() - data.timestamp).num_milliseconds());
                         // let emit_start = sample.then(tokio::time::Instant::now);
-                        send_socket_msg(
-                            &data,
-                            &mut upload_counter,
-                            &io,
-                            DATA_SOCKET_KEY,
-                        ).await;
+                        if keep_message(&mut upload_counter)
+                            && let Err(err) = subscriptions.emit_data(&io, &data).await
+                        {
+                            log_broadcast_err(&err);
+                        }
                         // if let (Some(age), Some(start)) = (age_ms, emit_start) {
                         //     debug!(
                         //         "emit sample: io.emit() took {:?}; data was {} ms old when emitted (sockets: {})",
@@ -316,6 +281,77 @@ pub async fn socket_handler_with_metadata(
                 last_instant = tokio::time::Instant::now();
             }
         }
+    }
+}
+
+/// Attaches the `/` namespace's connect middleware and connect handler: each socket's `clientId`
+/// is mapped to it in `client_socket_map`, and its `data` delivery goes through `subscriptions`.
+///
+/// `set_subscriptions` is registered in connect middleware, which socketioxide awaits before it
+/// acks the connection, so a list the client sends as soon as it is acked finds its handler. The
+/// socket is counted only from the connect handler: socketioxide accepts the socket after
+/// middleware returns, and drops one whose transport closes before that without running its
+/// disconnect handler.
+pub(crate) fn attach_namespace(
+    io: &SocketIo,
+    subscriptions: Arc<Subscriptions>,
+    client_socket_map: Arc<RwLock<FxHashMap<String, Sid>>>,
+) {
+    let mw_subscriptions = subscriptions.clone();
+    let register_subscriptions =
+        move |socket: SocketRef, SocketClientId(client_id): SocketClientId| {
+            let subscriptions = mw_subscriptions.clone();
+            let socket_map = client_socket_map.clone();
+            async move {
+                // Attached before the socket is mapped or started, so once it is accepted, whenever it
+                // drops, both are undone, even before its connect handler has run.
+                let gone_subscriptions = subscriptions.clone();
+                let gone_socket_map = socket_map.clone();
+                let gone_client_id = client_id.clone();
+                socket.on_disconnect(async move |socket: SocketRef| {
+                    gone_subscriptions.unregister(&socket);
+                    if !gone_client_id.is_empty() {
+                        unmap_if_current(
+                            &mut *gone_socket_map.write().await,
+                            &gone_client_id,
+                            socket.id,
+                        );
+                    }
+                });
+                if !client_id.is_empty() {
+                    debug!(
+                        "Establishing client connection with {} on socket_id {}",
+                        client_id, socket.id
+                    );
+                    socket_map.write().await.insert(client_id, socket.id);
+                }
+                subscriptions.register(&socket);
+                Ok::<(), Infallible>(())
+            }
+        };
+    io.ns(
+        "/",
+        (async move |socket: SocketRef,
+                     SubscribesTopics(subscribes): SubscribesTopics,
+                     SocketClientId(client_id): SocketClientId| {
+            if client_id.is_empty() {
+                warn!("Could not extract clientId query parameter, client unauthenticated");
+            }
+            #[cfg(test)]
+            subscriptions.before_start().await;
+            subscriptions.start(&socket, !subscribes);
+            #[cfg(test)]
+            subscriptions.after_start(socket.id);
+        })
+        .with(register_subscriptions),
+    );
+}
+
+/// Removes `client_id` from the client map if it still maps to `sid`: a reconnect with the same
+/// `clientId` may already have mapped it to its new socket.
+fn unmap_if_current(client_socket_map: &mut FxHashMap<String, Sid>, client_id: &str, sid: Sid) {
+    if client_socket_map.get(client_id) == Some(&sid) {
+        client_socket_map.remove(client_id);
     }
 }
 
@@ -483,33 +519,57 @@ async fn send_socket_msg<T>(
 ) where
     T: Serialize,
 {
-    // `SOCKET_DISCARD_PERCENT` is the percent of messages to DROP: 0 keeps everything,
-    // 100 drops everything. Cycle the counter through 0..100 and keep the message only
-    // when its position is at or above the discard threshold, e.g. a value of 25 drops
-    // positions 0..24 (~25%) and keeps positions 25..99 (~75%).
-    *upload_counter = upload_counter.wrapping_add(1) % 100;
-    if *upload_counter >= SOCKET_DISCARD_PERCENT.load(Ordering::Relaxed) {
-        match io
+    if keep_message(upload_counter)
+        && let Err(err) = io
             .emit(
                 socket_key,
                 &serde_json::to_string(client_data).expect("Could not serialize ClientData"),
             )
             .await
-        {
-            Ok(()) => (),
-            Err(err) => match err {
-                socketioxide::BroadcastError::Socket(e) => {
-                    trace!("Socket: Transmit error: {:?}", e);
-                }
-                socketioxide::BroadcastError::Serialize(_) => {
-                    warn!("Socket: Serialize error: {}", err);
-                }
-                socketioxide::BroadcastError::Adapter(_) => {
-                    warn!("Socket: Adapter error: {}", err);
-                }
-            },
-        }
-    } else {
+    {
+        log_broadcast_err(&err);
+    }
+}
+
+/// `SOCKET_DISCARD_PERCENT` is the percent of messages to DROP: 0 keeps everything,
+/// 100 drops everything. Cycle the counter through 0..100 and keep the message only
+/// when its position is at or above the discard threshold, e.g. a value of 25 drops
+/// positions 0..24 (~25%) and keeps positions 25..99 (~75%).
+fn keep_message(upload_counter: &mut u8) -> bool {
+    *upload_counter = upload_counter.wrapping_add(1) % 100;
+    let keep = *upload_counter >= SOCKET_DISCARD_PERCENT.load(Ordering::Relaxed);
+    if !keep {
         trace!("Discarding message!");
+    }
+    keep
+}
+
+fn log_broadcast_err(err: &socketioxide::BroadcastError) {
+    match err {
+        socketioxide::BroadcastError::Socket(e) => {
+            trace!("Socket: Transmit error: {:?}", e);
+        }
+        socketioxide::BroadcastError::Serialize(_) => {
+            warn!("Socket: Serialize error: {}", err);
+        }
+        socketioxide::BroadcastError::Adapter(_) => {
+            warn!("Socket: Adapter error: {}", err);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_is_unmapped_only_from_its_current_socket() {
+        let (old, new) = (Sid::new(), Sid::new());
+        let mut map = FxHashMap::default();
+        map.insert("client".to_string(), new);
+        unmap_if_current(&mut map, "client", old); // the old socket's late disconnect
+        assert_eq!(map.get("client"), Some(&new));
+        unmap_if_current(&mut map, "client", new);
+        assert!(map.is_empty());
     }
 }
