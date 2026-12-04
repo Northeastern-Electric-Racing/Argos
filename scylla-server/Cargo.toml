@@ -40,7 +40,7 @@ rangemap = "1.7.1"
 axum-macros = "0.5.1"
 diesel-async = { version = "0.9", features = ["postgres", "bb8", "async-connection-wrapper", "tokio"] }
 rustc-hash = "2.1.2"
-evalexpr = "13.1.0"
+evalexpr = "14.0.0"
 serde_with = "3.21.0"
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 zenoh = "1.9.0"
