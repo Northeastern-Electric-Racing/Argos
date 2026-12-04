@@ -1,4 +1,4 @@
-import { Injectable, computed, inject, linkedSignal, signal } from '@angular/core';
+import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
 import { EMPTY, filter, from, merge, switchMap, tap } from 'rxjs';
@@ -13,6 +13,11 @@ import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
+// The same for a track's lines alone, a few meters long: far enough out that the roads around show where they are
+const LINES_FIT_ZOOM = 17;
+// How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
+// move it every second or two
+const REFIT_ZOOM_STEP = 0.5;
 // As scylla caps the stored trace; past it, every other fix is kept.
 const MAX_TRACE_FIXES = 10_000;
 // As scylla drops a fix this far ahead of the one before it: its clock is wrong, and drawn, it would hold back every fix
@@ -84,6 +89,13 @@ export class MapPageService {
   });
 
   constructor() {
+    // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
+    // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
+    // already.
+    const trackToFrame = computed(() => this.map() && this.selectedTrack()?.id);
+    effect(() => {
+      if (trackToFrame() !== undefined && untracked(this.trace).length === 0) untracked(() => this.frame());
+    });
     toObservable(this.runId)
       .pipe(
         switchMap((runId) => {
@@ -126,8 +138,6 @@ export class MapPageService {
 
   selectTrack(track: Track) {
     this.selectedTrackId.set(track.id);
-    // Before the car drives there is no trace to frame, so show where the track's lines are.
-    if (this.trace().length === 0) this.fit(linePoints(track));
   }
 
   togglePlacing(spec: LineSpec) {
@@ -204,8 +214,10 @@ export class MapPageService {
         const longer = [...(tail++ % every === 0 ? trace : trace.slice(0, -1)), point];
         if (longer.length > MAX_TRACE_FIXES) [every, tail] = [every * 2, 0];
         this.traceFixes.set(longer.length > MAX_TRACE_FIXES ? longer.filter((_, index) => index % 2 === 0) : longer);
-        if (this.trace().length === 1 || (this.followCar && !this.map()?.getBounds().contains(point)))
-          this.fit(this.trace());
+        const map = this.map();
+        if (this.trace().length === 1) this.fit(this.trace());
+        else if (map && this.followCar && !map.getBounds().contains(point))
+          this.fit(this.trace(), map.getZoom() - REFIT_ZOOM_STEP);
       })
     );
   }
@@ -217,7 +229,7 @@ export class MapPageService {
         if (!history) return;
         const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
         this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
-        this.fit(this.trace());
+        if (this.followCar) this.fit(this.trace());
       })
     );
   }
@@ -242,10 +254,17 @@ export class MapPageService {
     return null;
   }
 
-  private fit(points: Coordinate[]) {
+  // The trace or, before the car drives, where the selected track's lines are
+  private frame() {
+    const [trace, track] = [this.trace(), this.selectedTrack()];
+    if (trace.length === 0 && track) this.fit(linePoints(track), LINES_FIT_ZOOM);
+    else this.fit(trace);
+  }
+
+  private fit(points: Coordinate[], maxZoom = MAX_FIT_ZOOM) {
     const map = this.map();
     if (!map || points.length === 0) return;
     const bounds = points.reduce((bounds, point) => bounds.extend(point), new LngLatBounds(points[0], points[0]));
-    map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom: MAX_FIT_ZOOM, animate: false });
+    map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom, animate: false });
   }
 }

@@ -395,16 +395,70 @@ describe('MapComponent map', () => {
     expect(fitBounds).toHaveBeenCalledExactlyOnceWith([-84.6, 41.8, -70.7, 43.7], expect.anything());
   });
 
-  it("frames a selected track's lines while there is no trace", () => {
+  it("frames a selected track's lines while there is no trace, from far enough out to show the roads around", () => {
     const view = selected([track(8), placed]);
+    view.page.selectTrack(track(8));
     const fitBounds = loadMap(view);
+    TestBed.tick();
     view.page.selectTrack(placed);
+    TestBed.tick();
 
     expect(view.page.selectedTrackId()).toBe(7);
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ maxZoom: 17 }));
     expect(fitBounds.mock.lastCall?.[0].toArray()).toEqual([
       [-84, 42],
       [-84, 42.001]
     ]);
+  });
+
+  it("frames the trace again as the car leaves the map, half a zoom level out at least, so a first lap doesn't move the map with every fix", () => {
+    const view = selected([track(7)]);
+    const fitBounds = vi.fn();
+    let inView = true;
+    view.map.onMapLoaded(fakeMap({ fitBounds, getBounds: () => ({ contains: () => inView }), getZoom: () => 17 }));
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    const drive = (timeMs: number) => view.storage.addValue(topics.gpsLocation(), liveFix(42 + timeMs / 1e7, timeMs));
+    drive(1000);
+    fitBounds.mockClear();
+    drive(2000);
+
+    expect(fitBounds).not.toHaveBeenCalled();
+
+    inView = false;
+    drive(3000);
+
+    expect(fitBounds).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ maxZoom: 16.5 }));
+  });
+
+  it('stops framing the trace once the user zooms by the wheel, which can start without saying so', () => {
+    const view = selected([track(7)]);
+    const handlers = new Map<string, (event: unknown) => void>();
+    const fitBounds = vi.fn();
+    view.map.onMapLoaded(
+      fakeMap({ on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler), fitBounds })
+    );
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    view.storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+    fitBounds.mockClear();
+    handlers.get('wheel')?.({});
+    handlers.get('resize')?.({});
+
+    expect(fitBounds).not.toHaveBeenCalled();
+  });
+
+  it("leaves the map where it is as a track is selected once there's a trace", () => {
+    const view = selected([track(7), { ...placed, id: 8 }]);
+    const fitBounds = loadMap(view);
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    view.storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+    fitBounds.mockClear();
+    view.page.selectTrack({ ...placed, id: 8 });
+    TestBed.tick();
+
+    expect(fitBounds).not.toHaveBeenCalled();
   });
 
   it('saves the line placed by two map clicks where they were clicked, and only that line', () => {

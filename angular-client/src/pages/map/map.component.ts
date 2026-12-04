@@ -86,6 +86,8 @@ export default class MapComponent {
       clearCursor();
       if (event.originalEvent) this.page.stopFollowing();
     });
+    // A zoom by the wheel can start without its originalEvent, as MapLibre waits to tell a wheel from a trackpad
+    map.on('wheel', () => this.page.stopFollowing());
     map.on('moveend', clearCursor);
   }
 }
