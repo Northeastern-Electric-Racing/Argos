@@ -1,9 +1,9 @@
 import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal, DestroyRef } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import HalfGaugeComponent from 'src/components/half-gauge/half-gauge.component';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import { GaugeStatComponent } from 'src/components/gauge-stat/gauge-stat.component';
 import Storage from 'src/services/storage.service';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import SessionsPanelComponent from './sessions-panel/sessions-panel.component';
 import TimerHeroComponent from './timer-hero/timer-hero.component';
@@ -44,9 +44,23 @@ export default class LapTimerPageComponent implements OnInit {
   readonly liveMotorTemp = signal(0);
   readonly liveSoc = signal(0);
 
-  readonly speedGraphTopics = [topics.speed()];
-  readonly socGraphTopics = [topics.stateOfCharge()];
-  readonly motorTempGraphTopics = [topics.motorTemp()];
+  /** Every topic the page shows, listed once: its subscriptions and each gauge's graph link both come from these. */
+  private readonly speedBinding: TopicBinding = {
+    topic: topics.speed(),
+    onValue: (v) => this.liveSpeed.set(parseFloat(v.values[0]) || 0)
+  };
+  private readonly socBinding: TopicBinding = {
+    topic: topics.stateOfCharge(),
+    onValue: (v) => this.liveSoc.set(parseFloat(v.values[0]) || 0)
+  };
+  private readonly motorTempBinding: TopicBinding = {
+    topic: topics.motorTemp(),
+    onValue: (v) => this.liveMotorTemp.set(parseFloat(v.values[0]) || 0)
+  };
+
+  readonly speedGraphTopics = graphTopicsOf([this.speedBinding]);
+  readonly socGraphTopics = graphTopicsOf([this.socBinding]);
+  readonly motorTempGraphTopics = graphTopicsOf([this.motorTempBinding]);
 
   readonly speedGaugeColor = signal('#1ae824');
 
@@ -69,17 +83,6 @@ export default class LapTimerPageComponent implements OnInit {
     const high = styles.getPropertyValue('--color-battery-high').trim();
     if (high) this.speedGaugeColor.set(high);
 
-    this.storage
-      .get(topics.speed())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((v) => this.liveSpeed.set(parseFloat(v.values[0]) || 0));
-    this.storage
-      .get(topics.motorTemp())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((v) => this.liveMotorTemp.set(parseFloat(v.values[0]) || 0));
-    this.storage
-      .get(topics.stateOfCharge())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((v) => this.liveSoc.set(parseFloat(v.values[0]) || 0));
+    subscribeToBindings(this.storage, this.destroyRef, [this.speedBinding, this.motorTempBinding, this.socBinding]);
   }
 }

@@ -17,7 +17,9 @@ export default class BalancingStatusComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   displayLight = input<boolean>(true);
   private storage = inject(Storage);
-  readonly graphTopics = [topics.statusBalancing()];
+  /** The one topic this card shows: its subscription and its graph link both use it. */
+  private readonly topic = topics.statusBalancing();
+  readonly graphTopics = [this.topic];
   isBalancing = signal(false);
   protected lightClass = computed(() => (this.isBalancing() ? statusLightClasses.balancing : statusLightClasses.off));
   currentSeconds = signal(0);
@@ -25,7 +27,7 @@ export default class BalancingStatusComponent implements OnInit {
 
   ngOnInit() {
     this.storage
-      .getTimerData(topics.statusBalancing())
+      .getTimerData(this.topic)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
         const statusBalancingValue = value.last_value;

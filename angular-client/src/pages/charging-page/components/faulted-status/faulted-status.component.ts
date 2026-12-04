@@ -17,7 +17,9 @@ export default class FaultedStatusComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   displayLight = input<boolean>(true);
   private storage = inject(Storage);
-  readonly graphTopics = [topics.bmsMode()];
+  /** The one topic this card shows: its subscription and its graph link both use it. */
+  private readonly topic = topics.bmsMode();
+  readonly graphTopics = [this.topic];
   isFaulted = signal(false);
   protected lightClass = computed(() => (this.isFaulted() ? statusLightClasses.faulted : statusLightClasses.off));
   currentSeconds = signal(0);
@@ -25,7 +27,7 @@ export default class FaultedStatusComponent implements OnInit {
 
   ngOnInit() {
     this.storage
-      .getTimerData(topics.bmsMode())
+      .getTimerData(this.topic)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
         const statusStateValue = value.last_value;

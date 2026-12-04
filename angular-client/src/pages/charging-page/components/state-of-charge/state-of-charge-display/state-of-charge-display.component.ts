@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import Storage from 'src/services/storage.service';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../../components/info-background/info-background.component';
@@ -17,15 +17,19 @@ import HStackComponent from 'src/components/hstack/hstack.component';
 export default class StateOfChargeDisplayComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   private storage = inject(Storage);
-  readonly graphTopics = [topics.stateOfCharge()];
+  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
+  private readonly bindings: TopicBinding[] = [
+    {
+      topic: topics.stateOfCharge(),
+      onValue: (value) => {
+        this.stateOfCharge = floatPipe(value.values[0]);
+      }
+    }
+  ];
+  readonly graphTopics = graphTopicsOf(this.bindings);
   stateOfCharge: number = 0;
 
   ngOnInit() {
-    this.storage
-      .get(topics.stateOfCharge())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.stateOfCharge = floatPipe(value.values[0]);
-      });
+    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
   }
 }
