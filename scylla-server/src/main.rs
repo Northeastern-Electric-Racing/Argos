@@ -33,7 +33,7 @@ use scylla_server::{
     rule_structs::RuleManager,
     socket_handler::{socket_handler, socket_handler_with_metadata},
     track_handler::{LiveRunHandle, TracksChanged, track_handler},
-    zenoh_processor::ZenohProcessor,
+    zenoh_processor::{ZenohProcessor, run_zenoh_task},
 };
 use scylla_server::{ClientData, argos_inserter::ArgosInserter, db_handler};
 use socketioxide::{SocketIo, extract::SocketRef};
@@ -321,15 +321,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!(task = "batching_loop", "task ended: {:?}", res);
     });
 
-    let recv = ZenohProcessor::new(
+    // spawn the zenoh processor, which connects in the background so the API is up while it waits for a router
+    let zenoh_conf = zenoh::Config::from_file(cli.zenoh_conf).expect("Could not find Zenoh conf");
+    let zenoh_processor = ZenohProcessor::new(
         siren_send_db,
         siren_send_socket,
         siren_recv_out,
         token.clone(),
-        cli.zenoh_conf,
-    )
-    .await;
-    task_tracker.spawn(recv.process_zenoh(pool.clone()));
+        zenoh_conf,
+    );
+    let zenoh_session_open = zenoh_processor.session_open();
+    task_tracker.spawn(run_zenoh_task(
+        zenoh_processor.process_zenoh(pool.clone()),
+        token.clone(),
+    ));
 
     let app = Router::new()
         .merge(
@@ -379,7 +384,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "/config/set/{configKey}",
                     post(car_command_controller::send_config_command),
                 )
-                .layer(Extension(siren_send_out)),
+                .layer(Extension(siren_send_out))
+                .layer(Extension(zenoh_session_open)),
         )
         .merge(
             Router::new()
@@ -496,12 +502,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Initialization complete, ready...");
     info!("Use Ctrl+C or SIGINT to exit cleanly!");
 
-    // listen for ctrl_c, then cancel, close, and await for all tasks in the tracker.  Other tasks cancel vai the default tokio system
-    signal::ctrl_c()
-        .await
-        .expect("Could not read cancellation trigger (ctr+c)");
-    info!("Received exit signal, shutting down!");
+    // listen for ctrl_c, or a task failing, then cancel, close, and await for all tasks in the tracker.  Other tasks cancel vai the default tokio system
+    let failed = tokio::select! {
+        res = signal::ctrl_c() => {
+            res.expect("Could not read cancellation trigger (ctr+c)");
+            info!("Received exit signal, shutting down!");
+            false
+        },
+        () = token.cancelled() => {
+            error!("A task failed, shutting down!");
+            true
+        },
+    };
     token.cancel();
     task_tracker.wait().await;
+    if failed {
+        return Err("A task failed".into());
+    }
     Ok(())
 }
