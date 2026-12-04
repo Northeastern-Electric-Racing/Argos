@@ -17,7 +17,9 @@ export default class ChargingStatusComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   displayLight = input<boolean>(true);
   private storage = inject(Storage);
-  readonly graphTopics = [topics.charging()];
+  /** The one topic this card shows: its subscription and its graph link both use it. */
+  private readonly topic = topics.charging();
+  readonly graphTopics = [this.topic];
   isCharging = signal(false);
   protected lightClass = computed(() => (this.isCharging() ? statusLightClasses.charging : statusLightClasses.off));
   currentSeconds = signal(0);
@@ -25,7 +27,7 @@ export default class ChargingStatusComponent implements OnInit {
 
   ngOnInit() {
     this.storage
-      .getTimerData(topics.charging())
+      .getTimerData(this.topic)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
         const chargingControlValue = value.last_value;
