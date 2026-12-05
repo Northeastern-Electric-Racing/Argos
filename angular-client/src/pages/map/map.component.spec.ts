@@ -306,20 +306,43 @@ describe('MapComponent sidebar', () => {
     outside.remove();
   });
 
-  it.each([
-    ['is saved', async ({ page }: Shown) => page.placeEnd({ lat: 42, lon: -84 })],
-    ['is canceled by Esc', async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))]
-  ])('stays on the Track tab as a line placed from it %s', async (_, finish) => {
+  // Placing a line stays on the tab it starts from, Laps during a live run: the map's banner says what to do.
+  const first = { lat: 42, lon: -84.001 };
+  const placingFrom: [string, string, (view: Shown) => Promise<void>][] = [
+    ['the right-click menu on the Laps tab', 'Laps', async ({ page }) => page.placeFrom(LINES[1], first)],
+    [
+      "the Track tab's Place button",
+      'Track',
+      async ({ page, openTab }) => {
+        await openTab('Track');
+        page.togglePlacing(LINES[1]);
+        page.placeEnd(first);
+      }
+    ]
+  ];
+  it.each(placingFrom)('stays on the tab a line is placed from, %s, through its save', async (_, title, start) => {
     const view = await shown([placed], 7, () => Promise.resolve(json(placed)));
-    await view.openTab('Track');
-    view.page.togglePlacing(LINES[1]);
-    view.page.placeEnd({ lat: 42, lon: -84.001 });
-    await finish(view);
+    await start(view);
+    await view.fixture.whenStable();
+
+    expect(await view.selectedTab()).toBe(title);
+
+    view.page.placeEnd({ lat: 42, lon: -84 });
     await settle();
     await view.fixture.whenStable();
 
+    expect(view.calls(/\/tracks\/edit\//)).toHaveLength(1);
+    expect(await view.selectedTab()).toBe(title);
+  });
+
+  it.each(placingFrom)('stays on the tab a line is placed from, %s, when Esc cancels it', async (_, title, start) => {
+    const view = await shown([placed]);
+    await start(view);
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    await view.fixture.whenStable();
+
     expect(view.page.placing()).toBeNull();
-    expect(await view.selectedTab()).toBe('Track');
+    expect(await view.selectedTab()).toBe(title);
   });
 
   // Esc closes menus, the delete confirm and fields on the page too, and the page's Esc sees them all.
@@ -505,6 +528,32 @@ describe('MapComponent map', () => {
         [-84, 42.001]
       ]
     });
+  });
+
+  it("draws the right-clicked point while its menu is open, where the line's first end would go", async () => {
+    const { fixture, map } = selected([track(7)]);
+    const setData = vi.fn();
+    const handlers = new Map<string, (event: unknown) => void>();
+    const canvas = document.createElement('canvas');
+    map.onMapLoaded(
+      fakeMap({
+        getSource: (id: string) => (id === 'draft' ? { setData } : undefined),
+        getCanvas: () => canvas,
+        on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler)
+      })
+    );
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+    const drawn = () => setData.mock.lastCall?.[0].features.map(({ geometry }: { geometry: unknown }) => geometry);
+    handlers.get('contextmenu')?.({ lngLat: { lng: -84, lat: 42 }, originalEvent: new MouseEvent('contextmenu') });
+    await fixture.whenStable();
+
+    expect(drawn()).toEqual([{ type: 'Point', coordinates: [-84, 42] }]);
+
+    document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await fixture.whenStable();
+
+    expect(drawn()).toEqual([]);
   });
 
   it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {

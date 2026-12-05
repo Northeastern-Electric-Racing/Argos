@@ -11,13 +11,14 @@ import LapsPanelComponent from './laps-panel/laps-panel.component';
 import { drawOverlays } from './layers/overlays';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import { readoutClass } from './map.classes';
+import MapContextMenuComponent from './map-context-menu/map-context-menu.component';
 import { MapPageService } from './map-page.service';
 import TrackPanelComponent from './track-panel/track-panel.component';
 
 /**
  * The map page: the run's trace on the offline map, and a sidebar with two tabs, Track to set up the track's timing
  * lines and Laps to see its laps. The page's state is MapPageService's, which every part reads. What the map draws is
- * in layers/, one file per overlay.
+ * in layers/, one file per overlay; the right-click menu is a component over it.
  */
 @Component({
   selector: 'map',
@@ -26,6 +27,7 @@ import TrackPanelComponent from './track-panel/track-panel.component';
   imports: [
     SidebarToggleComponent,
     MapCanvasComponent,
+    MapContextMenuComponent,
     DatePipe,
     DecimalPipe,
     Tabs,

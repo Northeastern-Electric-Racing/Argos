@@ -55,7 +55,8 @@ export const timingLinesOverlay: Overlay<'lines' | 'draft'> = {
       element.className = LINE_END_CLASS;
       element.style.background = spec.color;
       // MapLibre drags a marker with any button, so a right drag would move the end, and could leave it stuck to the
-      // pointer until the next click saved it there. So only a left press reaches the map.
+      // pointer until the next click saved it there. So only a left press reaches the map; a right click still opens
+      // the right-click menu (MapContextMenuComponent).
       element.addEventListener('mousedown', (event) => {
         if (event.button !== 0) event.stopPropagation();
       });
@@ -109,9 +110,11 @@ export const timingLinesOverlay: Overlay<'lines' | 'draft'> = {
       );
     });
     // The cursor moves the draft line only while one is being placed; the rest of the time its moves redraw nothing.
+    // While the right-click menu is open, its point is drawn as the first end it would place, to show where "here" is.
     effect(() => {
       const pendingEnd = page.pendingEnd();
-      setOverlay(page.map(), 'draft', draftLineGeoJson(pendingEnd, pendingEnd && (page.cursor()?.point ?? null)));
+      const firstEnd = pendingEnd ?? page.contextMenu()?.point ?? null;
+      setOverlay(page.map(), 'draft', draftLineGeoJson(firstEnd, pendingEnd && (page.cursor()?.point ?? null)));
     });
     effect(() => {
       const map = page.map();

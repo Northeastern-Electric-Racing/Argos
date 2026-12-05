@@ -25,6 +25,7 @@ const MAX_TRACE_FIXES = 10_000;
 const MAX_TIME_JUMP_MS = 60_000;
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
+type ContextMenu = { point: Coordinate; x: number; y: number };
 type SidebarTab = 'track' | 'laps';
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
@@ -78,6 +79,11 @@ export class MapPageService {
   });
   /** Its first end, once placed; the next end saves the line */
   pendingEnd = linkedSignal<LineSpec | null, Coordinate | null>({ source: this.placing, computation: () => null });
+  /** The map's right-click menu, while it's open: the map point it's for, and where on the screen it hangs from */
+  contextMenu = linkedSignal<number | undefined, ContextMenu | null>({
+    source: () => this.selectedTrack()?.id,
+    computation: () => null
+  });
   /** Where the pointer is over the map, and what's drawn under it */
   cursor = signal<Cursor | null>(null);
   // A computed, so a moved start line or another track with one keeps the tab the user picked.
@@ -142,6 +148,13 @@ export class MapPageService {
 
   togglePlacing(spec: LineSpec) {
     this.placing.set(this.placing() === spec ? null : spec);
+  }
+
+  /** Starts placing `spec` with its first end at `point`, from the map's right-click menu */
+  placeFrom(spec: LineSpec, point: Coordinate) {
+    this.placing.set(spec);
+    // Set after placing: a change of placing resets the end placed.
+    this.pendingEnd.set(point);
   }
 
   /** Places an end of the line being placed: the first, or the second, which saves the line */

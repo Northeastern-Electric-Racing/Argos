@@ -4,6 +4,7 @@
 <div class="flex min-h-0 flex-1 max-md:flex-col">
   <div class="relative min-h-[60vh] flex-1">
     <map-canvas class="absolute inset-0" (loaded)="onMapLoaded($event)" />
+    <map-context-menu />
     @if (page.placing(); as spec) {
       <div [class]="readoutClass" class="absolute top-5 left-1/2 -translate-x-1/2 px-3 py-1.5 text-fg">
         Click the map to place the {{ spec.kind }} line's {{ page.pendingEnd() ? 'second' : 'first' }} end
