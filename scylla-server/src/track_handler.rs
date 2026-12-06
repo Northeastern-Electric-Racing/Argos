@@ -19,8 +19,6 @@ use crate::{
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
 
-/// The browser draws every trace fix and searches them on each mouse move
-const MAX_TRACE_FIXES: usize = 10_000;
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
 /// Faster than any FSAE car, so a fix that implies more is a GPS jump
@@ -124,14 +122,14 @@ impl LiveRun {
         self.retime();
     }
 
-    /// The fixes of `run_id` so far, every nth so a long run stays drawable, or none if it isn't the live run
+    /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map draws
+    /// the car's path from them, so leaving any out would cut the corners
     #[must_use]
     pub fn trace(&self, run_id: i32) -> Vec<GpsFix> {
         if run_id != self.run_id {
             return Vec::new();
         }
-        let every = self.fixes.len().div_ceil(MAX_TRACE_FIXES).max(1);
-        self.fixes.iter().step_by(every).copied().collect()
+        self.fixes.clone()
     }
 
     /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends

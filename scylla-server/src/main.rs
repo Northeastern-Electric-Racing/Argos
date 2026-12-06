@@ -41,6 +41,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower::ServiceBuilder;
 use tower_http::{
+    compression::CompressionLayer,
     cors::{Any, CorsLayer},
     trace::TraceLayer,
 };
@@ -369,7 +370,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     put(track_controller::edit_track_line),
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
-                .route("/trace/{runId}", get(trace_controller::get_trace))
+                // zipped, as a day's fixes are over 10 MB, sent again each time a laptop's Wi-Fi drops
+                .route(
+                    "/trace/{runId}",
+                    get(trace_controller::get_trace).layer(CompressionLayer::new()),
+                )
                 .layer(Extension(argos_pool))
                 .layer(Extension(tracks_changed))
                 .layer(Extension(live_run)),

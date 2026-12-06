@@ -296,14 +296,11 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
-fn a_long_runs_trace_keeps_every_nth_fix() {
+fn a_long_runs_trace_keeps_every_fix() {
     let mut live_run = LiveRun::default();
     push_seconds(&mut live_run, 3, &(0..20_001).collect::<Vec<_>>());
 
-    let trace = live_run.trace(3);
-
-    assert_eq!(trace.len(), 6_667);
-    assert_eq!(trace[..2], [fix(0), fix(3)]);
+    assert_eq!(live_run.trace(3).len(), 20_001);
 }
 
 fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {
