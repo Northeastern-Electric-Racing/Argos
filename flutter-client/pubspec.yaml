@@ -63,7 +63,7 @@ dev_dependencies:
   # package. See that file for information about deactivating specific lint
   # rules and activating additional ones.
   flutter_lints: ^6.0.0
-  riverpod_generator: ^4.0.8
+  riverpod_generator: ^4.0.10
   build_runner: ^2.16.1
   freezed: ^4.0.2
   json_serializable: ^6.15.2
