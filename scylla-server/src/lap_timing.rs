@@ -67,6 +67,13 @@ impl GpsFix {
     }
 }
 
+/// Whether the car's path from one fix to the next is unknown: a dropout while driving, over [`DROPOUT_MS`] and
+/// [`DROPOUT_M`]
+#[must_use]
+pub fn is_dropout(from: GpsFix, to: GpsFix) -> bool {
+    to.time_ms - from.time_ms > DROPOUT_MS && from.point.distance_m(to.point) > DROPOUT_M
+}
+
 #[derive(Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Lap {
     #[serde(rename = "startMs")]
@@ -222,8 +229,7 @@ impl LapTimer {
         let Some(last_fix) = self.last_fix.replace(fix) else {
             return;
         };
-        let dropout = fix.time_ms - last_fix.time_ms > DROPOUT_MS
-            && last_fix.point.distance_m(fix.point) > DROPOUT_M;
+        let dropout = is_dropout(last_fix, fix);
         self.dropout_in_lap |= dropout;
         let mut crossings: Vec<(f64, LineKind)> = [
             (&self.finish, LineKind::Finish),

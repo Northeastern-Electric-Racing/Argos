@@ -214,6 +214,49 @@ fn a_gps_jump_is_dropped_with_the_fix_after_it() {
     assert_eq!(live_run.trace(3), [fix(0), fix(4)]);
 }
 
+/// A fix 300 m north of the course, at `time_ms`
+fn off_course(time_ms: f64) -> GpsFix {
+    fix_at(
+        GeoPoint {
+            lat: fix(0).point.lat + 300.0 / METRES_PER_DEGREE,
+            lon: LINE_LON,
+        },
+        time_ms,
+    )
+}
+
+#[test]
+fn a_jump_that_lasts_several_fixes_is_dropped_whole() {
+    let mut live_run = LiveRun::default();
+    live_run.push(3, fix(0));
+    // the second and third could each follow the one before it, but not the car's last place
+    for time_ms in [100.0, 200.0, 300.0] {
+        live_run.push(3, off_course(time_ms));
+    }
+    push_seconds(&mut live_run, 3, &[1, 2]);
+
+    assert_eq!(live_run.trace(3), [fix(0), fix(2)]);
+}
+
+#[test]
+fn a_small_shift_that_lasts_drops_only_the_fix_it_shows_in() {
+    let mut live_run = LiveRun::default();
+    // east at 39 m/s, a fix every 0.1 s, and 8 m further on from the sixth: at that speed it stays out of the car's reach
+    let fixes: Vec<GpsFix> = (0..10)
+        .map(|i| {
+            east_of_line(
+                f64::from(i) * 3.9 + if i < 5 { 0.0 } else { 8.0 },
+                f64::from(i) * 100.0,
+            )
+        })
+        .collect();
+    for &fix in &fixes {
+        live_run.push(3, fix);
+    }
+
+    assert_eq!(live_run.trace(3), [&fixes[..5], &fixes[6..]].concat());
+}
+
 /// A fix `metres` east of the line, level with its middle, at `time_ms`
 fn east_of_line(metres: f64, time_ms: f64) -> GpsFix {
     fix_at(
