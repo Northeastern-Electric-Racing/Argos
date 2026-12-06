@@ -1,7 +1,7 @@
 import { Component, computed, effect, inject, input, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, takeUntil } from 'rxjs';
+import { Subject } from 'rxjs';
 import Storage from 'src/services/storage.service';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { Chip } from 'src/utils/bms.utils';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -23,13 +23,19 @@ export class ChipDiagnosticsComponent implements OnInit {
   private storage = inject(Storage);
   chip = input.required<Chip>();
   segment = input.required<number>();
-  graphTopics = computed(() => [
-    topics.vref(this.segment(), this.chip()),
-    topics.vres(this.segment(), this.chip()),
-    topics.vAnalog(this.segment(), this.chip()),
-    topics.vDigital(this.segment(), this.chip()),
-    topics.boardTemp(this.segment(), this.chip())
-  ]);
+  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
+  private bindings = computed<TopicBinding[]>(() => {
+    const segment = this.segment();
+    const chip = this.chip();
+    return [
+      { topic: topics.vref(segment, chip), onValue: (data) => (this.vRef = parseFloat(data.values[0])) },
+      { topic: topics.vres(segment, chip), onValue: (data) => (this.vRes = parseFloat(data.values[0])) },
+      { topic: topics.vAnalog(segment, chip), onValue: (data) => (this.vAnalog = parseFloat(data.values[0])) },
+      { topic: topics.vDigital(segment, chip), onValue: (data) => (this.vDigital = parseFloat(data.values[0])) },
+      { topic: topics.boardTemp(segment, chip), onValue: (data) => (this.boardTemp = parseFloat(data.values[0])) }
+    ];
+  });
+  graphTopics = computed(() => graphTopicsOf(this.bindings()));
   title!: string;
   vRef: number | undefined;
   vRes: number | undefined;
@@ -40,7 +46,7 @@ export class ChipDiagnosticsComponent implements OnInit {
     effect(() => {
       this.dataChange$.next();
       this.resetValues();
-      this.subscribeToData(this.segment());
+      subscribeToBindings(this.storage, this.destroyRef, this.bindings(), this.dataChange$);
     });
   }
 
@@ -55,38 +61,5 @@ export class ChipDiagnosticsComponent implements OnInit {
     this.vAnalog = undefined;
     this.vDigital = undefined;
     this.boardTemp = undefined;
-  }
-
-  subscribeToData(segment: number) {
-    this.storage
-      .get(topics.vref(segment, this.chip()))
-      .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
-      .subscribe((data) => {
-        this.vRef = parseFloat(data.values[0]);
-      });
-    this.storage
-      .get(topics.vres(segment, this.chip()))
-      .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
-      .subscribe((data) => {
-        this.vRes = parseFloat(data.values[0]);
-      });
-    this.storage
-      .get(topics.vAnalog(segment, this.chip()))
-      .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
-      .subscribe((data) => {
-        this.vAnalog = parseFloat(data.values[0]);
-      });
-    this.storage
-      .get(topics.vDigital(segment, this.chip()))
-      .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
-      .subscribe((data) => {
-        this.vDigital = parseFloat(data.values[0]);
-      });
-    this.storage
-      .get(topics.boardTemp(segment, this.chip()))
-      .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
-      .subscribe((data) => {
-        this.boardTemp = parseFloat(data.values[0]);
-      });
   }
 }

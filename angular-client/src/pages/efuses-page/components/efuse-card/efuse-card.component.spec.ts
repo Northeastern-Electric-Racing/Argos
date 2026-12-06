@@ -7,7 +7,9 @@ import EfuseCardComponent, { EfuseLockMode } from './efuse-card.component';
 /** Storage at its boundary: one subject per topic, so a spec can publish Calypso's state. */
 class FakeStorage {
   private subjects = new Map<string, Subject<DataValue>>();
+  requested: string[] = [];
   get = (key: string): Subject<DataValue> => {
+    this.requested.push(key);
     if (!this.subjects.has(key)) this.subjects.set(key, new Subject<DataValue>());
     return this.subjects.get(key)!;
   };
@@ -111,5 +113,27 @@ describe('EfuseCardComponent', () => {
       await fixture.whenStable();
       expect(pressed()).toEqual(['OFF']);
     });
+  });
+
+  it('opens on the graph every topic it subscribes to except the Calypso command state', async () => {
+    const { fixture } = await setup(EfuseLockMode.Unlocked, 'Brake');
+    const graph = fixture.componentInstance.graphTopics();
+
+    expect(graph.length).toBeGreaterThan(0);
+    expect(storage.requested.filter((topic) => !graph.includes(topic))).toHaveLength(1);
+    expect(graph.every((topic) => storage.requested.includes(topic))).toBe(true);
+  });
+
+  it('adds the AUTO value to both the subscriptions and the graph link of a Type 2 card', async () => {
+    const fixture = TestBed.createComponent(EfuseCardComponent);
+    fixture.componentRef.setInput('efuseName', 'Brake');
+    fixture.componentRef.setInput('efuseTopicKey', 'Brake');
+    fixture.componentRef.setInput('maxCurrent', '1');
+    fixture.componentRef.setInput('autoDataType', 'Some/Auto/Topic');
+    fixture.autoDetectChanges();
+    await fixture.whenStable();
+
+    expect(fixture.componentInstance.graphTopics()).toContain('Some/Auto/Topic');
+    expect(storage.requested).toContain('Some/Auto/Topic');
   });
 });

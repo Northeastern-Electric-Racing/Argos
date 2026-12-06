@@ -1,6 +1,6 @@
 import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import Storage from 'src/services/storage.service';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { decimalPipe } from 'src/utils/pipes.utils';
 import { GraphData } from 'src/utils/types.utils';
 import { topics } from 'src/utils/topic.utils';
@@ -33,7 +33,26 @@ import HStackComponent from 'src/components/hstack/hstack.component';
 export default class HighLowCellDisplayComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   private storage = inject(Storage);
-  readonly graphTopics = [topics.lowVoltsValue(), topics.highVoltsValue()];
+  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
+  private readonly bindings: TopicBinding[] = [
+    {
+      topic: topics.lowVoltsValue(),
+      onValue: (value) => {
+        this.lowCellVoltage = decimalPipe(value.values[0], 3);
+        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
+        this.lowVoltsData.push({ x: +value.time, y: this.lowCellVoltage });
+      }
+    },
+    {
+      topic: topics.highVoltsValue(),
+      onValue: (value) => {
+        this.highCellVoltage = decimalPipe(value.values[0], 3);
+        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
+        this.highVoltsData.push({ x: +value.time, y: this.highCellVoltage });
+      }
+    }
+  ];
+  readonly graphTopics = graphTopicsOf(this.bindings);
   delta: number = 0;
   lowCellVoltage: number = 0;
   highCellVoltage: number = 0;
@@ -55,21 +74,6 @@ export default class HighLowCellDisplayComponent implements OnInit {
   }
 
   ngOnInit() {
-    this.storage
-      .get(topics.lowVoltsValue())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.lowCellVoltage = decimalPipe(value.values[0], 3);
-        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
-        this.lowVoltsData.push({ x: +value.time, y: this.lowCellVoltage });
-      });
-    this.storage
-      .get(topics.highVoltsValue())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.highCellVoltage = decimalPipe(value.values[0], 3);
-        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
-        this.highVoltsData.push({ x: +value.time, y: this.highCellVoltage });
-      });
+    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
   }
 }

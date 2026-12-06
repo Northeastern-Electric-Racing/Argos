@@ -1,8 +1,8 @@
 import { Component, computed, inject, input, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Router } from '@angular/router';
 import { appRoutes } from 'src/app/app-routes';
 import Storage from 'src/services/storage.service';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { SegmentInfo, Segment, segmentInfo } from 'src/utils/bms.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
 
@@ -22,47 +22,25 @@ export class SegmentSummaryComponent implements OnInit {
   private router = inject(Router);
   private storage = inject(Storage);
   segmentNumber = input.required<Segment>();
-  graphTopics = computed(() => {
+  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
+  private bindings = computed<TopicBinding[]>(() => {
     const keys = segmentInfo(this.segmentNumber());
-    return [keys.segmentTempKey, keys.alphaChipTempKey, keys.betaChipTempKey, keys.voltageKey];
+    return [
+      { topic: keys.segmentTempKey, onValue: (value) => (this.temperature = parseFloat(value.values[0])) },
+      { topic: keys.alphaChipTempKey, onValue: (value) => (this.alphaChipTemp = parseFloat(value.values[0])) },
+      { topic: keys.betaChipTempKey, onValue: (value) => (this.betaChipTemp = parseFloat(value.values[0])) },
+      { topic: keys.voltageKey, onValue: (value) => (this.voltage = parseFloat(value.values[0])) }
+    ];
   });
+  graphTopics = computed(() => graphTopicsOf(this.bindings()));
   temperature!: number;
   alphaChipTemp!: number;
   betaChipTemp!: number;
   voltage!: number;
 
   ngOnInit(): void {
-    this.subscribeAndUpdateTemperature();
+    subscribeToBindings(this.storage, this.destroyRef, this.bindings());
   }
-
-  subscribeAndUpdateTemperature = () => {
-    const segmentInfo = this.getRelevantKeys();
-
-    this.storage
-      .get(segmentInfo.segmentTempKey)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.temperature = parseFloat(value.values[0]);
-      });
-    this.storage
-      .get(segmentInfo.alphaChipTempKey)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.alphaChipTemp = parseFloat(value.values[0]);
-      });
-    this.storage
-      .get(segmentInfo.betaChipTempKey)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.betaChipTemp = parseFloat(value.values[0]);
-      });
-    this.storage
-      .get(segmentInfo.voltageKey)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.voltage = parseFloat(value.values[0]);
-      });
-  };
 
   /**
    * Opens the segment page for the current segment.
