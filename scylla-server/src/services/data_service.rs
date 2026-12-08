@@ -133,6 +133,8 @@ pub async fn get_mean_downsampled_data_by_run_id(
             dataTypeName: type_name.clone(),
             time: mean_time,
             values: mean_values,
+            value_string: None,
+            value_bytes: None,
         });
     }
 

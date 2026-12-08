@@ -71,6 +71,8 @@ pub async fn insert_logger_file(
                         let f = if let Some(a) = run_rng.get(&f.time_us) {
                             ClientData {
                                 run_id: *a,
+                                value_string: None,
+                                value_bytes: None,
                                 name: f.topic.clone(),
                                 unit: f.unit,
                                 values: f.values,

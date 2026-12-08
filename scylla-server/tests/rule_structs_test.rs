@@ -98,6 +98,8 @@ async fn test_handle_msg_rule_triggered() -> Result<(), RuleManagerError> {
 
     let client_data = ClientData {
         run_id: 1,
+        value_string: None,
+        value_bytes: None,
         name: "test/topic".to_string(),
         unit: "test_unit".to_string(),
         values: vec![15.0], // a = 15.0 > 10, should trigger
@@ -146,6 +148,8 @@ async fn test_handle_msg_multiple_clients_same_rule() -> Result<(), RuleManagerE
 
     let client_data = ClientData {
         run_id: 1,
+        value_string: None,
+        value_bytes: None,
         name: "shared/topic".to_string(),
         unit: "test_unit".to_string(),
         values: vec![15.0],
@@ -398,6 +402,8 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
             set.spawn(async move {
                 let client_data = ClientData {
                     run_id: 1,
+                    value_string: None,
+                    value_bytes: None,
                     name: format!("topic/{}", topic_idx),
                     unit: "test".to_string(),
                     values: vec![10.0], // Should trigger rules with threshold < 10
@@ -425,6 +431,8 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
             set.spawn(async move {
                 let client_data = ClientData {
                     run_id: 1,
+                    value_string: None,
+                    value_bytes: None,
                     name: format!("topic/{}", topic_idx),
                     unit: "test".to_string(),
                     values: vec![10.0],
@@ -490,6 +498,8 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
                     let value = (task_id * messages_per_task + msg_id) as f32 % 100.0;
                     let client_data = ClientData {
                         run_id: task_id as i32,
+                        value_string: None,
+                        value_bytes: None,
                         name: "high_freq/topic".to_string(),
                         unit: "test".to_string(),
                         values: vec![value],
@@ -550,6 +560,8 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
             set.spawn(async move {
                 let client_data = ClientData {
                     run_id: 999,
+                    value_string: None,
+                    value_bytes: None,
                     name: "high_freq/topic".to_string(),
                     unit: "test".to_string(),
                     values: vec![value],

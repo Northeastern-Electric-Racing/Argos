@@ -213,6 +213,8 @@ impl ZenohProcessor {
                     false,
                     Some(ClientData {
                         run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                        value_string: None,
+                        value_bytes: None,
                         name: msg.key_expr().to_string(),
                         unit: data.unit,
                         values: data.values,
@@ -240,6 +242,8 @@ impl ZenohProcessor {
             true,
             Some(ClientData {
                 run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                value_string: None,
+                value_bytes: None,
                 name: msg.key_expr().to_string(),
                 unit: data.unit,
                 values: data.values,

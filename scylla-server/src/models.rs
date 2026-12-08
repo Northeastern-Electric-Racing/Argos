@@ -13,6 +13,8 @@ pub struct Data {
     pub time: i64,
     pub dataTypeName: String,
     pub runId: i32,
+    pub value_string: Option<String>,
+    pub value_bytes: Option<Vec<u8>>,
 }
 
 /// Use this struct when inserting data.
@@ -30,6 +32,8 @@ pub struct DataInsert {
     pub dataTypeName: String,
     pub time: i64,
     pub runId: i32,
+    pub value_string: Option<String>,
+    pub value_bytes: Option<Vec<u8>>,
 }
 
 #[derive(Queryable, Debug, Identifiable, Insertable, Selectable, Serialize, AsChangeset)]

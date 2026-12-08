@@ -88,6 +88,8 @@ pub struct ClientData {
     /// Client expects time in milliseconds, so serialize as such
     #[serde(with = "ts_milliseconds")]
     pub timestamp: chrono::DateTime<chrono::Utc>,
+    pub value_string: Option<String>,
+    pub value_bytes: Option<Vec<u8>>,
 }
 
 /// this is the main conversion code to insert data.
@@ -100,6 +102,8 @@ impl From<ClientData> for models::DataInsert {
             dataTypeName: val.name,
             time: val.timestamp.timestamp_micros(),
             runId: val.run_id,
+            value_string: val.value_string,
+            value_bytes: val.value_bytes,
         }
     }
 }

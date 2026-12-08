@@ -274,6 +274,8 @@ impl MqttProcessor {
                     false,
                     Some(ClientData {
                         run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                        value_string: None,
+                        value_bytes: None,
                         name: topic.to_string(),
                         unit: data.unit,
                         values: data.values,
@@ -300,6 +302,8 @@ impl MqttProcessor {
             true,
             Some(ClientData {
                 run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                value_string: None,
+                value_bytes: None,
                 name: topic.to_string(),
                 unit: data.unit,
                 values: data.values,

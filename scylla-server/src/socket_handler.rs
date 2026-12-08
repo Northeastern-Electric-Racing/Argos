@@ -258,6 +258,8 @@ pub async fn socket_handler_with_metadata(
                         name: "Argos/Viewers".to_string(),
                         unit: String::new(),
                         run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                        value_string: None,
+                        value_bytes: None,
                         timestamp: chrono::offset::Utc::now(),
                         values: vec![sockets_cnt]
                     };
@@ -275,6 +277,8 @@ pub async fn socket_handler_with_metadata(
                     name: "Argos/Message_Rate".to_string(),
                     unit: String::new(),
                     run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                    value_string: None,
+                    value_bytes: None,
                     timestamp: chrono::offset::Utc::now(),
                     values: vec![rate]
                 };
@@ -291,6 +295,8 @@ pub async fn socket_handler_with_metadata(
                     name: "Argos/Message".to_string(),
                     unit: String::new(),
                     run_id: crate::RUN_ID.load(Ordering::Relaxed),
+                    value_string: None,
+                    value_bytes: None,
                     timestamp: chrono::offset::Utc::now(),
                     values: vec![rate],
                 });
