@@ -6,6 +6,8 @@ diesel::table! {
         time -> Int8,
         dataTypeName -> Text,
         runId -> Int4,
+        value_string -> Nullable<Text>,
+        value_bytes -> Nullable<Bytea>,
     }
 }
 

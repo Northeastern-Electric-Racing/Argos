@@ -8,6 +8,7 @@ fn main() {
         .includes(["src/proto"])
         // Inputs must reside in some of include paths.
         .input("src/proto/serverdata.proto")
+        .input("src/proto/literaldata.proto")
         .input("src/proto/command_data.proto")
         .input("src/proto/playback_data.proto")
         // Specify output directory relative to Cargo output directory.

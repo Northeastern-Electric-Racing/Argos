@@ -80,9 +80,15 @@ impl ZenohProcessor {
     /// Panics if subscription call fails
     pub async fn process_zenoh(mut self, pool: Pool<AsyncPgConnection>) {
         debug!("Subscribing to siren");
-        let subscriber = self
+        let serverdata_subscriber = self
             .session
             .declare_subscriber("**")
+            .await
+            .expect("Could not subscribe to Zenoh");
+
+        let literaldata_subscriber = self
+            .session
+            .declare_subscriber("NER/Literal/*")
             .await
             .expect("Could not subscribe to Zenoh");
 
@@ -92,7 +98,7 @@ impl ZenohProcessor {
                     debug!("Shutting down Zenoh processor!");
                     break;
                 },
-                Ok(msg_raw) = subscriber.recv_async() =>  {
+                Ok(msg_raw) = serverdata_subscriber.recv_async() =>  {
                         trace!("Received zenoh message: {:?}", msg_raw);
                         // parse the message into the data and the node name it falls under
                         let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
@@ -103,6 +109,19 @@ impl ZenohProcessor {
                             self.send_channel_msg(msg.clone());
                         }
                 },
+                Ok(msg_raw) = literaldata_subscriber.recv_async() => {
+                    trace!("Received zenoh literal data");
+
+                    let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
+                    if let Some(msg) = msg {
+                        if send_db {
+                            self.send_db_msg(msg.clone());
+                        }
+                        self.send_channel_msg(msg.clone());
+                    }
+                },
+
+
                 Some(res) = self.send_channel.recv() => {
                     let (data, ref mut topic) = Self::convert_to_zenoh(res);
                     trace!("Sending zenoh message {}", topic);

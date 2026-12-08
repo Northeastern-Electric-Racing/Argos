@@ -1,0 +1,12 @@
+syntax = "proto3";
+
+package literaldata.v1;
+
+message LiteralData {
+    oneof value {
+       string s = 1;
+       bytes b = 2;
+    }
+    // time since unix epoch in MICROSECONDS
+   uint64 time_us = 3;
+}
