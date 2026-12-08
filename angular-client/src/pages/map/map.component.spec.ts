@@ -155,27 +155,61 @@ describe('MapComponent live trace and laps', () => {
     fixture.detectChanges();
     // a clock an hour ahead, then a real minute-long dropout
     [1000, 3_601_000, 2000, 70_000, 71_000].forEach((timeMs, index) =>
-      storage.addValue(topics.gpsLocation(), liveFix(42 + index / 10, timeMs))
+      storage.addValue(topics.gpsLocation(), liveFix(42 + index / 100_000, timeMs))
     );
 
-    expect(page.trace()).toEqual([fix(42, 1000), fix(42.2, 2000), fix(42.4, 71_000)]);
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.00002, 2000), fix(42.00004, 71_000)]);
   });
 
-  it('keeps every other fix once the trace passes the 10,000 scylla caps it at, and only every other new one after', async () => {
-    const stored = Array.from({ length: 10_000 }, (_, index) => fix(42, index));
+  // It would draw a spike. scylla drops it too, so its laps don't have it
+  it('skips a GPS jump, further than the car could have come, and the fix back from it', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    [42, 42.0003, 42, 42.00001].forEach((lat, index) =>
+      storage.addValue(topics.gpsLocation(), liveFix(lat, 1000 + index * 100))
+    );
+
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.00001, 1300)]);
+  });
+
+  it('skips every fix of a GPS jump that lasts, and goes on from where it lands once that is a dropout', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    const send = (lat: number, timeMs: number) => storage.addValue(topics.gpsLocation(), liveFix(lat, timeMs));
+    send(42, 1000);
+    [1100, 1200, 1300].forEach((timeMs) => send(42.003, timeMs));
+    [1400, 1500].forEach((timeMs) => send(42.00001, timeMs));
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.00001, 1500)]);
+
+    [2000, 3000, 3600].forEach((timeMs) => send(42.003, timeMs));
+    expect(page.trace().at(-1)).toEqual(fix(42.003, 3600));
+  });
+
+  it('skips only the fix a small GPS shift shows in, though a fast car stays out of reach of where it was', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    // north at 39 m/s, a fix every 0.1 s, and 8 m further on from the sixth
+    const fixes = Array.from({ length: 10 }, (_, index) =>
+      fix(42 + (index * 3.9 + (index < 5 ? 0 : 8)) / 111_195, index * 100)
+    );
+    fixes.forEach(({ lat, timeMs }) => storage.addValue(topics.gpsLocation(), liveFix(lat, timeMs)));
+
+    expect(page.trace().map(({ timeMs }) => timeMs)).toEqual([0, 100, 200, 300, 400, 600, 700, 800, 900]);
+  });
+
+  // Leaving any out would draw the laps with their corners cut
+  it('keeps every fix, however long the run', async () => {
+    const stored = Array.from({ length: 20_000 }, (_, index) => fix(42, index));
     const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    storage.addValue(topics.gpsLocation(), liveFix(42.1, 10_000));
+    storage.addValue(topics.gpsLocation(), liveFix(42, 20_000));
 
-    expect(page.trace().length).toBe(5_001);
-    expect([page.trace()[0], page.trace().at(-1)]).toEqual([fix(42, 0), fix(42.1, 10_000)]);
-
-    [10_001, 10_002, 10_003].forEach((timeMs) => storage.addValue(topics.gpsLocation(), liveFix(42.1, timeMs)));
-
-    // evenly spaced, with the newest fix drawn until the next replaces it
-    expect(page.trace().slice(-4)).toEqual([fix(42, 9_998), fix(42.1, 10_000), fix(42.1, 10_002), fix(42.1, 10_003)]);
+    expect(page.trace().length).toBe(20_001);
   });
 
   it("keeps the selected track's laps as they were when scylla resends them unchanged with another track's", () => {
