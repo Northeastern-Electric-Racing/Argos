@@ -9,7 +9,7 @@ import { Overlay } from './overlay';
 // MapLibre re-tiles the whole line on each redraw, too costly at GPS rates up to 10 Hz.
 const TRACE_REDRAW_MS = 1_000;
 
-/** The run's GPS trace, in gray */
+/** The end of the run's GPS trace (MapPageService's recentTrace), in gray */
 export const traceOverlay: Overlay<'trace'> = {
   sources: ['trace'],
   layers: [
@@ -18,12 +18,12 @@ export const traceOverlay: Overlay<'trace'> = {
       type: 'line',
       source: 'trace',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': Theme.fgMuted, 'line-width': 7 }
+      paint: { 'line-color': Theme.fgMuted, 'line-width': 4 }
     }
   ],
   draw: (setOverlay) => {
     const page = inject(MapPageService);
-    toObservable(computed(() => ({ map: page.map(), trace: page.trace() })))
+    toObservable(computed(() => ({ map: page.map(), trace: page.recentTrace() })))
       .pipe(throttleTime(TRACE_REDRAW_MS, asyncScheduler, { leading: true, trailing: true }), takeUntilDestroyed())
       .subscribe(({ map, trace }) => setOverlay(map, 'trace', traceGeoJson(trace)));
   }

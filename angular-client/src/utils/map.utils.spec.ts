@@ -1,4 +1,13 @@
-import { draftLineGeoJson, fixAt, linePoints, linesGeoJson, pointGeoJson, toFix, traceGeoJson } from './map.utils';
+import {
+  draftLineGeoJson,
+  fixAt,
+  lastDriven,
+  linePoints,
+  linesGeoJson,
+  pointGeoJson,
+  toFix,
+  traceGeoJson
+} from './map.utils';
 import { DataValue } from './socket.utils';
 import { Coordinate, Track } from './types.utils';
 
@@ -180,6 +189,31 @@ const fixes = [
   { lat, lon, timeMs: 1000 },
   { lat, lon: lon + 10 * metresOfLongitude, timeMs: 1100 }
 ];
+
+describe('lastDriven', () => {
+  // `metres` north of the first fix, a second apart
+  const along = (...metres: number[]) =>
+    metres.map((north, index) => ({ lat: 42 + north / 111_195, lon: -84, timeMs: index * 1000 }));
+
+  it('keeps the whole trace until the car has driven that far', () => {
+    expect(lastDriven([], 100)).toEqual([]);
+    expect(lastDriven(along(0, 30, 60), 100)).toEqual(along(0, 30, 60));
+  });
+
+  it('keeps the last fixes that cover the distance', () => {
+    const trace = along(0, 40, 80, 120, 160, 200);
+
+    expect(lastDriven(trace, 100)).toEqual(trace.slice(2));
+  });
+
+  it("doesn't count a parked car's wandering GPS as driving, and keeps only the start of it", () => {
+    const wander = Array.from({ length: 500 }, (_, index) => 200 + (index % 3));
+    const trace = along(0, 40, 80, 120, 160, 200, ...wander);
+
+    // from the fix 40 m before the stop back to 100 m driven, and the first 100 fixes of the stop
+    expect(lastDriven(trace, 100)).toEqual(trace.slice(2, 5 + 100));
+  });
+});
 
 describe('fixAt', () => {
   // One screen pixel per metre, y down.

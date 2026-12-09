@@ -7,7 +7,7 @@ import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
-import { LineSpec, continues, fixAt, linePoints, plausible, toFix } from 'src/utils/map.utils';
+import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 
@@ -18,6 +18,9 @@ const LINES_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
+// How much of the trace is drawn: a whole lap of a course and the drive back from it. All of a long run's laps would
+// pile up into a wide band.
+const RECENT_TRACE_M = 1_500;
 // Fixes come 10 times a second, so any further apart than this have some missing between them
 const MISSED_FIXES_MS = 250;
 
@@ -46,6 +49,8 @@ export class MapPageService {
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
   readonly trace = this.traceFixes.asReadonly();
+  /** The end of the trace, as drawn */
+  readonly recentTrace = computed(() => lastDriven(this.trace(), RECENT_TRACE_M));
   // Live view refits to the trace until the user pans or zooms.
   private followCar = true;
 
@@ -138,7 +143,7 @@ export class MapPageService {
 
   /** The cursor and the drawn trace's fix under it */
   cursorAt(map: MapLibreMap, point: Coordinate): Cursor {
-    return { point, fix: fixAt(this.trace(), point, (coordinate) => map.project(coordinate)) };
+    return { point, fix: fixAt(this.recentTrace(), point, (coordinate) => map.project(coordinate)) };
   }
 
   cancelPlacing() {

@@ -7,7 +7,7 @@ import Storage from 'src/services/storage.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Fix, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
 import { MapPageService } from './map-page.service';
@@ -651,6 +651,20 @@ describe('MapComponent map', () => {
     await fixture.whenStable();
 
     expect(drawn()).toEqual([]);
+  });
+
+  it("finds the trace under the cursor only as far back as it's drawn, the last 1.5 km", () => {
+    const { storage, fixture, page } = selected([]);
+    const map = { project: ({ lat, lon }: Coordinate) => ({ x: lon * 1e5, y: -lat * 1e5 }) } as unknown as MapLibreMap;
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    // About 1.1 km apart, half a minute each
+    [42, 42.01, 42.02, 42.03].forEach((lat, index) => storage.addValue(topics.gpsLocation(), liveFix(lat, index * 30_000)));
+    const under = (lat: number) => page.cursorAt(map, { lat, lon: -84 }).fix?.lat;
+
+    expect(under(42.03)).toBe(42.03);
+    expect(under(42.01)).toBe(42.01);
+    expect(under(42)).toBeUndefined();
   });
 
   it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {

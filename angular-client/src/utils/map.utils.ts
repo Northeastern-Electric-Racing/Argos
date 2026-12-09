@@ -126,6 +126,32 @@ export const plausible = (previous: Fix, fix: Fix) =>
 export const continues = (last: Fix, fix: Fix) =>
   fix.timeMs > last.timeMs && (outOfReachM(last, fix) <= JUMP_M || fix.timeMs - last.timeMs > MISSING_GPS_MS);
 
+// A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
+// car's GPS wanders, which would soon add up to kilometers
+const MIN_MOVE_M = 5;
+
+// How many fixes are drawn of where the car stands, 10 seconds of them: the rest only wander around it, and hours of
+// them, as in the pits, would slow down every redraw
+const STANDING_FIXES = 100;
+
+/** The end of the trace: the last `metres` the car drove, and the first fixes of where it has stood since */
+export const lastDriven = (trace: Fix[], metres: number): Fix[] => {
+  let start = trace.length - 1;
+  let counted = trace[start];
+  let left = metres;
+  // The last fix before it came to stand where it is now
+  let stopped = -1;
+  while (start > 0 && left > 0) {
+    start--;
+    const moved = distanceMetres(trace[start], counted);
+    if (moved < MIN_MOVE_M) continue;
+    if (stopped < 0) stopped = start;
+    left -= moved;
+    counted = trace[start];
+  }
+  return trace.slice(Math.max(start, 0), stopped + 1 + STANDING_FIXES);
+};
+
 /** The trace fix under the cursor, if one is drawn within a few pixels of it */
 export const fixAt = <T extends Coordinate>(
   trace: T[],
