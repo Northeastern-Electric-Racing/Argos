@@ -13,7 +13,11 @@ use zenoh::{bytes::ZBytes, sample::Sample};
 
 use crate::{
     RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable,
-    controllers::car_command_controller::CALYPSO_BIDIR_CMD_PREFIX, proto::serverdata,
+    controllers::car_command_controller::CALYPSO_BIDIR_CMD_PREFIX,
+    proto::{
+        literaldata::{LiteralData, literal_data},
+        serverdata,
+    },
     services::run_service,
 };
 
@@ -21,6 +25,77 @@ use super::ClientData;
 
 const YEAR_2000: chrono::DateTime<chrono::Utc> =
     chrono::DateTime::from_timestamp_millis(963_014_966_000).unwrap();
+
+/// Key expression prefix for literal (string or bytes) data, encoded as `LiteralData`
+pub const LITERAL_DATA_PREFIX: &str = "NER/LiteralData/";
+
+/// A decoded zenoh payload, before timestamp cleaning and run labeling
+struct DecodedPayload {
+    time_us: u64,
+    unit: String,
+    values: Vec<f32>,
+    value_string: Option<String>,
+    value_bytes: Option<Vec<u8>>,
+}
+
+impl DecodedPayload {
+    /// Finish the payload into `ClientData` once its time and run are known
+    fn into_client_data(
+        self,
+        name: String,
+        timestamp: chrono::DateTime<chrono::Utc>,
+        run_id: i32,
+    ) -> ClientData {
+        ClientData {
+            run_id,
+            name,
+            unit: self.unit,
+            values: self.values,
+            value_string: self.value_string,
+            value_bytes: self.value_bytes,
+            timestamp,
+        }
+    }
+}
+
+/// Decode a payload by its key expression: literal data is `LiteralData`
+/// (a string or bytes), everything else is `ServerData`.
+/// Warns and returns `None` if the payload cannot be decoded or a literal has no value.
+fn decode_payload(key_expr: &str, payload: &ZBytes) -> Option<DecodedPayload> {
+    if key_expr.starts_with(LITERAL_DATA_PREFIX) {
+        let Ok(lit) = LiteralData::parse_from_reader(&mut payload.reader()) else {
+            warn!("Could not parse literal payload: {}", key_expr);
+            return None;
+        };
+        let (value_string, value_bytes) = match lit.value {
+            Some(literal_data::Value::S(s)) => (Some(s), None),
+            Some(literal_data::Value::B(b)) => (None, Some(b)),
+            None => {
+                warn!("Literal message with no value: {}", key_expr);
+                return None;
+            }
+        };
+        Some(DecodedPayload {
+            time_us: lit.time_us,
+            unit: String::new(),
+            values: Vec::new(),
+            value_string,
+            value_bytes,
+        })
+    } else {
+        let Ok(data) = serverdata::ServerData::parse_from_reader(&mut payload.reader()) else {
+            warn!("Could not parse message payload: {}", key_expr);
+            return None;
+        };
+        Some(DecodedPayload {
+            time_us: data.time_us,
+            unit: data.unit,
+            values: data.values,
+            value_string: None,
+            value_bytes: None,
+        })
+    }
+}
 
 /// The chief processor of incoming mqtt data, this handles
 /// - mqtt state
@@ -86,12 +161,6 @@ impl ZenohProcessor {
             .await
             .expect("Could not subscribe to Zenoh");
 
-        let literaldata_subscriber = self
-            .session
-            .declare_subscriber("NER/Literal/*")
-            .await
-            .expect("Could not subscribe to Zenoh");
-
         loop {
             tokio::select! {
                 () = self.cancel_token.cancelled() => {
@@ -109,18 +178,6 @@ impl ZenohProcessor {
                             self.send_channel_msg(msg.clone());
                         }
                 },
-                Ok(msg_raw) = literaldata_subscriber.recv_async() => {
-                    trace!("Received zenoh literal data");
-
-                    let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
-                    if let Some(msg) = msg {
-                        if send_db {
-                            self.send_db_msg(msg.clone());
-                        }
-                        self.send_channel_msg(msg.clone());
-                    }
-                },
-
 
                 Some(res) = self.send_channel.recv() => {
                     let (data, ref mut topic) = Self::convert_to_zenoh(res);
@@ -178,9 +235,7 @@ impl ZenohProcessor {
         }
 
         // look at data after topic as if we dont have a topic the protobuf is useless anyways
-        let Ok(data) = serverdata::ServerData::parse_from_reader(&mut msg.payload().reader())
-        else {
-            warn!("Could not parse message payload:{:?}", msg.key_expr());
+        let Some(decoded) = decode_payload(msg.key_expr().as_str(), msg.payload()) else {
             return (false, None);
         };
 
@@ -189,14 +244,13 @@ impl ZenohProcessor {
         // - A: The time packaged in the protobuf, to microsecond precision
         // - B: The local scylla system time
 
-        // note protobuf defaults to 0 for unfilled time
-
         // A
-        let Some(unix_time) = chrono::DateTime::from_timestamp_micros(data.time_us.cast_signed())
+        let Some(unix_time) =
+            chrono::DateTime::from_timestamp_micros(decoded.time_us.cast_signed())
         else {
             warn!(
                 "Corrupted time in protobuf: {}, discarding message!",
-                data.time_us
+                decoded.time_us
             );
             return (false, None);
         };
@@ -211,15 +265,11 @@ impl ZenohProcessor {
                 warn!("System has no good time, not saving message!");
                 return (
                     false,
-                    Some(ClientData {
-                        run_id: crate::RUN_ID.load(Ordering::Relaxed),
-                        value_string: None,
-                        value_bytes: None,
-                        name: msg.key_expr().to_string(),
-                        unit: data.unit,
-                        values: data.values,
-                        timestamp: sys_time,
-                    }),
+                    Some(decoded.into_client_data(
+                        msg.key_expr().to_string(),
+                        sys_time,
+                        crate::RUN_ID.load(Ordering::Relaxed),
+                    )),
                 );
             }
             sys_time
@@ -240,15 +290,11 @@ impl ZenohProcessor {
 
         (
             true,
-            Some(ClientData {
-                run_id: crate::RUN_ID.load(Ordering::Relaxed),
-                value_string: None,
-                value_bytes: None,
-                name: msg.key_expr().to_string(),
-                unit: data.unit,
-                values: data.values,
-                timestamp: unix_clean,
-            }),
+            Some(decoded.into_client_data(
+                msg.key_expr().to_string(),
+                unix_clean,
+                crate::RUN_ID.load(Ordering::Relaxed),
+            )),
         )
     }
 
@@ -272,5 +318,46 @@ impl ZenohProcessor {
         let bytes = ZBytes::from(protobuf::Message::write_to_bytes(&msg.command_data).unwrap());
 
         (bytes, msg.topic)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const GIT_INFO_TOPIC: &str = "NER/LiteralData/GitInfo/bms";
+
+    fn literal_payload(value: Option<literal_data::Value>) -> ZBytes {
+        let mut lit = LiteralData::new();
+        lit.value = value;
+        lit.time_us = 1_000_000;
+        ZBytes::from(lit.write_to_bytes().unwrap())
+    }
+
+    #[test]
+    fn literal_string_decodes_to_value_string() {
+        let payload = literal_payload(Some(literal_data::Value::S("abc123".to_string())));
+        let decoded = decode_payload(GIT_INFO_TOPIC, &payload).expect("should decode");
+
+        assert_eq!(decoded.value_string.as_deref(), Some("abc123"));
+        assert_eq!(decoded.value_bytes, None);
+        assert_eq!(decoded.time_us, 1_000_000);
+        assert!(decoded.values.is_empty());
+    }
+
+    #[test]
+    fn literal_bytes_decodes_to_value_bytes() {
+        let payload = literal_payload(Some(literal_data::Value::B(vec![0xde, 0xad])));
+        let decoded = decode_payload(GIT_INFO_TOPIC, &payload).expect("should decode");
+
+        assert_eq!(decoded.value_bytes, Some(vec![0xde, 0xad]));
+        assert_eq!(decoded.value_string, None);
+    }
+
+    #[test]
+    fn literal_without_value_is_dropped() {
+        let payload = literal_payload(None);
+
+        assert!(decode_payload(GIT_INFO_TOPIC, &payload).is_none());
     }
 }

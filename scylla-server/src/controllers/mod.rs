@@ -1,6 +1,7 @@
 pub mod car_command_controller;
 pub mod rule_controller;
 pub mod scylla_config_controller;
+pub mod git_info_controller;
 
 pub mod data_controller;
 pub mod data_type_controller;
@@ -14,3 +15,4 @@ pub struct VideoSuffix(pub String);
 
 #[derive(Clone)]
 pub struct OutputDirectory(pub String);
+
