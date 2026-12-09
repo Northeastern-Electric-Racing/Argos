@@ -1,7 +1,7 @@
 import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, filter, from, merge, switchMap, tap } from 'rxjs';
+import { EMPTY, distinctUntilChanged, filter, first, from, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
@@ -18,6 +18,8 @@ const LINES_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
+// Fixes come 10 times a second, so any further apart than this have some missing between them
+const MISSED_FIXES_MS = 250;
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -102,7 +104,13 @@ export class MapPageService {
         switchMap((runId) => {
           this.traceFixes.set([]);
           this.followCar = true;
-          return runId === undefined ? EMPTY : merge(this.history(runId), this.liveTrace());
+          if (runId === undefined) return EMPTY;
+          // The stored trace again each time the socket comes back, for the fixes missed while it was down
+          const connections = this.storage.getCurrentRunId().pipe(
+            distinctUntilChanged(),
+            filter((current) => current === runId)
+          );
+          return merge(connections.pipe(switchMap(() => this.history(runId))), this.liveTrace());
         }),
         takeUntilDestroyed()
       )
@@ -223,15 +231,31 @@ export class MapPageService {
     );
   }
 
-  // The live trace draws while this loads, so a failure toasts instead of covering the map.
+  /**
+   * The stored trace. The live one draws while it loads, so a failure toasts instead of covering the map. scylla can read
+   * it a second or two before its live fixes start to reach this page, on a slow computer or network: if the first live
+   * one shows that some between are missing, the stored trace, which has them by then, is loaded once more.
+   */
   private history(runId: number) {
-    return from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
-      tap((history) => {
-        if (!history) return;
-        const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
-        this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
-        if (this.followCar) this.fit(this.trace());
-      })
+    const load = () =>
+      from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
+        filter((history) => history !== null),
+        map((history) => {
+          const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
+          this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
+          if (this.followCar) this.fit(this.trace());
+          return lastTimeMs;
+        })
+      );
+    return load().pipe(
+      switchMap((lastTimeMs) =>
+        this.storage.get(topics.gpsLocation()).pipe(
+          map(() => this.trace().find((fix) => fix.timeMs > lastTimeMs)),
+          first((next) => next !== undefined),
+          filter((next) => next.timeMs - lastTimeMs > MISSED_FIXES_MS),
+          switchMap(load)
+        )
+      )
     );
   }
 

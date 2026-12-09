@@ -90,20 +90,37 @@ describe('MapComponent live trace and laps', () => {
     expect(page.trace()).toEqual([fix(42, 1000), fix(42.0001, 2000), fix(42.0002, 3000)]);
   });
 
-  it('keeps the trace when the socket drops and comes back on the same run', async () => {
-    const { calls, storage, fixture, page } = setup((url) =>
-      url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000)])) : pending
-    );
+  it('keeps the trace when the socket drops, and fills in the fixes missed once it comes back on the same run', async () => {
+    let stored = [fix(42, 1000)];
+    const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
     storage.setCurrentRunId(1);
     fixture.detectChanges();
+    await settle();
+    // follows on from the stored trace, so only the socket's return can ask for it again
+    storage.addValue(topics.gpsLocation(), liveFix(42, 1100));
     await settle();
     storage.setCurrentRunId(undefined);
     fixture.detectChanges();
+
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42, 1100)]);
+
+    stored = [fix(42, 1000), fix(42, 1100), fix(42.0001, 2000)];
     storage.setCurrentRunId(1);
+    storage.addValue(topics.gpsLocation(), liveFix(42.0002, 3000));
     fixture.detectChanges();
     await settle();
 
-    expect(page.trace()).toEqual([fix(42, 1000)]);
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42, 1100), fix(42.0001, 2000), fix(42.0002, 3000)]);
+  });
+
+  it("asks for the run's stored trace once per connection, though every message names the run", async () => {
+    const { calls, storage, fixture } = setup();
+    [1, 1, 1].forEach((runId) => {
+      storage.setCurrentRunId(runId);
+      fixture.detectChanges();
+    });
+    await settle();
+
     expect(calls(/\/trace\//).length).toBe(1);
   });
 
@@ -120,6 +137,52 @@ describe('MapComponent live trace and laps', () => {
     await settle();
 
     expect(page.trace()).toEqual([fix(42, 1000), fix(42.0002, 2000), fix(42.0003, 3000)]);
+  });
+
+  // scylla sends the page live fixes only once it hears the page reads them, which can be after it read the stored trace
+  it('asks for the stored trace once more when fixes are missing between it and the live ones', async () => {
+    const [before, missed, live] = [fix(42, 1000), fix(42.0001, 1100), fix(42.0004, 3000)];
+    let stored = [before];
+    const { calls, storage, fixture, page } = setup((url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending
+    );
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    await settle();
+    stored = [before, missed];
+    storage.addValue(topics.gpsLocation(), liveFix(42.0004, 3000));
+    await settle();
+
+    expect(page.trace()).toEqual([before, missed, live]);
+    expect(calls(/\/trace\//).length).toBe(2);
+  });
+
+  it('asks only that once in a real dropout, where the stored trace has no more', async () => {
+    const { calls, storage, fixture } = setup((url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000)])) : pending
+    );
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    await settle();
+    for (const timeMs of [3000, 3100, 3200]) {
+      storage.addValue(topics.gpsLocation(), liveFix(42, timeMs));
+      await settle();
+    }
+
+    expect(calls(/\/trace\//).length).toBe(2);
+  });
+
+  it("doesn't ask for the stored trace again when the live fixes follow on from it", async () => {
+    const { calls, storage, fixture } = setup((url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json([fix(42, 1000)])) : pending
+    );
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    await settle();
+    [1100, 1200, 9000].forEach((timeMs) => storage.addValue(topics.gpsLocation(), liveFix(42, timeMs)));
+    await settle();
+
+    expect(calls(/\/trace\//).length).toBe(1);
   });
 
   it('toasts a failed stored trace and keeps drawing live fixes', async () => {
