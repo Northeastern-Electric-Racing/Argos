@@ -377,7 +377,6 @@ pub struct RulesResponse {
 pub enum RuleManagerError {
     NoMatchingRule,
     NoSuchClient,
-    RuleFailure,
     /// the rule's expression can't be evaluated, with a reason to show the user
     InvalidExpression(String),
     Failure,
@@ -408,18 +407,14 @@ impl RuleManager {
         }
     }
 
-    /// Handles a new socket message, returning a `RuleNotification` for one to many clients if action should be taken
-    /// # Panics
-    /// Panics if
-    pub async fn handle_msg(
-        &self,
-        data: &ClientData,
-    ) -> Result<Option<Vec<(ClientId, RuleNotification)>>, RuleManagerError> {
+    /// Handles a new socket message, returning a `RuleNotification` for each client to notify; empty when
+    /// no Rule fired. A Rule that fails to evaluate is skipped with a warning, so this cannot fail.
+    pub async fn handle_msg(&self, data: &ClientData) -> Vec<(ClientId, RuleNotification)> {
         // Read from topic to rule index and drop lock immediately
         let rule_ids = match self.topic_index.read().await.get(&data.name) {
             Some(rule_ids) => rule_ids.clone(), // Clone so we can drop resource
             None => {
-                return Ok(None);
+                return Vec::new();
             }
         };
 
@@ -476,11 +471,7 @@ impl RuleManager {
             }
         }
 
-        if notifications.is_empty() {
-            Ok(None)
-        } else {
-            Ok(Some(notifications))
-        }
+        notifications
     }
 
     /// Adds a rule, creating or activating the client if needed

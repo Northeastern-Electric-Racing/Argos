@@ -105,15 +105,12 @@ async fn test_handle_msg_rule_triggered() -> Result<(), RuleManagerError> {
     };
 
     // First trigger might not fire due to debounce logic
-    let empty_notifications = rule_manager.handle_msg(&client_data).await;
-    assert!(empty_notifications.is_ok_and(|op| op.is_none()));
+    assert!(rule_manager.handle_msg(&client_data).await.is_empty());
 
     // Wait for debounce time
     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
 
-    let result = rule_manager.handle_msg(&client_data).await?;
-
-    let notifications = result.unwrap();
+    let notifications = rule_manager.handle_msg(&client_data).await;
     assert!(!notifications.is_empty());
     assert_eq!(notifications[0].0.0, client.0);
     assert_eq!(notifications[0].1.topic.0, "test/topic");
@@ -153,15 +150,14 @@ async fn test_handle_msg_multiple_clients_same_rule() -> Result<(), RuleManagerE
     };
 
     // First trigger to start debounce timers
-    let empty = rule_manager.handle_msg(&client_data).await;
-    assert!(empty.is_ok_and(|op| op.is_none()));
+    assert!(rule_manager.handle_msg(&client_data).await.is_empty());
 
     // Wait for debounce
     tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
-    let result = rule_manager.handle_msg(&client_data).await?;
+    let notifications = rule_manager.handle_msg(&client_data).await;
 
-    if let Some(notifications) = result {
+    if !notifications.is_empty() {
         // Both rules should trigger since 15.0 > 10 and 15.0 > 5
         assert_eq!(notifications.len(), 2);
 
@@ -403,9 +399,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
                     values: vec![10.0], // Should trigger rules with threshold < 10
                     timestamp: Utc::now(),
                 };
-                rm.handle_msg(&client_data)
-                    .await
-                    .map(|result| (topic_idx, result))
+                (topic_idx, rm.handle_msg(&client_data).await)
             });
             set
         })
@@ -413,8 +407,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
         .await;
 
     // Verify all messages were processed
-    let successful_messages: Vec<_> = message_results.into_iter().filter_map(|r| r.ok()).collect();
-    assert_eq!(successful_messages.len(), num_topics);
+    assert_eq!(message_results.len(), num_topics);
 
     // Wait for debounce and try again
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -438,11 +431,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
         .await;
 
     // Count total notifications from second round (should have some due to debounce completion)
-    let total_notifications: usize = second_round_results
-        .iter()
-        .filter_map(|r| r.as_ref().ok())
-        .map(|result| result.as_ref().map(|n| n.len()).unwrap_or(0))
-        .sum();
+    let total_notifications: usize = second_round_results.iter().map(Vec::len).sum();
 
     // Should have triggered some rules (those with threshold < 10)
     // Each topic has rules with thresholds 0,1,2,3,4 so value 10.0 should trigger all of them
@@ -526,13 +515,6 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
 
     assert_eq!(all_message_results.len(), total_messages);
 
-    // Verify all messages were processed successfully
-    let successful_messages: Vec<_> = all_message_results
-        .iter()
-        .filter(|(_, _, _, result)| result.is_ok())
-        .collect();
-    assert_eq!(successful_messages.len(), total_messages);
-
     println!(
         "Successfully processed {} high-frequency messages",
         total_messages
@@ -569,14 +551,8 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
     // Verify final test results
     assert_eq!(final_results.len(), 5);
 
-    for (value, result) in final_results {
-        assert!(
-            result.is_ok(),
-            "Failed to process message with value {}",
-            value
-        );
-
-        if let Ok(Some(notifications)) = result {
+    for (value, notifications) in final_results {
+        if !notifications.is_empty() {
             // Count how many rules should trigger for this value
             let expected_triggers = ((value as usize / 10).min(num_rules - 1)) + 1;
             if expected_triggers > 0 {
@@ -1145,10 +1121,7 @@ async fn test_handle_msg_failing_rule_does_not_block_others_on_topic()
         timestamp: Utc::now(),
     };
 
-    let notifications = rule_manager
-        .handle_msg(&client_data)
-        .await?
-        .expect("the good rule should still notify");
+    let notifications = rule_manager.handle_msg(&client_data).await;
     assert_eq!(notifications.len(), 1);
     assert_eq!(notifications[0].1.id.0, "good");
 

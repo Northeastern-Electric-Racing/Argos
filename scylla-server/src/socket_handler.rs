@@ -308,16 +308,7 @@ async fn handle_rule_processing(
     client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
     io: &SocketIo,
 ) {
-    let notifs = match rule_manager.handle_msg(data).await {
-        Ok(Some(notifs)) => notifs,
-        Ok(None) => return,
-        Err(err) => {
-            warn!("Rule processing failed for {}: {:?}", data.name, err);
-            return;
-        }
-    };
-
-    for notification in notifs {
+    for notification in rule_manager.handle_msg(data).await {
         // Copy the sid and drop the read lock before any async work
         let sid_opt = {
             let read_clients = client_socket_map.read().await;
