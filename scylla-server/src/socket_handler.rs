@@ -470,6 +470,12 @@ fn handle_socket_msg(
         },
     };
 
+    // fault flags are published continuously as 0 (not faulted) or non-zero (faulted),
+    // so only a non-zero value raises or refreshes a fault
+    if data.values.first().is_none_or(|v| *v == 0f32) {
+        return;
+    }
+
     // flt_text is the fault text name
     trace!("Matched on {}, {:?}", flt_txt, node);
 
@@ -571,5 +577,95 @@ mod tests {
         assert_eq!(map.get("client"), Some(&new));
         unmap_if_current(&mut map, "client", new);
         assert!(map.is_empty());
+    }
+
+    /// Feeds one message on `topic` through `handle_socket_msg` with the
+    /// production fault regexes, updating the fault feed `ring`.
+    fn feed_fault(
+        ring: &mut AllocRingBuffer<FaultData>,
+        topic: &str,
+        value: f32,
+        timestamp: chrono::DateTime<Utc>,
+    ) {
+        let data = ClientData {
+            run_id: 0,
+            name: topic.to_string(),
+            unit: String::new(),
+            values: vec![value],
+            timestamp,
+        };
+        handle_socket_msg(
+            &data,
+            &Regex::new(r"MPU\/Fault\/Critical\/(.*)").unwrap(),
+            &Regex::new(r"BMS\/Faults\/(.*)").unwrap(),
+            &Regex::new(r"Charger\/Box\/F_(.*)").unwrap(),
+            &mut FxHashMap::default(),
+            ring,
+        );
+    }
+
+    const FAULT_TOPICS: [(&str, &str, Node); 3] = [
+        (
+            "BMS/Faults/Critical/Cell_Voltage_Low",
+            "Critical/Cell_Voltage_Low",
+            Node::Bms,
+        ),
+        ("Charger/Box/F_OverTemp", "OverTemp", Node::Charger),
+        ("MPU/Fault/Critical/Some_Fault", "Some_Fault", Node::Mpu),
+    ];
+
+    #[test]
+    fn zero_value_on_a_fault_topic_raises_no_fault() {
+        for (topic, _, _) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            feed_fault(&mut ring, topic, 0.0, Utc::now());
+            assert!(ring.is_empty(), "{topic} with value 0 raised a fault");
+        }
+    }
+
+    #[test]
+    fn non_zero_value_on_a_fault_topic_raises_a_fault() {
+        for (topic, name, node) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            feed_fault(&mut ring, topic, 1.0, Utc::now());
+            let faults = ring.to_vec();
+            assert_eq!(faults.len(), 1, "{topic} with value 1 raised no fault");
+            assert_eq!(faults[0].name, name);
+            assert_eq!(faults[0].node, node);
+            assert!(!faults[0].expired);
+        }
+    }
+
+    #[test]
+    fn zero_value_does_not_refresh_an_existing_fault() {
+        for (topic, _, _) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            let raised = Utc::now();
+            feed_fault(&mut ring, topic, 1.0, raised);
+            feed_fault(
+                &mut ring,
+                topic,
+                0.0,
+                raised + chrono::TimeDelta::seconds(1),
+            );
+            let faults = ring.to_vec();
+            assert_eq!(faults.len(), 1);
+            assert_eq!(
+                faults[0].last_seen, raised,
+                "{topic} value 0 refreshed last_seen"
+            );
+        }
+    }
+
+    #[test]
+    fn dti_fault_code_zero_is_no_fault_and_non_zero_is_mapped() {
+        let mut ring = AllocRingBuffer::<FaultData>::new(100);
+        feed_fault(&mut ring, FAULT_BINS[0], 0.0, Utc::now());
+        assert!(ring.is_empty());
+        feed_fault(&mut ring, FAULT_BINS[0], 1.0, Utc::now());
+        let faults = ring.to_vec();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0].name, "Overvoltage");
+        assert_eq!(faults[0].node, Node::Dti);
     }
 }
