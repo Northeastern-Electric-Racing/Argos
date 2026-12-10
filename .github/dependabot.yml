@@ -4,6 +4,16 @@ updates:
     directory: "/scylla-server/"
     schedule:
       interval: "monthly"
+    # One PR per run so Cargo.lock changes land together
+    groups:
+      cargo:
+        applies-to: version-updates
+        patterns:
+          - "*"
+      cargo-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
   - package-ecosystem: "pub"
     directory: "/flutter-client/"
     schedule:

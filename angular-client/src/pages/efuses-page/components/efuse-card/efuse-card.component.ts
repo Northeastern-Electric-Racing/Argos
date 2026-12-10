@@ -1,6 +1,7 @@
 import { Component, OnInit, input, computed, signal, viewChild, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import Storage from 'src/services/storage.service';
+import { DataValue } from 'src/utils/socket.utils';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { decimalPipe } from 'src/utils/pipes.utils';
 import { sendConfig } from 'src/api/car-command.api';
 import { EFUSE_TOPICS } from '../../efuses-page.topics';
@@ -144,19 +145,57 @@ export default class EfuseCardComponent implements OnInit {
   private resolvedFaultedDataType = computed(() => this.faultedDataType() ?? this.efuseTopicBundle().Faulted);
   private resolvedEnabledDataType = computed(() => this.enabledDataType() ?? this.efuseTopicBundle().Enabled);
 
-  /** The VCU telemetry this card shows, opened on the graph page from the card's title bar */
-  graphTopics = computed(() => {
+  /**
+   * Every topic the card shows, listed once: its subscriptions and its graph link (the title bar's graph icon) both
+   * come from this list. The Calypso command echo is shown but not graphable.
+   */
+  private bindings = computed<TopicBinding[]>(() => {
     const autoDataType = this.autoDataType();
     return [
-      this.resolvedCurrentDataType(),
-      this.resolvedVoltageDataType(),
-      this.resolvedAdcDataType(),
-      this.resolvedFaultedDataType(),
-      this.resolvedEnabledDataType(),
-      this.resolvedControlStateDataType(),
-      ...(autoDataType ? [autoDataType] : [])
+      { topic: this.resolvedAdcDataType(), onValue: (value) => (this.adcRaw = parseInt(value.values[0])) },
+      { topic: this.resolvedVoltageDataType(), onValue: (value) => (this.voltage = decimalPipe(value.values[0], 2)) },
+      { topic: this.resolvedCurrentDataType(), onValue: (value) => (this.current = decimalPipe(value.values[0], 2)) },
+      {
+        topic: this.resolvedFaultedDataType(),
+        onValue: (value) => (this.isFaulted = Number(value.values[0]) === 1)
+      },
+      {
+        topic: this.resolvedEnabledDataType(),
+        onValue: (value) => (this.isEnabled = Number(value.values[0]) === 1)
+      },
+      // VCU control state (0=ON, 1=AUTO, 2=OFF)
+      {
+        topic: this.resolvedControlStateDataType(),
+        onValue: (value) => {
+          const raw = Number(value.values[0]);
+          if (Number.isNaN(raw)) return;
+          this.controlStateDisplay.set(this.formatControlState(raw));
+        }
+      },
+      // Calypso eFuse state (0=ON, 1=AUTO, 2=OFF)
+      {
+        topic: this.resolvedStateDataType(),
+        graphable: false,
+        onValue: (value) => {
+          const raw = Number(value.values[0]);
+          if (Number.isNaN(raw)) return;
+          if (raw === 0) this.switchState.set('ON');
+          if (raw === 1) this.switchState.set('AUTO');
+          if (raw === 2) this.switchState.set('OFF');
+        }
+      },
+      // The AUTO-mode telemetry value (Type 2 cards only)
+      ...(autoDataType !== undefined
+        ? [
+            {
+              topic: autoDataType,
+              onValue: (value: DataValue) => (this.autoValue = decimalPipe(value.values[0], this.autoDecimals()))
+            }
+          ]
+        : [])
     ];
   });
+  graphTopics = computed(() => graphTopicsOf(this.bindings()));
 
   /** The command key to send to Calypso (falls back to efuseName) */
   resolvedCommandKey = computed(() => this.commandKey() ?? this.efuseName());
@@ -178,78 +217,7 @@ export default class EfuseCardComponent implements OnInit {
   controlStateDisplay = signal<string>('Null');
 
   ngOnInit() {
-    // Subscribe to ADC raw data
-    this.storage
-      .get(this.resolvedAdcDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.adcRaw = parseInt(value.values[0]);
-      });
-
-    // Subscribe to voltage data
-    this.storage
-      .get(this.resolvedVoltageDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.voltage = decimalPipe(value.values[0], 2);
-      });
-
-    // Subscribe to current data
-    this.storage
-      .get(this.resolvedCurrentDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.current = decimalPipe(value.values[0], 2);
-      });
-
-    // Subscribe to faulted status
-    this.storage
-      .get(this.resolvedFaultedDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.isFaulted = Number(value.values[0]) === 1;
-      });
-
-    // Subscribe to enabled status
-    this.storage
-      .get(this.resolvedEnabledDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.isEnabled = Number(value.values[0]) === 1;
-      });
-
-    // Subscribe to VCU control state (0=ON, 1=AUTO, 2=OFF)
-    this.storage
-      .get(this.resolvedControlStateDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        const raw = Number(value.values[0]);
-        if (Number.isNaN(raw)) return;
-        this.controlStateDisplay.set(this.formatControlState(raw));
-      });
-
-    // Subscribe to Calypso eFuse state (0=ON, 1=AUTO, 2=OFF)
-    this.storage
-      .get(this.resolvedStateDataType())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        const raw = Number(value.values[0]);
-        if (Number.isNaN(raw)) return;
-        if (raw === 0) this.switchState.set('ON');
-        if (raw === 1) this.switchState.set('AUTO');
-        if (raw === 2) this.switchState.set('OFF');
-      });
-
-    // Subscribe to the AUTO-mode telemetry value (Type 2 cards only)
-    const autoDT = this.autoDataType();
-    if (autoDT !== undefined) {
-      this.storage
-        .get(autoDT)
-        .pipe(takeUntilDestroyed(this.destroyRef))
-        .subscribe((value) => {
-          this.autoValue = decimalPipe(value.values[0], this.autoDecimals());
-        });
-    }
+    subscribeToBindings(this.storage, this.destroyRef, this.bindings());
   }
 
   /** Handle switch state change — sends the appropriate CAN message; reverts the switch if it fails */
