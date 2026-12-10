@@ -1,11 +1,11 @@
 //! A subscribed client without a socket keeps its Rule subscriptions for a grace period,
 //! instead of losing them the first time one of its Rules fires.
 
-mod common;
+mod support;
 
 use std::{sync::Arc, time::Duration};
 
-use common::TestSocket;
+use support::socketio_client::TestSocket;
 
 use scylla_server::{
     ClientData,
