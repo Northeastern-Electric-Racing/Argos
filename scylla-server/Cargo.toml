@@ -55,7 +55,7 @@ top = ["dep:console-subscriber"]
 # __test_harness: dummy sockets for testing room delivery without a network
 socketioxide = { version = "0.18.3", features = ["tracing", "extensions", "__test_harness"] }
 engineioxide = "0.17"
-# a plain websocket client for the end-to-end Socket.IO tests in tests/common (no TLS)
+# a plain websocket client for the end-to-end Socket.IO tests in tests/support (no TLS)
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
 # util: call the Rule routes in-process with oneshot

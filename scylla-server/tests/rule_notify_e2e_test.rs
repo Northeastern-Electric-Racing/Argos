@@ -2,7 +2,7 @@
 //! add a Rule over REST, feed datapoints into the socket delivery loop, and expect
 //! `rule_notify` on a Socket.IO client connected with the same client id.
 
-mod common;
+mod support;
 
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 
@@ -11,13 +11,13 @@ use axum::{
     body::Body,
     http::{Request, StatusCode},
 };
-use common::TestSocket;
 use scylla_server::{
     ClientData, argos_inserter::ArgosInserter, controllers::rule_controller::rule_router,
     rule_structs::RuleManager, socket_handler::socket_handler_with_metadata,
 };
 use serde_json::json;
 use socketioxide::SocketIo;
+use support::socketio_client::TestSocket;
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 use tower::ServiceExt;
