@@ -203,7 +203,7 @@ pub struct ClientId(pub String);
 pub struct RuleId(pub String);
 
 /// a siren topic to trigger on, add to derives to get more string features
-#[derive(PartialEq, Eq, Hash, Display, Clone, Serialize, Deserialize)]
+#[derive(PartialEq, Eq, Hash, Display, Debug, Clone, Serialize, Deserialize)]
 pub struct Topic(pub String);
 
 impl Borrow<str> for Topic {
@@ -218,7 +218,7 @@ impl Borrow<String> for Topic {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone, Debug)]
 pub struct RuleNotification {
     pub id: RuleId,
     pub topic: Topic,

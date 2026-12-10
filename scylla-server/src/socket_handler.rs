@@ -16,16 +16,21 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, trace, warn};
 
 use crate::argos_inserter::ArgosInserter;
+use crate::held_notifications::{HeldNotifications, MAX_HELD_FIRINGS};
 use crate::metadata_structs::{
     DATA_SOCKET_KEY, FAULT_BINS, FAULT_MIN_REG_GAP, FAULT_SOCKET_KEY, FaultData,
     METADATA_SOCKET_KEY, Node, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData, TotalTimerData,
     map_dti_flt,
 };
-use crate::rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, RULE_SOCKET_KEY, RuleManager};
+use crate::rule_structs::{
+    CLIENT_GRACE_PERIOD, ClientGrace, ClientId, RULE_SOCKET_KEY, RuleManager, RuleNotification,
+};
 use crate::socket_subscriptions::{SubscribesTopics, Subscriptions};
 
 /// How often the delivery loop checks which subscribed clients are without a socket.
 const CLIENT_GRACE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
+/// How often the delivery loop sends reconnected clients the notifications held for them.
+const HELD_DELIVERY_INTERVAL: Duration = Duration::from_secs(1);
 use crate::{ClientData, SOCKET_DISCARD_PERCENT};
 
 pub async fn socket_handler(
@@ -172,6 +177,8 @@ pub async fn socket_handler_with_metadata(
 
     let mut client_grace = ClientGrace::new(CLIENT_GRACE_PERIOD);
     let mut client_grace_interval = tokio::time::interval(CLIENT_GRACE_SWEEP_INTERVAL);
+    let mut held_notifications = HeldNotifications::new(MAX_HELD_FIRINGS);
+    let mut held_delivery_interval = tokio::time::interval(HELD_DELIVERY_INTERVAL);
 
     loop {
         iter_count = iter_count.wrapping_add(1);
@@ -205,7 +212,7 @@ pub async fn socket_handler_with_metadata(
                         //     );
                         // }
                         handle_socket_msg(&data, &fault_regex_mpu, &fault_regex_bms, &fault_regex_charger, &mut timer_map, &mut fault_ringbuffer);
-                        handle_rule_processing(&data, &rules_manager, &client_socket_map, &io).await;
+                        handle_rule_processing(&data, &rules_manager, &client_socket_map, &io, &mut held_notifications).await;
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
                         warn!("Socket handler lagged behind, skipped {} messages!", n);
@@ -217,7 +224,10 @@ pub async fn socket_handler_with_metadata(
                 }
             }
             _ = client_grace_interval.tick() => {
-                expire_disconnected_clients(&mut client_grace, &rules_manager, &client_socket_map).await;
+                expire_disconnected_clients(&mut client_grace, &mut held_notifications, &rules_manager, &client_socket_map, &io).await;
+            }
+            _ = held_delivery_interval.tick() => {
+                deliver_held_notifications(&mut held_notifications, &client_socket_map, &io).await;
             }
             _ = heartbeat.tick() => {
                 info!(
@@ -293,15 +303,25 @@ pub async fn socket_handler_with_metadata(
     }
 }
 
-/// Removes the subscriptions of clients that have been without a socket for the grace period.
+/// Removes the subscriptions, and held notifications, of clients that have been without a socket
+/// for the grace period.
 async fn expire_disconnected_clients(
     client_grace: &mut ClientGrace,
+    held: &mut HeldNotifications,
     rule_manager: &Arc<RuleManager>,
     client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
+    io: &SocketIo,
 ) {
     let subscribed = rule_manager.get_all_clients().await;
-    // copy who is connected and drop the read lock before deleting anything
-    let connected: FxHashSet<String> = client_socket_map.read().await.keys().cloned().collect();
+    // copy who is connected and drop the read lock before deleting anything; a mapped socket
+    // that no longer exists (e.g. dropped mid-connect) doesn't count as connected
+    let connected: FxHashSet<String> = client_socket_map
+        .read()
+        .await
+        .iter()
+        .filter(|(_, sid)| io.get_socket(**sid).is_some())
+        .map(|(client, _)| client.clone())
+        .collect();
     let expired = client_grace.sweep(
         &subscribed,
         |client| connected.contains(&client.0),
@@ -309,10 +329,18 @@ async fn expire_disconnected_clients(
     );
     for client in expired {
         info!(
-            "Client {} disconnected for over {:?}, removing its Rule subscriptions",
+            "Client {} disconnected for over {:?}, removing its Rule subscriptions and held notifications",
             client, CLIENT_GRACE_PERIOD
         );
+        held.drop_client(&client);
         let _ = rule_manager.delete_client(client).await;
+    }
+    // nothing more to hold for a client with no subscriptions left
+    let subscribed: FxHashSet<ClientId> = subscribed.into_iter().collect();
+    for client in held.waiting_clients() {
+        if !subscribed.contains(&client) {
+            held.drop_client(&client);
+        }
     }
 }
 
@@ -387,50 +415,114 @@ fn unmap_if_current(client_socket_map: &mut FxHashMap<String, Sid>, client_id: &
     }
 }
 
-/// Handles triggering rules based on a recieved datapoint
+/// The socket `client` is mapped to, if that socket still exists.
+async fn reachable_socket(
+    client: &ClientId,
+    client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
+    io: &SocketIo,
+) -> Option<SocketRef> {
+    // copy the sid and drop the read lock before any other work
+    let sid = client_socket_map.read().await.get(&client.0).copied()?;
+    io.get_socket(sid)
+}
+
+/// Tries to send one notification, returning whether it was sent.
+async fn try_deliver(
+    client: &ClientId,
+    notification: &RuleNotification,
+    client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
+    io: &SocketIo,
+) -> bool {
+    // A client without a socket is reconnecting or away; it keeps its subscriptions until the
+    // grace sweep in the delivery loop removes them (see ClientGrace).
+    let Some(socket) = reachable_socket(client, client_socket_map, io).await else {
+        debug!(
+            "Client {} is not connected, holding notification of {}",
+            client, notification.topic
+        );
+        return false;
+    };
+    match socket.emit(RULE_SOCKET_KEY, notification) {
+        Ok(()) => {
+            debug!("Sent notification of {} to {}", notification.topic, client);
+            true
+        }
+        Err(err) => {
+            warn!(
+                "Could not send Rule notification of {} to {}, holding it: {}",
+                notification.topic, client, err
+            );
+            false
+        }
+    }
+}
+
+/// Handles triggering rules based on a recieved datapoint. A notification that can't be sent is
+/// held, and so is any later one for a client that already has something held, so they arrive in
+/// the order they fired.
 async fn handle_rule_processing(
     data: &ClientData,
     rule_manager: &Arc<RuleManager>,
     client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
     io: &SocketIo,
+    held: &mut HeldNotifications,
 ) {
     let Ok(Some(notifs)) = rule_manager.handle_msg(data).await else {
         return;
     };
 
-    for notification in notifs {
-        // Copy the sid and drop the read lock before any async work
-        let sid_opt = {
-            let read_clients = client_socket_map.read().await;
-            read_clients.get(&notification.0.0).copied()
-        };
-        // A client without a socket is reconnecting or away; it keeps its subscriptions until
-        // the grace sweep in the delivery loop removes them (see ClientGrace).
-        let Some(sid) = sid_opt else {
-            warn!(
-                "Client {} is not connected, could not deliver notification of {}",
-                notification.0, notification.1.topic
-            );
+    // every notification for one Rule in this message is the same firing: hold it once
+    let mut missed: Vec<(RuleNotification, Vec<ClientId>)> = Vec::new();
+    let mut missed_clients: FxHashSet<ClientId> = FxHashSet::default();
+    for (client, notification) in notifs {
+        let in_order = !missed_clients.contains(&client) && !held.is_holding_for(&client);
+        if in_order && try_deliver(&client, &notification, client_socket_map, io).await {
+            continue;
+        }
+        missed_clients.insert(client.clone());
+        match missed
+            .iter_mut()
+            .find(|(held, _)| held.id == notification.id)
+        {
+            Some((_, clients)) => clients.push(client),
+            None => missed.push((notification, vec![client])),
+        }
+    }
+    for (notification, clients) in missed {
+        held.hold(notification, clients);
+    }
+}
+
+/// Sends each reachable client its held notifications, oldest first.
+async fn deliver_held_notifications(
+    held: &mut HeldNotifications,
+    client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
+    io: &SocketIo,
+) {
+    if held.firing_count() == 0 {
+        return;
+    }
+    for client in held.waiting_clients() {
+        let Some(socket) = reachable_socket(&client, client_socket_map, io).await else {
             continue;
         };
-        debug!(
-            "Sending notification of {} to {}",
-            notification.1.topic, notification.0
-        );
-        let Some(socket) = io.get_socket(sid) else {
-            warn!(
-                "Socket for client {} is gone, could not deliver notification of {}",
-                notification.0, notification.1.topic
+        let delivered = held.deliver_to(&client, |notification| {
+            match socket.emit(RULE_SOCKET_KEY, notification) {
+                Ok(()) => true,
+                Err(err) => {
+                    debug!(
+                        "Could not send held notification to {}, retrying later: {}",
+                        client, err
+                    );
+                    false
+                }
+            }
+        });
+        if delivered > 0 {
+            info!(
+                "Delivered {} held Rule notification(s) to {}",
+                delivered, client
             );
-            continue;
-        };
-        if let Err(err) = socket.emit(RULE_SOCKET_KEY, &notification.1) {
-            warn!(
-                "Could not send rule notification to {}, err {}",
-                notification.0, err
-            );
-        } else {
-            debug!("Successfully sent notification to {}", notification.0);
         }
     }
 }

@@ -108,16 +108,19 @@ async fn client_that_reconnects_after_a_missed_firing_is_still_notified() {
     data_send.send(matching_datapoint(missed_topic)).unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    // back with the same client id: its other Rule still notifies it
+    // back with the same client id: its other Rule still notifies it, after the firing it
+    // missed while away, which is held and delivered first (#1051)
     let mut socket = TestSocket::connect(addr, CLIENT_ID).await;
     tokio::time::timeout(TIMEOUT, socket.wait_until_delivering())
         .await
         .expect("server never delivered to the reconnected socket");
     data_send.send(matching_datapoint(later_topic)).unwrap();
-    let notification = tokio::time::timeout(TIMEOUT, socket.next_event("rule_notify"))
-        .await
-        .expect("no rule_notify after reconnecting");
-    assert_eq!(notification["id"], "later-rule");
+    for expected in ["missed-rule", "later-rule"] {
+        let notification = tokio::time::timeout(TIMEOUT, socket.next_event("rule_notify"))
+            .await
+            .expect("no rule_notify after reconnecting");
+        assert_eq!(notification["id"], expected);
+    }
 
     socket.close().await;
     token.cancel();
