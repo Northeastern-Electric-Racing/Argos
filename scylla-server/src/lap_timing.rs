@@ -9,7 +9,7 @@ pub const METRES_PER_DEGREE: f64 = 6_371_000.0 * std::f64::consts::PI / 180.0;
 /// Shorter laps are dropped, as GPS noise while the car sits on a start line crosses it repeatedly
 const MIN_LAP_MS: f64 = 2_000.0;
 /// Longer laps are dropped, as they span a stop, such as a break, rather than a lap
-const MAX_LAP_MS: f64 = 5.0 * 60_000.0;
+pub const MAX_LAP_MS: f64 = 5.0 * 60_000.0;
 /// A crossing ends a lap only once the car has been this far from the start line since the lap began, as GPS wander
 /// while the car sits on the line crosses it every few seconds
 const LEAVE_START_M: f64 = 5.0;
@@ -63,6 +63,20 @@ impl GpsFix {
                 lon: f64::from(lon),
             },
             time_ms: time_us as f64 / 1000.0,
+        }
+    }
+
+    /// Where the car was at `time_ms`, on a straight line from this fix to `next`
+    #[must_use]
+    pub fn toward(self, next: GpsFix, time_ms: f64) -> GpsFix {
+        let fraction = (time_ms - self.time_ms) / (next.time_ms - self.time_ms);
+        let between = |from: f64, to: f64| from + fraction * (to - from);
+        GpsFix {
+            point: GeoPoint {
+                lat: between(self.point.lat, next.point.lat),
+                lon: between(self.point.lon, next.point.lon),
+            },
+            time_ms,
         }
     }
 }
@@ -263,6 +277,18 @@ impl LapTimer {
     #[must_use]
     pub fn laps(&self) -> &[Lap] {
         &self.laps
+    }
+
+    /// When the lap being driven began: the last start crossing, while that lap is open
+    #[must_use]
+    pub fn open_lap_start_ms(&self) -> Option<f64> {
+        self.open_lap_start_ms
+    }
+
+    /// Whether the GPS dropped out in the lap being driven, leaving it untimed
+    #[must_use]
+    pub fn dropout_in_lap(&self) -> bool {
+        self.dropout_in_lap
     }
 }
 

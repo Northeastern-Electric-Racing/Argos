@@ -108,4 +108,7 @@ fn readings_stamped_far_ahead_dont_stop_the_metering_after_them() {
     metered(&mut meter, 1100, 2000, AMPS);
 
     assert_wh(meter.energy_wh(0.0, 2000.0), 2.0);
+    // a fix a moment newer than the newest reading before the ones stamped ahead
+    assert_wh(meter.energy_so_far_wh(0.0, 2050.0), 2.0);
+    assert_eq!(meter.energy_so_far_wh(0.0, 2600.0), None);
 }
