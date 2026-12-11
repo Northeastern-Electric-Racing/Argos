@@ -12,7 +12,7 @@ const setup = async (tracks: Track[], id: number | null = 7) => {
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);
   storage.setTracks(tracks);
-  storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+  storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
   TestBed.inject(MapPageService).selectedTrackId.set(id);
   const fixture = TestBed.createComponent(LapsPanelComponent);
   fixture.autoDetectChanges();
