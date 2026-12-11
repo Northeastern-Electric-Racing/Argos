@@ -63,6 +63,7 @@ impl DecodedPayload {
 /// Warns and returns `None` if the payload cannot be decoded or a literal has no value.
 fn decode_payload(key_expr: &str, payload: &ZBytes) -> Option<DecodedPayload> {
     if key_expr.starts_with(LITERAL_DATA_PREFIX) {
+        debug!("RECEIVED LITERALDATA PAYLOAD!");
         let Ok(lit) = LiteralData::parse_from_reader(&mut payload.reader()) else {
             warn!("Could not parse literal payload: {}", key_expr);
             return None;
@@ -154,7 +155,7 @@ impl ZenohProcessor {
     /// # Panics
     /// Panics if subscription call fails
     pub async fn process_zenoh(mut self, pool: Pool<AsyncPgConnection>) {
-        debug!("Subscribing to siren");
+        debug!("Subscribing to siren, with new LITERAL DATA ADDITION");
         let serverdata_subscriber = self
             .session
             .declare_subscriber("**")
@@ -173,8 +174,10 @@ impl ZenohProcessor {
                         let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
                         if let Some(msg) = msg {
                             if send_db {
+                                debug!("SEND TO DATABASE!!");
                                 self.send_db_msg(msg.clone());
                             }
+                            debug!("SEND TO CHANNEL!!");
                             self.send_channel_msg(msg.clone());
                         }
                 },
