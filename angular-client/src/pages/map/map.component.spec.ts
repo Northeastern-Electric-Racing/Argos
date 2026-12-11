@@ -341,6 +341,102 @@ describe('MapComponent live trace and laps', () => {
   });
 });
 
+describe('MapComponent GPS staleness', () => {
+  // The browser's clock, at 0 when the page opens; fixes keep the car's, which staleness never reads
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const opened = () => {
+    const view = setup();
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    const sendFix = (lat: number, timeMs: number) => view.storage.addValue(topics.gpsLocation(), liveFix(lat, timeMs));
+    const gps = () => ({ staleForMs: view.page.gpsStaleForMs(), stale: view.page.gpsStale() });
+    return { ...view, sendFix, gps };
+  };
+
+  it('stays fresh, stale for 0 ms, while fixes keep coming', () => {
+    const { sendFix, gps } = opened();
+    [1000, 1500, 2000, 2500, 3000].forEach((timeMs) => {
+      vi.advanceTimersByTime(500);
+      sendFix(42, timeMs);
+    });
+    vi.advanceTimersByTime(1000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+  });
+
+  it('goes stale once no fix has come for over 2 s, counting from the last one', () => {
+    const { sendFix, gps } = opened();
+    vi.advanceTimersByTime(1000);
+    sendFix(42, 1000);
+    vi.advanceTimersByTime(2000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+
+    vi.advanceTimersByTime(250);
+
+    expect(gps()).toEqual({ staleForMs: 2250, stale: true });
+  });
+
+  it('is fresh again the moment the next fix comes', () => {
+    const { sendFix, gps } = opened();
+    vi.advanceTimersByTime(5100);
+    sendFix(42, 1000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+  });
+
+  it('counts from when the page opened until a fix comes, as for a car parked with its GPS off', () => {
+    const { gps } = opened();
+    vi.advanceTimersByTime(2250);
+
+    expect(gps()).toEqual({ staleForMs: 2250, stale: true });
+  });
+
+  it("goes stale on fixes the trace skips: a receiver without a fix's (0, 0), and a fix no newer than the last", () => {
+    const { storage, sendFix, gps } = opened();
+    sendFix(42, 1000);
+    vi.advanceTimersByTime(3000);
+    storage.addValue(topics.gpsLocation(), { values: ['0', '0'], time: '1500', unit: 'deg' });
+    sendFix(42, 1000);
+
+    expect(gps()).toEqual({ staleForMs: 3000, stale: true });
+  });
+
+  it('grays the car while GPS is stale, and turns it red again with the next fix', () => {
+    const { map, sendFix } = opened();
+    const setData = vi.fn();
+    map.onMapLoaded(fakeMap({ getSource: (id: string) => (id === 'car' ? { setData } : undefined) }));
+    const carStale = () => {
+      TestBed.tick();
+      return setData.mock.lastCall?.[0].features[0]?.properties.stale;
+    };
+    sendFix(42, 1000);
+
+    expect(carStale()).toBe(false);
+
+    vi.advanceTimersByTime(2250);
+
+    expect(carStale()).toBe(true);
+
+    sendFix(42.0001, 3250);
+
+    expect(carStale()).toBe(false);
+  });
+
+  it('keeps counting through a new run, as GPS that was off is still off', () => {
+    const { storage, gps } = opened();
+    vi.advanceTimersByTime(3000);
+    storage.setCurrentRunId(2);
+
+    expect(gps()).toEqual({ staleForMs: 3000, stale: true });
+  });
+});
+
 describe('MapComponent sidebar', () => {
   type Shown = Awaited<ReturnType<typeof shown>>;
   /** The page with `tracks`, `id` selected, rendered and settled, so the Aria tabs have registered */
@@ -438,6 +534,21 @@ describe('MapComponent sidebar', () => {
 
     expect(document.activeElement).toBe(outside);
     outside.remove();
+  });
+
+  it('says GPS is stale over both tabs', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const { storage, fixture, openTab, panel } = await shown([placed]);
+    storage.setCurrentRunId(1);
+    vi.advanceTimersByTime(3000);
+    const banner = () => fixture.nativeElement.querySelector('map-stale-banner').textContent;
+    for (const title of ['Laps', 'Track']) {
+      await openTab(title);
+
+      expect(banner()).toContain('No GPS for 3 s');
+      expect(panel()).not.toContain('No GPS');
+    }
+    vi.useRealTimers();
   });
 
   // Placing a line stays on the tab it starts from, Laps during a live run: the map's banner says what to do.

@@ -57,6 +57,7 @@ describe('global stylesheets', () => {
       [Theme.secondaryBorder, 'secondary-border'],
       [Theme.fg, 'fg'],
       [Theme.fgMuted, 'fg-muted'],
+      [Theme.indicatorOff, 'indicator-off'],
       [Theme.accent, 'accent']
     ];
     for (const [value, name] of pairs) expect([name, value.toLowerCase()]).toEqual([name, token(name)?.toLowerCase()]);

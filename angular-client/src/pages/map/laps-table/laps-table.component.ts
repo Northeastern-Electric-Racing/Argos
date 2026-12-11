@@ -62,7 +62,8 @@ export default class LapsTableComponent {
         time: formatMs(this.now() - live.startedAt),
         energy: energyText(live.energyWh),
         delta: formatDeltaMs(live.deltaBestMs),
-        tone: liveTone(live.deltaBestMs),
+        // A paused gap grays, as the live lap's other values do
+        tone: this.page.gpsStale() ? 'plain' : liveTone(live.deltaBestMs),
         live: true
       }
     );
@@ -100,11 +101,16 @@ export default class LapsTableComponent {
     head: tw('sticky -top-1.5 bg-panel text-fg-muted'),
     numberHeader: cx(header, tw('text-left')),
     header: cx(header, tw('text-right')),
-    cell,
+    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at 4.5:1
+    cell: cx(cell, tw('in-data-stale:text-fg-muted')),
     // The # and a gap's "—" are dimmer than the times and energies, as a plain Δ best is
-    label: cx(cell, tw('text-fg-label')),
+    label: cx(cell, tw('text-fg-label in-data-stale:text-fg-muted')),
     number: cx(cellBase, tw('text-fg-label')),
-    delta: cx(cell, tw('text-fg-label data-[tone=bad]:text-accent-fg data-[tone=good]:text-battery-high')),
+    time: cell,
+    delta: cx(
+      cell,
+      tw('text-fg-label in-data-stale:text-fg-muted data-[tone=bad]:text-accent-fg data-[tone=good]:text-battery-high')
+    ),
     liveDot: tw('ml-1 inline-block size-1.5 rounded-full bg-accent align-middle')
   };
 }

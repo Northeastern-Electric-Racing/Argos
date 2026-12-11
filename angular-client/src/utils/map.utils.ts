@@ -37,10 +37,11 @@ export const traceGeoJson = (trace: Fix[]) => {
   return { type: 'Feature' as const, properties: {}, geometry: { type: 'MultiLineString' as const, coordinates: lines } };
 };
 
-export const pointGeoJson = (point: Coordinate | null) => ({
+/** The point, if there is one, with the properties its layer's paint reads */
+export const pointGeoJson = (point: Coordinate | null, properties = {}) => ({
   type: 'FeatureCollection' as const,
   features: point
-    ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Point' as const, coordinates: toLngLat(point) } }]
+    ? [{ type: 'Feature' as const, properties, geometry: { type: 'Point' as const, coordinates: toLngLat(point) } }]
     : []
 });
 

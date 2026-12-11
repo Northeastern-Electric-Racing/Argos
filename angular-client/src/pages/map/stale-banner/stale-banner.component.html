@@ -1,0 +1,11 @@
+@if (page.gpsStale()) {
+  <div [class]="row">
+    <p [class]="banner">
+      <ui-icon name="warning" size="sm" class="text-warn" />
+      <span class="font-bold text-warn">{{ missing() }} for {{ missingFor() }}</span>
+      @if (page.live()) {
+        <span class="ml-auto text-xs"><span class="sr-only">, </span>Δ best paused</span>
+      }
+    </p>
+  </div>
+}

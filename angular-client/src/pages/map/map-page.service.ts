@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, distinctUntilChanged, filter, first, from, map, merge, switchMap, tap } from 'rxjs';
+import { EMPTY, distinctUntilChanged, filter, first, from, interval, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
@@ -33,6 +33,13 @@ const REFIT_ZOOM_STEP = 0.5;
 const RECENT_TRACE_M = 1_500;
 // Fixes come 10 times a second, so any further apart than this have some missing between them
 const MISSED_FIXES_MS = 250;
+// scylla times no longer lap, so once GPS is gone the live lap hides past this.
+const MAX_LAP_MS = 5 * 60_000;
+// GPS gone this long is a dropout to scylla too, which leaves the lap untimed if the car also moved over 10 m
+// (DROPOUT_MS). The map turns stale at about that point, not exactly, as it counts from when a fix reached the browser.
+const GPS_STALE_MS = 2_000;
+// How often the time since the last fix is measured, so how late GPS can turn stale
+const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
 const NOT_SENT = { energyWh: null };
@@ -104,7 +111,10 @@ export class MapPageService {
   live = computed<ShownLiveLap | null>(
     () => {
       const track = this.selectedTrack();
-      return (track && this.runLaps()?.live[track.id]) ?? null;
+      const live = track && this.runLaps()?.live[track.id];
+      // Now, while GPS is stale: with the car or the socket gone, scylla sends nothing that would end the lap
+      const now = this.lastFixAt + this.gpsStaleForMs();
+      return live && now - live.startedAt <= MAX_LAP_MS ? live : null;
     },
     { equal: sameJson }
   );
@@ -130,6 +140,20 @@ export class MapPageService {
     source: () => this.hasStartLine(),
     computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
   });
+  // When the last fix reached the page, on the browser's clock. Until the first, when the page opened, so a car whose
+  // GPS is already off turns stale too.
+  private lastFixAt = Date.now();
+  private staleFor = signal(0);
+  /**
+   * How long GPS has been stale: ms since the last fix reached the page, from the car or through the socket, and 0 until
+   * that's over GPS_STALE_MS, so fixes that keep coming don't wake the page every tick. A new run doesn't reset it, as
+   * GPS that was off is still off.
+   */
+  readonly gpsStaleForMs = this.staleFor.asReadonly();
+  /** Whether the socket is up. While it's down no fix comes either, which isn't the car's GPS */
+  readonly connected = toSignal(this.storage.getCurrentRunId().pipe(map((runId) => runId !== undefined)));
+  /** Whether GPS is stale: the car grays, and the live lap's Δ best is paused */
+  readonly gpsStale = computed(() => this.gpsStaleForMs() > GPS_STALE_MS);
 
   constructor() {
     inject(DestroyRef).onDestroy(() => (this.left.liveStarts = this.liveStarts));
@@ -156,6 +180,12 @@ export class MapPageService {
         takeUntilDestroyed()
       )
       .subscribe();
+    interval(GPS_TICK_MS)
+      .pipe(takeUntilDestroyed())
+      .subscribe(() => {
+        const ageMs = Date.now() - this.lastFixAt;
+        if (ageMs > GPS_STALE_MS) this.staleFor.set(ageMs);
+      });
   }
 
   /** Takes the map once it has loaded, and frames what there is to show */
@@ -283,6 +313,10 @@ export class MapPageService {
         lastReceived = point;
         const last = this.trace().at(-1);
         if (jumped || (last && !continues(last, point))) return;
+        // A fix the trace skips (a receiver's (0, 0), or one no newer than the last) doesn't move the car, so it doesn't
+        // count as GPS.
+        this.lastFixAt = Date.now();
+        this.staleFor.set(0);
         this.traceFixes.update((trace) => [...trace, point]);
         const map = this.map();
         if (this.trace().length === 1) this.fit(this.trace());

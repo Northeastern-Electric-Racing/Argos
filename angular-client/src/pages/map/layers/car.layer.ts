@@ -5,7 +5,9 @@ import { MapPageService } from '../map-page.service';
 import { Overlay } from './overlay';
 
 /**
- * The car, at the trace's newest fix
+ * The car, at the trace's newest fix: red, or gray while GPS is stale, as it then stands where it was last seen. The
+ * gray is darker than the trace, so the car doesn't vanish into it. The point itself says whether it's stale, so going
+ * stale redraws one point only.
  */
 export const carOverlay: Overlay<'car'> = {
   sources: ['car'],
@@ -16,7 +18,7 @@ export const carOverlay: Overlay<'car'> = {
       source: 'car',
       paint: {
         'circle-radius': 7,
-        'circle-color': Theme.accent,
+        'circle-color': ['case', ['get', 'stale'], Theme.indicatorOff, Theme.accent],
         'circle-stroke-color': Theme.fg,
         'circle-stroke-width': 2
       }
@@ -24,6 +26,6 @@ export const carOverlay: Overlay<'car'> = {
   ],
   draw: (setOverlay) => {
     const page = inject(MapPageService);
-    effect(() => setOverlay(page.map(), 'car', pointGeoJson(page.trace().at(-1) ?? null)));
+    effect(() => setOverlay(page.map(), 'car', pointGeoJson(page.trace().at(-1) ?? null, { stale: page.gpsStale() })));
   }
 };

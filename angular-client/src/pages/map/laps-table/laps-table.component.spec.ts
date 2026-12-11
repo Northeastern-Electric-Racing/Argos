@@ -156,5 +156,36 @@ describe('LapsTableComponent', () => {
         ['1', '00:40.00']
       ]);
     });
+
+    it('hides once its time passes the longest lap scylla times with no GPS, even as scylla sends nothing more', () => {
+      const { fixture, send, wait } = setup([], liveLap(0, 24_800));
+
+      wait(5 * 60_000 - 24_800);
+
+      expect(fixture.nativeElement.textContent).toContain('05:00.00');
+
+      wait(250);
+
+      expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
+
+      send([], liveLap(0, 24_800));
+
+      expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
+    });
+
+    it('is marked stale while GPS is, to gray its values and the color of its gap, as they stop with the car', () => {
+      const { wait, fixture, liveRow } = setup([lap(0, 40_000)], { ...liveLap(40_000, 64_800), deltaBestMs: -180 });
+      const stale = () =>
+        [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLElement) => row.hasAttribute('data-stale'));
+
+      expect(stale()).toEqual([false, false]);
+      expect(liveRow().cells[3].dataset['tone']).toBe('good');
+
+      // no fix since the page opened, for longer than GPS may be gone
+      wait(2250);
+
+      expect(stale()).toEqual([true, false]);
+      expect(liveRow().cells[3].dataset['tone']).toBe('plain');
+    });
   });
 });
