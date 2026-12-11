@@ -7,11 +7,11 @@ import Storage from 'src/services/storage.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate, Fix, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, RunLaps, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
 import { MapPageService } from './map-page.service';
-import { failed, json, laps, liveFix, pending, placed, settle, track } from './map.testing';
+import { failed, json, laps, liveFix, liveLap, pending, placed, settle, track } from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 
@@ -62,7 +62,7 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     storage.setTracks([track(7)]);
     page.selectedTrackId.set(7);
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
     fixture.detectChanges();
     storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
 
@@ -280,26 +280,63 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     storage.setTracks([track(7), track(8)]);
     page.selectedTrackId.set(7);
-    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] }, live: {} });
     const shown = page.laps();
-    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps], 8: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps], 8: laps }, live: {} });
 
     expect(page.laps()).toBe(shown);
   });
 
-  it('shows the laps of the selected track on the current run only', () => {
+  it("keeps the selected track's live lap apart from its laps, which the live lap's progress leaves as they were", () => {
+    const { storage, page } = setup();
+    storage.setCurrentRunId(1);
+    storage.setTracks([track(7), track(8)]);
+    page.selectedTrackId.set(7);
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: { 7: liveLap(72500, 80000), 8: liveLap(0, 80000) } });
+    const shown = page.laps();
+
+    expect(page.live()).toMatchObject(liveLap(72500, 80000));
+
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] }, live: { 7: liveLap(72500, 81000) } });
+
+    expect(page.laps()).toBe(shown);
+    expect(page.live()).toMatchObject(liveLap(72500, 81000));
+
+    storage.setLiveLaps({ runId: 2, laps: {}, live: { 7: liveLap(72500, 81000) } });
+
+    expect(page.live()).toBeNull();
+  });
+
+  it('reads what an older scylla leaves out of a lap as missing, and no lap as live', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    storage.setTracks([placed]);
+    page.selectedTrackId.set(7);
+    storage.setLiveLaps({
+      runId: 1,
+      laps: { 7: [{ startMs: 0, endMs: 72500, durationMs: 72500 }] }
+    } as unknown as RunLaps);
+    fixture.detectChanges();
+
+    const rows = [...fixture.nativeElement.querySelectorAll('map-laps-table tbody tr')] as HTMLTableRowElement[];
+    const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
+    expect(cells).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00']]);
+    expect(page.live()).toBeNull();
+  });
+
+  it('shows the live laps of the selected track on the current run only', () => {
     const { storage, page } = setup();
     storage.setCurrentRunId(1);
     storage.setTracks([track(7), track(8)]);
     page.selectedTrackId.set(7);
 
-    storage.setLiveLaps({ runId: 1, laps: { 8: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 8: laps }, live: {} });
     expect(page.laps()).toEqual([]);
 
-    storage.setLiveLaps({ runId: 2, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 2, laps: { 7: laps }, live: {} });
     expect(page.laps()).toEqual([]);
 
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] }, live: {} });
     expect(page.laps()).toEqual(laps);
   });
 });
@@ -344,7 +381,7 @@ describe('MapComponent sidebar', () => {
   it('holds the track and its timing lines on the Track tab, and the laps on the Laps tab', async () => {
     const { storage, openTab, panel } = await shown([placed]);
     storage.setCurrentRunId(1);
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
     await openTab('Track');
 
     expect(panel()).toContain('Timing lines');

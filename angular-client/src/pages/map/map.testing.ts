@@ -1,12 +1,13 @@
-import { TimedLap, Track } from 'src/utils/types.utils';
+import { LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 
 /**
- * Fixtures for the map page's specs: tracks with and without a start line, laps, the car's GPS fixes, and fetch
- * responses (a JSON body, a failure, one that never comes) for the page's requests to scylla.
+ * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the
+ * car's GPS fixes, and fetch responses (a JSON body, a failure, one that never comes) for the page's requests to
+ * scylla.
  */
 export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
 export const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
-/** A lap from `startMs` to `endMs`, with `more` of its measures */
+/** A completed lap from `startMs` to `endMs`, with `more` of its measures */
 export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}): TimedLap => ({
   startMs,
   endMs,
@@ -15,6 +16,13 @@ export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}
   ...more
 });
 export const laps: TimedLap[] = [lap(0, 72500)];
+/** The lap being driven since `startMs`, as of a fix at `lastFixMs` */
+export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | null = 104.94): LiveLap => ({
+  startMs,
+  lastFixMs,
+  energyWh,
+  deltaBestMs: null
+});
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
   values: [String(lat), '-84'],

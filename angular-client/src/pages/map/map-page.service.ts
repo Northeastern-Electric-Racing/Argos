@@ -1,4 +1,14 @@
-import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import {
+  DestroyRef,
+  Injectable,
+  InjectionToken,
+  computed,
+  effect,
+  inject,
+  linkedSignal,
+  signal,
+  untracked
+} from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
 import { EMPTY, distinctUntilChanged, filter, first, from, map, merge, switchMap, tap } from 'rxjs';
@@ -9,7 +19,7 @@ import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -23,12 +33,24 @@ const REFIT_ZOOM_STEP = 0.5;
 const RECENT_TRACE_M = 1_500;
 // Fixes come 10 times a second, so any further apart than this have some missing between them
 const MISSED_FIXES_MS = 250;
+// What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
+// and no live laps.
+const NOT_SENT = { energyWh: null };
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
 type SidebarTab = 'track' | 'laps';
+/** A lap being driven, with when it began on the browser's clock, which its running time counts from */
+type ShownLiveLap = LiveLap & { startedAt: number };
+type ShownRunLaps = Omit<RunLaps, 'live'> & { live: Record<number, ShownLiveLap> };
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/**
+ * The live laps' starts as the page was last left, for coming back to it: with GPS gone, a live lap's newest fix no
+ * longer says how long it has run
+ */
+const LEFT = new InjectionToken<{ liveStarts?: Map<number, number> }>('LEFT', { providedIn: 'root', factory: () => ({}) });
 
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
@@ -38,14 +60,15 @@ export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) 
  * scylla resends the tracks and laps every second. What's worked out from them is compared with the last, so an
  * unchanged copy redraws nothing.
  *
- * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. A lap's Δ best is its time
- * less the best lap's.
+ * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. The live lap is the one being
+ * driven; a lap the GPS dropped out in is untimed. A lap's Δ best is its time less the best lap's.
  */
 @Injectable()
 export class MapPageService {
   private storage = inject(Storage);
   private toastService = inject(ToastService);
   private confirmService = inject(ConfirmService);
+  private left = inject(LEFT);
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
   readonly trace = this.traceFixes.asReadonly();
@@ -59,7 +82,11 @@ export class MapPageService {
   tracks = toSignal(this.storage.getTracks(), { requireSync: true, equal: sameJson });
   selectedTrackId = signal<number | null>(null);
   selectedTrack = computed(() => this.tracks().find((track) => track.id === this.selectedTrackId()) ?? null);
-  private liveLaps = toSignal(this.storage.getLiveLaps(), { requireSync: true });
+  // When each live lap began on the browser's clock, by its start: see showLive
+  private liveStarts = this.left.liveStarts ?? new Map<number, number>();
+  private liveLaps = toSignal(this.storage.getLiveLaps().pipe(map((runLaps) => runLaps && this.showLive(runLaps))), {
+    requireSync: true
+  });
   // scylla's laps on the current run, once it has sent them
   private runLaps = computed(() => {
     const runLaps = this.liveLaps();
@@ -70,6 +97,14 @@ export class MapPageService {
     () => {
       const track = this.selectedTrack();
       return (track && this.runLaps()?.laps[track.id]) ?? [];
+    },
+    { equal: sameJson }
+  );
+  /** The selected track's lap being driven. Apart from `laps`, as it changes every second and they mustn't */
+  live = computed<ShownLiveLap | null>(
+    () => {
+      const track = this.selectedTrack();
+      return (track && this.runLaps()?.live[track.id]) ?? null;
     },
     { equal: sameJson }
   );
@@ -97,6 +132,7 @@ export class MapPageService {
   });
 
   constructor() {
+    inject(DestroyRef).onDestroy(() => (this.left.liveStarts = this.liveStarts));
     // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
     // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
     // already.
@@ -129,6 +165,26 @@ export class MapPageService {
     const coverage = map.getSource<VectorTileSource>('basemap')?.bounds;
     if (coverage) map.fitBounds(coverage, { padding: FIT_PADDING, animate: false });
     this.fit(this.trace());
+  }
+
+  /**
+   * scylla's laps, with when each live lap began on the browser's clock, as the car's may be skewed: as long ago as its
+   * newest fix is into it. A fix that took longer to arrive, or stands still in a GPS dropout, would put that later, so
+   * for one lap it only moves earlier, and the running time never steps back.
+   */
+  private showLive(runLaps: RunLaps): ShownRunLaps {
+    const now = Date.now();
+    const starts = new Map<number, number>();
+    const live = Object.entries(runLaps.live ?? {}).map(([trackId, lap]) => {
+      const startedAt = Math.min(this.liveStarts.get(lap.startMs) ?? Infinity, now - (lap.lastFixMs - lap.startMs));
+      starts.set(lap.startMs, startedAt);
+      return [trackId, { ...NOT_SENT, ...lap, startedAt }] as const;
+    });
+    this.liveStarts = starts;
+    const laps = Object.entries(runLaps.laps).map(
+      ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...lap }))] as const
+    );
+    return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
   }
 
   /** Shows a tab; the Aria tab list reports its value as a string */
