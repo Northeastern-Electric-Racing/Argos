@@ -10,14 +10,14 @@
     </thead>
     <tbody>
       @for (row of rows(); track row.startMs) {
-        <tr>
+        <tr [attr.data-stale]="(row.live && page.gpsStale()) || null">
           <td [class]="classes.number">
             {{ row.number }}
             @if (row.live) {
               <span role="img" aria-label="live" [class]="classes.liveDot"></span>
             }
           </td>
-          <td [class]="classes.cell">{{ row.time }}</td>
+          <td [class]="classes.time">{{ row.time }}</td>
           @if (row.energy) {
             <td [class]="classes.cell">{{ row.energy }}</td>
           } @else {

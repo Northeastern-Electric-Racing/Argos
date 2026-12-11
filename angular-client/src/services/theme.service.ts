@@ -15,6 +15,8 @@ export default class Theme {
   static readonly fg: string = '#efefef';
   /** Muted text (`fg-muted`): the map's GPS trace. */
   static readonly fgMuted: string = '#a3a3a3';
+  /** An unlit indicator mark (`indicator-off`): the map's car while GPS is stale, darker than the trace under it. */
+  static readonly indicatorOff: string = '#737373';
   /** The brand red (`accent`): the map's finish line and car. */
   static readonly accent: string = '#ef4343';
 }
