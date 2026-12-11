@@ -174,10 +174,8 @@ impl ZenohProcessor {
                         let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
                         if let Some(msg) = msg {
                             if send_db {
-                                debug!("SEND TO DATABASE!!");
                                 self.send_db_msg(msg.clone());
                             }
-                            debug!("SEND TO CHANNEL!!");
                             self.send_channel_msg(msg.clone());
                         }
                 },
