@@ -15,7 +15,7 @@
           @for (row of rows(); track row.board) {
             <tr>
               <td>{{ row.board }}</td>
-              <td class="hash" [attr.title]="row.fullHash">{{ row.shortHash }}</td>
+              <td class="hash">{{ row.hash }}</td>
               <td>
                 <span class="badge" [class]="'badge ' + row.dirtyClass">{{ row.dirtyLabel }}</span>
               </td>

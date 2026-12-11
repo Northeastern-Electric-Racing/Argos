@@ -55,6 +55,3 @@ export const parseDirty = (value: string): boolean | undefined => {
   if (normalized === 'false' || normalized === '0') return false;
   return undefined;
 };
-
-/** Short form of a commit hash for display */
-export const shortHash = (hash: string): string => hash.slice(0, 7);

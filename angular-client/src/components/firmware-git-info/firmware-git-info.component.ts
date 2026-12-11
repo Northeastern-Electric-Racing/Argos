@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { GitInfoService } from 'src/services/git-info.service';
-import { shortHash } from 'src/utils/git-info.utils';
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
 
 /**
@@ -19,8 +18,7 @@ export default class FirmwareGitInfoComponent {
   rows = computed(() =>
     this.gitInfoService.boards().map((info) => ({
       board: info.board,
-      fullHash: info.gitHash ?? '',
-      shortHash: info.gitHash ? shortHash(info.gitHash) : '—',
+      hash: info.gitHash ?? '—',
       dirtyLabel: info.gitDirty === undefined ? 'Unknown' : info.gitDirty ? 'Dirty' : 'Clean',
       dirtyClass: info.gitDirty === undefined ? 'unknown' : info.gitDirty ? 'dirty' : 'clean'
     }))
