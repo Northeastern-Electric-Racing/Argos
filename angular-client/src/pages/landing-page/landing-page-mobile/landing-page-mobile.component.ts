@@ -6,6 +6,7 @@ import { BatteryInfoDisplayComponent } from '../../charging-page/components/batt
 import { DatePipe } from '@angular/common';
 import RasberryPiComponent from 'src/components/raspberry-pi/raspberry-pi.component';
 import MotorInfoComponent from 'src/components/motor-info/motor-info.component';
+import FirmwareGitInfoComponent from 'src/components/firmware-git-info/firmware-git-info.component';
 import AccelerationOverTimeDisplayComponent from 'src/components/acceleration-over-time-display/acceleration-over-time-display.component';
 import SpeedOverTimeDisplayComponent from 'src/components/speed-over-time-display/speed-over-time-display.component';
 import TypographyComponent from 'src/components/typography/typography.component';
@@ -27,7 +28,8 @@ import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle
     DatePipe,
     RasberryPiComponent,
     MotorInfoComponent,
-    AccelerationOverTimeDisplayComponent
+    AccelerationOverTimeDisplayComponent,
+    FirmwareGitInfoComponent
   ]
 })
 export default class LandingPageMobileComponent {

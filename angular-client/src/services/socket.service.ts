@@ -5,6 +5,7 @@ import { topics } from 'src/utils/topic.utils';
 import { FaultData, RuleNotification } from 'src/utils/types.utils';
 import { FaultService } from './fault.service';
 import { NotificationLogService } from './notification-log.service';
+import { GitInfoService } from './git-info.service';
 
 /**
  * Service for interacting with the socket
@@ -24,11 +25,19 @@ export default class SocketService {
   /**
    * Subscribe to the 'message' event from the server
    */
-  receiveData = (storage: Storage, faultService: FaultService, notificationLogService: NotificationLogService) => {
+  receiveData = (
+    storage: Storage,
+    faultService: FaultService,
+    notificationLogService: NotificationLogService,
+    gitInfoService: GitInfoService
+  ) => {
     this.socket.on('data', (message: string) => {
       try {
         const data = JSON.parse(message) as ServerData;
         storage.setCurrentRunId(data.runId);
+
+        // literal git info carries no numeric values, keep it out of the numeric storage
+        if (gitInfoService.handle(data)) return;
 
         const key = data.name;
         const newValue: DataValue = { values: data.values, time: data.timestamp.toString(), unit: data.unit };

@@ -18,6 +18,7 @@ import MotorInfoComponent from 'src/components/motor-info/motor-info.component';
 import TorqueDisplayComponent from 'src/components/torque-display/torque-display.component';
 import LatencyDisplayComponent from 'src/components/latency-display/latency-display';
 import ConnectionDisplayComponent from './components/connection-display/connection-display.component';
+import FirmwareGitInfoComponent from 'src/components/firmware-git-info/firmware-git-info.component';
 import LandingPageMobileComponent from './landing-page-mobile/landing-page-mobile.component';
 
 /**
@@ -44,7 +45,8 @@ import LandingPageMobileComponent from './landing-page-mobile/landing-page-mobil
     MotorInfoComponent,
     TorqueDisplayComponent,
     LatencyDisplayComponent,
-    ConnectionDisplayComponent
+    ConnectionDisplayComponent,
+    FirmwareGitInfoComponent
   ]
 })
 export default class LandingPageComponent implements OnInit {

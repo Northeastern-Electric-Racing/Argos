@@ -1,0 +1,56 @@
+.empty {
+  color: #b0b0b0;
+  margin: 8px 0 0;
+}
+
+.git-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: white;
+  margin-top: 8px;
+}
+
+.git-table th {
+  text-align: left;
+  font-weight: 600;
+  color: #b0b0b0;
+  padding: 4px 8px;
+  border-bottom: 1px solid #444;
+}
+
+.git-table td {
+  padding: 4px 8px;
+}
+
+.hash {
+  font-family: monospace;
+}
+
+.badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 10px;
+  font-size: 0.85em;
+  font-weight: 600;
+}
+
+.badge.clean {
+  background-color: #1e5e1e;
+  color: #c8f5c8;
+}
+
+.badge.dirty {
+  background-color: #7a1f1f;
+  color: #ffd6d6;
+}
+
+.badge.unknown {
+  background-color: #444;
+  color: #e0e0e0;
+}
+
+.table-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+}

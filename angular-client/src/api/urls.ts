@@ -16,6 +16,9 @@ const getDataByDataTypeNameAndRunId = (dataTypeName: string, runId: number) =>
 const getDataByDataTypeNameAndTiming = (dataTypeName: string, timing: Timing) =>
   `${baseURL}/data/${encodeURIComponent(dataTypeName)}?time=${timing.time}&before=${timing.before}&after=${timing.after}`;
 
+/* Firmware git info */
+const getLatestGitInfo = () => `${baseURL}/gitinfo`;
+
 /* Runs */
 const getRunById = (id: number) => `${baseURL}/runs/${id}`;
 const getAllRuns = () => `${baseURL}/runs`;
@@ -62,6 +65,8 @@ export const urls = {
 
   getDataByDataTypeNameAndRunId,
   getDataByDataTypeNameAndTiming,
+
+  getLatestGitInfo,
 
   getAllRuns,
   getLatestRun,

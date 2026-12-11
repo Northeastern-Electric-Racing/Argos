@@ -1,0 +1,28 @@
+<info-background title="Firmware" svgIcon="memory" [fill]="true">
+  @if (rows().length === 0) {
+    <p class="empty">No firmware git info received yet</p>
+  } @else {
+    <div class="table-scroll">
+      <table class="git-table">
+        <thead>
+          <tr>
+            <th scope="col">Board</th>
+            <th scope="col">Commit</th>
+            <th scope="col">Tree</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (row of rows(); track row.board) {
+            <tr>
+              <td>{{ row.board }}</td>
+              <td class="hash" [attr.title]="row.fullHash">{{ row.shortHash }}</td>
+              <td>
+                <span class="badge" [class]="'badge ' + row.dirtyClass">{{ row.dirtyLabel }}</span>
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+  }
+</info-background>

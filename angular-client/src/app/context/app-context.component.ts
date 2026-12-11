@@ -11,6 +11,7 @@ import { MatIconRegistry } from '@angular/material/icon';
 import { DomSanitizer } from '@angular/platform-browser';
 import { EnvService } from 'src/services/env.service';
 import { NotificationLogService } from 'src/services/notification-log.service';
+import { GitInfoService } from 'src/services/git-info.service';
 import { v4 as uuidv4 } from 'uuid';
 
 // crypto.randomUUID is only defined in secure contexts (https or loopback);
@@ -40,6 +41,7 @@ export default class AppContextComponent implements OnInit {
   private faultService = inject(FaultService);
   private notificationLogService = inject(NotificationLogService);
   private envService = inject(EnvService);
+  private gitInfoService = inject(GitInfoService);
   socket = io(this.envService.backendUrl, {
     query: {
       clientId: getOrCreateClientId()
@@ -114,6 +116,8 @@ export default class AppContextComponent implements OnInit {
   ngOnInit(): void {
     document.documentElement.classList.add('dark-mode-always');
     this.cellService.updateCellInfo();
-    this.socketService.receiveData(this.storage, this.faultService, this.notificationLogService);
+    this.socketService.receiveData(this.storage, this.faultService, this.notificationLogService, this.gitInfoService);
+    // boards report git info only at boot, so seed what the server already stored
+    void this.gitInfoService.load();
   }
 }

@@ -28,6 +28,10 @@ export type ServerData = {
   unit: string;
   values: string[];
   timestamp: number;
+  /** Set for literal data (`NER/LiteralData/...`) sent as a string */
+  value_string?: string | null;
+  /** Set for literal data (`NER/LiteralData/...`) sent as raw bytes */
+  value_bytes?: number[] | null;
 };
 
 /**
