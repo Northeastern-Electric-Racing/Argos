@@ -1,8 +1,9 @@
 use std::collections::BTreeMap;
 
 use scylla_server::{
+    lap_profile::LapProfile,
     lap_timing::{GeoPoint, Lap, LineKind, TimingLine},
-    track_handler::{MeteredLap, RunLaps},
+    track_handler::{LiveLap, MeteredLap, RunLaps},
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -41,12 +42,31 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                 MeteredLap {
                     lap,
                     energy_wh: Some(14.5),
+                    distance_m: 12.5,
+                    profile: LapProfile {
+                        step_m: 10.0,
+                        elapsed_ms: vec![0, 900],
+                    },
                 },
                 MeteredLap {
                     lap,
                     energy_wh: None,
+                    distance_m: 0.0,
+                    profile: LapProfile {
+                        step_m: 10.0,
+                        elapsed_ms: vec![0],
+                    },
                 },
             ],
+        )]),
+        live: BTreeMap::from([(
+            7,
+            LiveLap {
+                start_ms: 1_712_345_751_005.5,
+                last_fix_ms: 1_712_345_760_000.0,
+                energy_wh: Some(-2.5),
+                delta_best_ms: Some(-180.5),
+            },
         )]),
     };
 
@@ -72,7 +92,11 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
                     "energyWh": null
                 }
-            ] }
+            ] },
+            "live": { "7": {
+                "startMs": 1_712_345_751_005.5, "lastFixMs": 1_712_345_760_000.0, "energyWh": -2.5,
+                "deltaBestMs": -180.5
+            } }
         })
     );
 }

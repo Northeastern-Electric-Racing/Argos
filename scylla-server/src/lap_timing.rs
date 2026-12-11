@@ -66,6 +66,20 @@ impl GpsFix {
             time_ms: time_us as f64 / 1000.0,
         }
     }
+
+    /// Where the car was at `time_ms`, on a straight line from this fix to `next`
+    #[must_use]
+    pub fn toward(self, next: GpsFix, time_ms: f64) -> GpsFix {
+        let fraction = (time_ms - self.time_ms) / (next.time_ms - self.time_ms);
+        let between = |from: f64, to: f64| from + fraction * (to - from);
+        GpsFix {
+            point: GeoPoint {
+                lat: between(self.point.lat, next.point.lat),
+                lon: between(self.point.lon, next.point.lon),
+            },
+            time_ms,
+        }
+    }
 }
 
 /// Whether the car's path from one fix to the next is unknown: a dropout while driving, over [`DROPOUT_MS`] and
@@ -264,6 +278,18 @@ impl LapTimer {
     #[must_use]
     pub fn laps(&self) -> &[Lap] {
         &self.laps
+    }
+
+    /// When the lap being driven began: the last start crossing, while that lap is open
+    #[must_use]
+    pub fn open_lap_start_ms(&self) -> Option<f64> {
+        self.open_lap_start_ms
+    }
+
+    /// Whether the GPS dropped out in the lap being driven, leaving it untimed
+    #[must_use]
+    pub fn dropout_in_lap(&self) -> bool {
+        self.dropout_in_lap
     }
 }
 
