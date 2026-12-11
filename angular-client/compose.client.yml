@@ -1,7 +1,7 @@
 services:
   client:
     restart: unless-stopped
-    image: ghcr.io/northeastern-electric-racing/argos-client:develop
+    image: ghcr.io/northeastern-electric-racing/argos-client:literal-data
     build:
       context: .
       target: production

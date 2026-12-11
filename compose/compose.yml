@@ -20,7 +20,7 @@ services:
     stop_grace_period: 2m
 
   scylla-server:
-    image: ghcr.io/northeastern-electric-racing/argos-scylla:develop
+    image: ghcr.io/northeastern-electric-racing/argos-scylla:literal-data
     build:
       context: ../scylla-server
     restart: unless-stopped
