@@ -64,8 +64,8 @@ const LEFT = new InjectionToken<{ liveStarts?: Map<number, number> }>('LEFT', { 
  * selected one's laps, the line being placed, and the writes to scylla (the backend), one at a time. The parts only meet
  * here. MapComponent provides it, so each map page has its own.
  *
- * scylla resends the tracks and laps every second. What's worked out from them is compared with the last, so an
- * unchanged copy redraws nothing.
+ * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
+ * out from them is compared with the last, so an unchanged copy redraws nothing.
  *
  * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. The live lap is the one being
  * driven; a lap the GPS dropped out in is untimed. A lap's Δ best is its time less the best lap's.

@@ -726,8 +726,8 @@ async fn track_handler_on_7() -> (SocketIo, broadcast::Sender<ClientData>) {
     (io, data_send)
 }
 
-/// The laps the track handler next sends `rx`
-async fn laps_sent(rx: &mut Receiver<Packet>) -> serde_json::Value {
+/// The next event the track handler sends `rx` about laps, and its data
+async fn laps_sent(rx: &mut Receiver<Packet>) -> (String, serde_json::Value) {
     let laps = async {
         loop {
             // an event, `2["laps",{...}]`, after its packet type
@@ -737,14 +737,19 @@ async fn laps_sent(rx: &mut Receiver<Packet>) -> serde_json::Value {
             let event: serde_json::Value =
                 serde_json::from_str(message.trim_start_matches(|c: char| c.is_ascii_digit()))
                     .unwrap();
-            if event[0] == "laps" {
-                return event[1].clone();
+            if let Some(name @ ("laps" | "live_laps")) = event[0].as_str() {
+                return (name.to_owned(), event[1].clone());
             }
         }
     };
     tokio::time::timeout(Duration::from_secs(5), laps)
         .await
         .expect("no laps sent")
+}
+
+/// How many completed laps on track 7 `sent` holds, if it holds any laps
+fn laps_on_7(sent: &serde_json::Value) -> Option<usize> {
+    sent["laps"]["7"].as_array().map(Vec::len)
 }
 
 #[tokio::test(start_paused = true)]
@@ -758,15 +763,84 @@ async fn a_datapoint_stamped_far_ahead_hides_the_live_lap_only_until_the_next() 
         data_send.send(datum).unwrap();
     }
     let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
-    let sent = laps_sent(&mut rx).await;
-    assert_eq!(sent["laps"]["7"].as_array().map(Vec::len), Some(2));
+    let (_, sent) = laps_sent(&mut rx).await;
+    assert_eq!(laps_on_7(&sent), Some(2));
     assert_eq!(sent["live"], json!({}));
 
     data_send.send(other(6100.0)).unwrap();
-    let sent = laps_sent(&mut rx).await;
+    let (_, sent) = laps_sent(&mut rx).await;
     let live = &sent["live"]["7"];
     assert_eq!(
         (&live["startMs"], &live["lastFixMs"]),
         (&json!(5000.0), &json!(6000.0))
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn completed_laps_are_sent_again_only_once_one_changes_or_a_client_connects() {
+    let (io, data_send) = track_handler_on_7().await;
+    // a lap from 1 to 3 s, and one open since
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    let (event, sent) = laps_sent(&mut rx).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(1));
+
+    let (event, sent) = laps_sent(&mut rx).await;
+    assert_eq!(event, "live_laps");
+    assert_eq!(sent["runId"], 3);
+    assert_eq!(sent["live"]["7"]["startMs"], 3000.0);
+    assert_eq!(sent.get("laps"), None);
+
+    let (_tx, mut later) = io.new_dummy_sock("/", ()).await;
+    let (event, sent) = laps_sent(&mut later).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(1));
+    assert_eq!(laps_sent(&mut later).await.0, "live_laps");
+
+    data_send.send(gps_data(6)).unwrap();
+    let (event, sent) = laps_sent(&mut later).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn completed_laps_a_client_had_no_room_for_are_sent_again() {
+    let (io, data_send) = track_handler_on_7().await;
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    // unread for long enough to fill the socket's queue before the next lap completes
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    data_send.send(gps_data(6)).unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let resent = async { while laps_on_7(&laps_sent(&mut rx).await.1) != Some(2) {} };
+    tokio::time::timeout(Duration::from_mins(5), resent)
+        .await
+        .expect("the missed lap was never sent");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_with_no_room_for_the_completed_laps_doesnt_have_them_sent_to_the_others_again() {
+    let (io, data_send) = track_handler_on_7().await;
+    let (_stuck_tx, _stuck) = io.new_dummy_sock("/", ()).await;
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    // long enough to fill the unread socket's queue before the next lap completes
+    for _ in 0..200 {
+        laps_sent(&mut rx).await;
+    }
+    data_send.send(gps_data(6)).unwrap();
+
+    let mut times_sent = 0;
+    for _ in 0..10 {
+        times_sent += usize::from(laps_sent(&mut rx).await.0 == "laps");
+    }
+    assert_eq!(times_sent, 1);
 }

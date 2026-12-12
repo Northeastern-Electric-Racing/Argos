@@ -1,7 +1,12 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde::Serialize;
-use socketioxide::{BroadcastError, SocketIo};
+use serde_json::json;
+use socketioxide::{BroadcastError, SocketIo, socket::Sid};
 use tokio::sync::{Mutex, MutexGuard, Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, trace, warn};
@@ -21,6 +26,8 @@ use crate::{
 
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
+/// `laps` without its completed laps
+const LIVE_LAPS_SOCKET_KEY: &str = "live_laps";
 
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
@@ -77,7 +84,7 @@ pub struct LiveLap {
 }
 
 /// The current run's laps on each track, as sent to the client
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq)]
 pub struct RunLaps {
     #[serde(rename = "runId")]
     pub run_id: i32,
@@ -279,7 +286,8 @@ fn out_of_reach_m(from: GpsFix, to: GpsFix) -> f64 {
 }
 
 /// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor
-/// controller's readings, and sends every client the tracks and those laps each second and whenever the tracks change
+/// controller's readings, and sends the clients the tracks and the laps each second and whenever the tracks change (see
+/// [`send`])
 pub async fn track_handler(
     cancel_token: CancellationToken,
     mut data_channel: broadcast::Receiver<ClientData>,
@@ -295,6 +303,7 @@ pub async fn track_handler(
     // The time of the last datapoint received, on any topic, to age out a live lap the car stopped driving. The last,
     // not the largest, so one datapoint stamped far ahead can't hide the live lap past the next one
     let mut latest_ms = f64::NEG_INFINITY;
+    let mut sent = Default::default();
     loop {
         tokio::select! {
             // queued data first, so a slow track load on a tick can't leave GPS fixes waiting behind the next one
@@ -306,7 +315,7 @@ pub async fn track_handler(
             },
             () = tracks_changed.notified() => {
                 tracks_current = reload_tracks(&argos_pool, &mut tracks, &live_run).await;
-                send(&io, &tracks, &live_run, latest_ms).await;
+                send(&io, &tracks, &live_run, latest_ms, &mut sent).await;
             },
             res = data_channel.recv() => {
                 match res {
@@ -341,7 +350,7 @@ pub async fn track_handler(
                 if !tracks_current {
                     tracks_current = reload_tracks(&argos_pool, &mut tracks, &live_run).await;
                 }
-                send(&io, &tracks, &live_run, latest_ms).await;
+                send(&io, &tracks, &live_run, latest_ms, &mut sent).await;
             },
         }
     }
@@ -426,14 +435,31 @@ async fn save_laps(argos_pool: ArgosPoolHandle, laps: Vec<NewLap>) {
     }
 }
 
-async fn send(io: &SocketIo, tracks: &[PublicTrack], live_run: &Mutex<LiveRun>, latest_ms: f64) {
+/// Sends every client the tracks and the laps. The completed laps of a long run are large enough to fill the pit's Wi-Fi
+/// and hold back the GPS fixes, so a client that has the latest gets just the laps being driven. `last_sent` is the laps
+/// as last sent, and `had_by` the clients that have its completed ones
+async fn send(
+    io: &SocketIo,
+    tracks: &[PublicTrack],
+    live_run: &Mutex<LiveRun>,
+    latest_ms: f64,
+    (last_sent, had_by): &mut (RunLaps, HashSet<Sid>),
+) {
     emit(io, TRACKS_SOCKET_KEY, tracks).await;
-    emit(
-        io,
-        LAPS_SOCKET_KEY,
-        &live_run.lock().await.run_laps(latest_ms),
-    )
-    .await;
+    let run_laps = live_run.lock().await.run_laps(latest_ms);
+    if (last_sent.run_id, &last_sent.laps) != (run_laps.run_id, &run_laps.laps) {
+        had_by.clear();
+    }
+    let live = json!({ "runId": run_laps.run_id, "live": run_laps.live });
+    for socket in io.sockets() {
+        // a failure is routine, as in `emit`: a client still connecting or with no room gets them next time
+        if had_by.contains(&socket.id) {
+            socket.emit(LIVE_LAPS_SOCKET_KEY, &live).ok();
+        } else if socket.emit(LAPS_SOCKET_KEY, &run_laps).is_ok() {
+            had_by.insert(socket.id);
+        }
+    }
+    *last_sent = run_laps;
 }
 
 /// Logs a failed emit as `send_socket_msg` does: a transmit error is routine, any other is a bug
