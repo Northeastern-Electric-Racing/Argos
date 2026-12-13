@@ -8,7 +8,9 @@ use scylla_server::{
     lap_timing::{
         GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
     },
-    track_handler::{LiveLap, LiveRun, LiveRunHandle, TracksChanged, track_handler},
+    track_handler::{
+        LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, TracksChanged, track_handler,
+    },
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -184,15 +186,97 @@ fn assert_near(actual: f64, expected: f64) {
 }
 
 #[test]
-fn each_lap_is_measured_along_its_fixes() {
+fn each_lap_is_measured_along_its_fixes_with_the_hottest_pack_temperature_read_in_it() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    for (time_ms, celsius) in [(0.0, 30.0), (2000.0, 33.0), (2500.0, 31.0), (4000.0, 35.0)] {
+        live_run.push_pack_temp(3, time_ms, celsius);
+    }
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
+    // from the line out to a fix and back
+    assert_near(laps[0].distance_m, 2.0 * half_step_m());
+    assert_eq!(
+        laps.iter()
+            .map(|lap| lap.max_pack_temp_c)
+            .collect::<Vec<_>>(),
+        [Some(33.0), Some(35.0)]
+    );
+}
+
+#[test]
+fn a_lap_without_pack_temperature_readings_has_no_max() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
     push_seconds(&mut live_run, 3, &[0, 2, 4]);
 
     let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
-    // from the line out to a fix and back
-    assert_near(laps[0].distance_m, 2.0 * half_step_m());
+    assert_eq!(laps[0].max_pack_temp_c, None);
+}
+
+/// The state of charge at the end of each lap the run has on `track_id`
+fn soc_ends_on(live_run: &LiveRun, track_id: i32) -> Vec<Option<f64>> {
+    live_run.run_laps(0.0).laps[&track_id]
+        .iter()
+        .map(|lap| lap.soc_end_pct)
+        .collect()
+}
+
+#[test]
+fn each_lap_ends_at_the_newest_state_of_charge_read_up_to_5_s_before_its_end() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    for (time_ms, charge) in [
+        (0.0, 0.82),
+        (2500.0, 0.815),
+        (3000.0, 0.81),
+        (3500.0, 0.805),
+    ] {
+        live_run.push_soc(3, time_ms, charge);
+    }
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8, 10]);
+
+    // laps end at 3, 5, 7 and 9 s: the reading at an end counts, one after it doesn't, and by 9 s the last is 5.5 s old
+    assert_eq!(
+        soc_ends_on(&live_run, 7),
+        [Some(81.0), Some(80.5), Some(80.5), None]
+    );
+}
+
+#[test]
+fn a_state_of_charge_read_exactly_5_s_before_a_lap_ends_counts() {
+    for (read_ms, last_lap) in [(4000.0, Some(70.0)), (3999.0, None)] {
+        let mut live_run = LiveRun::default();
+        live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+        live_run.push_soc(3, read_ms, 0.7);
+
+        push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8, 10]);
+
+        // laps end at 3, 5, 7 and 9 s: the last, 5 s after the reading at 4 s, has it, and not one a moment older
+        assert_eq!(
+            soc_ends_on(&live_run, 7),
+            [None, Some(70.0), Some(70.0), last_lap]
+        );
+    }
+}
+
+#[test]
+fn moving_the_start_line_reads_the_state_of_charge_at_the_retimed_laps_ends() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    for (time_ms, charge) in [(3000.0, 0.81), (5500.0, 0.79)] {
+        live_run.push_soc(3, time_ms, charge);
+    }
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8]);
+
+    // the lap from 2.5 to 5.5 s, as in the test above
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON + STEP / 2.0)))]);
+
+    assert_eq!(soc_ends_on(&live_run, 7), [Some(79.0)]);
 }
 
 #[test]
@@ -214,13 +298,30 @@ fn moving_the_start_line_measures_the_retimed_laps_from_their_new_crossings() {
 }
 
 #[test]
-fn a_new_run_starts_its_laps_and_their_energy_over() {
+fn the_lap_being_driven_is_measured_so_far() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    live_run.push_pack_temp(3, 4500.0, 34.0);
+    live_run.push_pack_temp(3, 5500.0, 32.0);
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    let live = &live_run.run_laps(6000.0).live[&7];
+    // from the line at 5 s to the fix east of it at 6 s
+    assert_near(live.distance_m, half_step_m());
+    assert_eq!(live.max_pack_temp_c, Some(32.0));
+}
+
+#[test]
+fn a_new_run_starts_its_laps_and_every_reading_over() {
     let [mut live_run, mut fresh] = [(); 2].map(|()| {
         let mut live_run = LiveRun::default();
         live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
         live_run
     });
     push_power(&mut live_run, 3, 0, 4000);
+    live_run.push_pack_temp(3, 2000.0, 50.0);
+    live_run.push_soc(3, 2000.0, 0.6);
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     // no lap yet, then one with the same times as run 3's first
@@ -442,11 +543,13 @@ fn a_small_shift_that_lasts_drops_only_the_fix_it_shows_in() {
 }
 
 #[test]
-fn a_jump_longer_than_a_dropout_ends_the_laps_delta_best() {
+fn a_jump_longer_than_a_dropout_ends_the_laps_delta_best_and_adds_nothing_to_its_distance() {
+    let driven = live_after(&[fix(11)]);
     // off the course from 6.5 s, and taken as the car's place once that's 2 s past its last one
     let jumped = live_after(&[off_course(6500.0), off_course(8100.0), fix(9), fix(11)]);
 
     assert_eq!(jumped.delta_best_ms, None);
+    assert_near(jumped.distance_m, driven.distance_m);
 }
 
 /// Track 7's live lap once `live_run` has taken `fixes` after the fixes at 0, 2, 4 and 6 s: laps from 1 to 3 and 3 to
@@ -656,12 +759,14 @@ async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
 }
 
 #[tokio::test]
-async fn the_track_handler_meters_each_laps_energy() {
+async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
     let power = (0..=4000).step_by(READING_MS).flat_map(|time_ms| {
         [(INPUT_VOLTAGE_TOPIC, VOLTS), (DC_CURRENT_TOPIC, AMPS)]
             .map(|(topic, value)| client_data(topic, vec![value as f32], time_ms))
     });
-    let data = power.chain([0, 2, 4].map(gps_data));
+    let others = [(PACK_TEMP_TOPIC, 36.5, 1500), (SOC_TOPIC, 0.625, 1500)]
+        .map(|(topic, value, time_ms)| client_data(topic, vec![value], time_ms));
+    let data = power.chain(others).chain([0, 2, 4].map(gps_data));
 
     let live_run = live_run_after(ArgosPoolHandle::default(), data).await;
 
@@ -670,6 +775,8 @@ async fn the_track_handler_meters_each_laps_energy() {
     let laps = &live_run.run_laps(0.0).laps[&7];
     assert_eq!(laps.len(), 1);
     assert_eq!(laps[0].energy_wh, Some(16.0));
+    assert_eq!(laps[0].max_pack_temp_c, Some(36.5));
+    assert_eq!(laps[0].soc_end_pct, Some(62.5));
 }
 
 #[tokio::test]
