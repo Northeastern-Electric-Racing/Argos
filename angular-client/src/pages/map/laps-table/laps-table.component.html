@@ -2,33 +2,46 @@
   <table [class]="classes.table">
     <thead [class]="classes.head">
       <tr>
-        <th scope="col" [class]="classes.numberHeader">#</th>
-        <th scope="col" [class]="classes.header">Time</th>
-        <th scope="col" [class]="classes.header">Energy</th>
-        <th scope="col" [class]="classes.header">Δ best</th>
+        @for (column of columns(); track column.id) {
+          <th scope="col" [class]="column.class" [style.width.px]="column.px" [attr.data-column]="column.id">
+            {{ column.title }}
+          </th>
+        }
       </tr>
     </thead>
     <tbody>
       @for (row of rows(); track row.startMs) {
         <tr [attr.data-stale]="(row.live && page.gpsStale()) || null">
-          <td [class]="classes.number">
-            {{ row.number }}
-            @if (row.live) {
-              <span role="img" aria-label="live" [class]="classes.liveDot"></span>
+          @for (column of columns(); track column.id) {
+            @switch (column.id) {
+              @case ('number') {
+                <td [class]="classes.number">
+                  {{ row.number }}
+                  @if (row.live) {
+                    <span role="img" aria-label="live" [class]="classes.liveDot"></span>
+                  }
+                </td>
+              }
+              @case ('time') {
+                <td [class]="classes.time">{{ row.time }}</td>
+              }
+              @case ('delta') {
+                <td [class]="classes.delta" [attr.data-tone]="row.tone">
+                  @if (row.tone === 'good' && !row.live) {
+                    <span class="sr-only">Best lap</span>
+                  }
+                  {{ row.delta }}
+                </td>
+              }
+              @default {
+                @if (row.cells[column.id]; as cell) {
+                  <td [class]="cell.quiet ? classes.label : classes.cell" [attr.title]="cell.title">
+                    {{ cell.text }}
+                  </td>
+                }
+              }
             }
-          </td>
-          <td [class]="classes.time">{{ row.time }}</td>
-          @if (row.energy) {
-            <td [class]="classes.cell">{{ row.energy }}</td>
-          } @else {
-            <td [class]="classes.label" [title]="gapTitle">—</td>
           }
-          <td [class]="classes.delta" [attr.data-tone]="row.tone">
-            @if (row.tone === 'good' && !row.live) {
-              <span class="sr-only">Best lap</span>
-            }
-            {{ row.delta }}
-          </td>
         </tr>
       }
     </tbody>

@@ -1,22 +1,33 @@
-import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, computed, inject } from '@angular/core';
 import { toSignal } from '@angular/core/rxjs-interop';
 import { interval, map } from 'rxjs';
+import Storage from 'src/services/storage.service';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
+import { topics } from 'src/utils/topic.utils';
+import { TimedLap } from 'src/utils/types.utils';
+import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
+import { COLUMNS, END_GAP_PX, LapColumn, OptionalColumn, PINS_PX, isOptional } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
 
 /** How often the live lap's time ticks, as the Lap Timer page's does */
 const TICK_MS = 100;
+/** How old the live lap's state of charge can be, as scylla's for a completed lap (its SOC_MAX_AGE_MS) */
+const SOC_MAX_AGE_MS = 5_000;
+
+// A quiet cell is dimmer, as the # and Δ best are: a value worked out from others, or a "—"
+type Cell = { text: string; title: string | null; quiet: boolean };
+type Cells = Record<Exclude<OptionalColumn, 'delta'>, Cell>;
 
 type LapRow = {
   startMs: number;
   number: number;
   time: string;
-  // The live lap's so far; null for a gap in its data
-  energy: string | null;
   delta: string;
   tone: Tone;
   live: boolean;
+  // The other columns' cells, the live lap's so far
+  cells: Cells;
 };
 
 /**
@@ -28,47 +39,99 @@ type Tone = 'good' | 'bad' | 'plain';
 const liveTone = (deltaMs: number | null): Tone =>
   deltaMs === null || Math.abs(deltaMs) < 10 ? 'plain' : deltaMs < 0 ? 'good' : 'bad';
 
-const energyText = (energyWh: number | null) => (energyWh === null ? null : formatWh(energyWh));
+/** A cell's value, or a "—" that says why on hover (`title`) where it's missing; `worked` out from others, it's quiet */
+const read = (value: number | null, format: (value: number) => string, title: string | null, worked = false): Cell =>
+  value === null ? { text: '—', title, quiet: true } : { text: format(value), title: null, quiet: worked };
+
+type Measured = Pick<TimedLap, 'energyWh' | 'distanceM' | 'durationMs' | 'socEndPct' | 'maxPackTempC'>;
+/** A lap's cells: a completed lap whole, the live one so far */
+const lapCells = (lap: Measured, noSoc = "No state of charge within 5 s of the lap's end."): Cells => {
+  // With its energy known, a live lap's Wh/km and Avg kW are only missing until it has a distance and time to divide by
+  const gap = lap.energyWh === null ? GAP_TITLE : null;
+  return {
+    energy: read(lap.energyWh, formatWh, gap),
+    whPerKm: read(whPerKm(lap.energyWh, lap.distanceM), formatWhPerKm, gap, true),
+    avgKw: read(avgKw(lap.energyWh, lap.durationMs), formatKw, gap, true),
+    socEnd: read(lap.socEndPct, (pct) => `${Math.round(pct)}%`, noSoc),
+    maxPackTemp: read(lap.maxPackTempC, formatCelsius, 'No pack temperature during this lap.')
+  };
+};
 
 const header = tw(
   'border-b border-solid border-border py-2 pl-1.5 text-xs font-bold tracking-[0.04em] whitespace-nowrap uppercase'
 );
+// The # and Time stay put while the other columns scroll sideways under them. A sticky cell's offset counts from inside
+// the laps body's padding, where the table starts 2px in, so the # sticks there and Time past the # (76px). They're
+// opaque to hide what scrolls under them, and the #'s cell also covers the 22px to its left. While the table scrolls
+// (the laps body's data-scrolls), a rule on Time's right edge shows where the other columns go under, which its padding
+// keeps the times clear of.
+const pinned = {
+  number: tw(
+    'sticky left-0.5 z-1 bg-panel text-left before:absolute before:inset-y-0 before:right-full before:w-5.5 before:bg-panel'
+  ),
+  time: tw('sticky left-19.5 z-1 border-r-border bg-panel pr-5.5 text-right in-data-scrolls:border-r')
+};
+// A value never wraps: the table widens and scrolls instead
 const cellBase = tw('border-b border-solid border-border/40 py-2 pl-1.5 whitespace-nowrap');
 // Values end at their column's right edge, under its title, so digits line up
 const cell = cx(cellBase, tw('text-right'));
 
 /**
  * The laps table, in the Laps tab: the lap being driven on top, then the run's completed laps on the selected track,
- * newest first. Each has its number, its time, the energy it used and its gap to the best lap. scylla times the laps;
- * the live lap's running time ticks here.
+ * newest first. Each has its number, its time, and the columns the Topics menu shows. scylla times the laps; the live
+ * lap's running time ticks here.
  */
 @Component({
   selector: 'map-laps-table',
   templateUrl: './laps-table.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  host: { class: 'block' }
+  // As wide as the table, and at least as the body, so a table wider than the body keeps its gap from the body's right
+  // edge when scrolled across
+  host: { class: 'block w-max min-w-full' }
 })
 export default class LapsTableComponent {
   protected page = inject(MapPageService);
+  private host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
+  private storage = inject(Storage);
   private now = toSignal(interval(TICK_MS).pipe(map(() => Date.now())), { initialValue: Date.now() });
 
-  /** The live row, while there's a lap being driven: its time running, and the rest so far */
+  // The battery now, which the live lap's SoC reads until the lap ends. The BMS sends it from 0 to 1
+  private soc = toSignal(
+    this.storage
+      .get(topics.stateOfCharge())
+      .pipe(map(({ values, time }) => ({ pct: parseFloat(values[0]) * 100, timeMs: Number(time) })))
+  );
+  /** The live lap's cells so far: like its Δ best, over its time and distance at the newest fix, so they agree */
+  private liveCells = computed(() => {
+    const [live, soc] = [this.page.live(), this.soc()];
+    if (!live) return null;
+    const socEndPct = soc && live.lastFixMs - soc.timeMs <= SOC_MAX_AGE_MS ? soc.pct : null;
+    const soFar = { ...live, durationMs: live.lastFixMs - live.startMs, socEndPct };
+    return lapCells(soFar, 'No recent state of charge.');
+  });
+
+  /**
+   * The live row, while there's a lap being driven: its time running, and the rest so far. Only it reads the clock, so
+   * its ticks redo no other row, nor its own cells.
+   */
   private live = computed((): LapRow | null => {
-    const live = this.page.live();
+    const [live, cells] = [this.page.live(), this.liveCells()];
     return (
-      live && {
+      live &&
+      cells && {
         startMs: live.startMs,
         number: this.page.laps().length + 1,
         time: formatMs(this.now() - live.startedAt),
-        energy: energyText(live.energyWh),
         delta: formatDeltaMs(live.deltaBestMs),
         // A paused gap grays, as the live lap's other values do
         tone: this.page.gpsStale() ? 'plain' : liveTone(live.deltaBestMs),
-        live: true
+        live: true,
+        cells
       }
     );
   });
-  /** The completed laps, newest first. Apart from the live row, so that its ticks redo no other row */
+
+  /** The completed laps, newest first */
   private completed = computed(() => {
     const laps = this.page.laps();
     return lapTable(laps).map(
@@ -76,10 +139,10 @@ export default class LapsTableComponent {
         startMs: laps[number - 1].startMs,
         number,
         time,
-        energy: energyText(laps[number - 1].energyWh),
         delta: isBest ? formatMs(0) : deltaToBest,
         tone: isBest ? 'good' : 'plain',
-        live: false
+        live: false,
+        cells: lapCells(laps[number - 1])
       })
     );
   });
@@ -89,24 +152,53 @@ export default class LapsTableComponent {
     return live ? [live, ...this.completed()] : this.completed();
   });
 
-  /** Why a lap's energy reads "—", on hover */
-  protected readonly gapTitle = 'No energy data for part of this lap.';
+  /**
+   * The columns: # and Time, then those the Topics menu shows, each with its header's classes. The last has no width,
+   * so it takes what's left: the default columns fill the sidebar, and the table only outgrows it, to scroll, once more
+   * columns than fit are shown.
+   */
+  protected columns = computed(() => {
+    const ids: LapColumn[] = ['number', 'time', ...this.page.shownColumns()];
+    return ids.map((id, index) => ({
+      id,
+      title: COLUMNS[id].title,
+      px: index < ids.length - 1 ? COLUMNS[id].px : null,
+      class: cx(header, isOptional(id) ? tw('text-right') : pinned[id])
+    }));
+  });
+
+  constructor() {
+    // A column the Topics menu adds can land past the body's right edge, or under the pinned columns once the table is
+    // scrolled across, so it scrolls into view as it renders. Only sideways, which scrollIntoView can't do: an engineer
+    // reading a lap far down the list stays on it. Not on the first render, nor as a column goes.
+    let shown = this.page.shownColumns();
+    afterRenderEffect(() => {
+      const now = this.page.shownColumns();
+      const added = now.find((id) => !shown.includes(id));
+      shown = now;
+      const title = added && this.host.querySelector(`th[data-column="${added}"]`)?.getBoundingClientRect();
+      const body = this.host.parentElement;
+      if (!title || !body) return;
+      const { left } = body.getBoundingClientRect();
+      const past = title.right - (left + body.clientWidth - END_GAP_PX);
+      body.scrollLeft += past > 0 ? past : Math.min(title.left - (left + PINS_PX), 0);
+    });
+  }
 
   // Titles a step smaller than the rows, and faint rules between them, so the numbers lead
   protected readonly classes = {
-    // Separate borders, as a collapsed one doesn't move with the titles
+    // Separate borders, as a collapsed one doesn't move with a pinned cell
     table: tw('w-full border-separate border-spacing-0 text-ctrl-sm text-fg tabular-nums'),
-    // The titles stay put while the laps scroll under them: at the laps body's top edge, 6px up from its padding, which
-    // a sticky offset counts from
-    head: tw('sticky -top-1.5 bg-panel text-fg-muted'),
-    numberHeader: cx(header, tw('text-left')),
-    header: cx(header, tw('text-right')),
-    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at 4.5:1
+    // The titles stay put while the laps scroll under them, over the pinned cells too: at the laps body's top edge, 6px
+    // up from its padding, which a sticky offset counts from.
+    head: tw('sticky -top-1.5 z-2 bg-panel text-fg-muted'),
+    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at
+    // 4.5:1
     cell: cx(cell, tw('in-data-stale:text-fg-muted')),
     // The # and a gap's "—" are dimmer than the times and energies, as a plain Δ best is
     label: cx(cell, tw('text-fg-label in-data-stale:text-fg-muted')),
-    number: cx(cellBase, tw('text-fg-label')),
-    time: cell,
+    number: cx(cellBase, pinned.number, tw('text-fg-label')),
+    time: cx(cellBase, pinned.time),
     delta: cx(
       cell,
       tw('text-fg-label in-data-stale:text-fg-muted data-[tone=bad]:text-accent-fg data-[tone=good]:text-battery-high')

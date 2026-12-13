@@ -49,6 +49,8 @@
         <div ngTab value="track" [class]="tabClass">Track</div>
         <div ngTab value="laps" [class]="tabClass">Laps</div>
       </div>
+      <!-- At the right end, in line with the sections' content below -->
+      <map-columns-menu class="mr-2.5 ml-auto self-center" />
     </div>
     <map-stale-banner />
     <div ngTabPanel value="track" [preserveContent]="true" [class]="tabPanel">
