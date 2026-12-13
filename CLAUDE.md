@@ -1,10 +1,10 @@
 # Argos — Claude Code Instructions
 
-Argos is a real-time telemetry platform for Northeastern Electric Racing (NER). Angular 22 frontend (`angular-client/`) and Rust backend (`scylla-server/`), with schema tooling in `charybdis/` and MQTT broker config in `siren-base/`.
+Argos is a real-time telemetry platform for Northeastern Electric Racing (NER). Angular 22 frontend (`angular-client/`) and Rust backend (`scylla-server/`), with schema tooling in `charybdis/` and the Siren (Zenoh) router and client configs in `siren-base/`.
 
 ## Local Development
 
-- The backend stack (Postgres, MQTT, Scylla server, Calypso simulator) runs in Docker via the compose files in `compose/`, driven by `argos.sh`.
+- The backend stack (Postgres, Zenoh router, Scylla server, Calypso simulator) runs in Docker via the compose files in `compose/`, driven by `argos.sh`.
 - Pick the compose profile by what changed:
   - Frontend-only changes: `./argos.sh client-dev up` runs everything in Docker, including scylla-server.
   - Changes to `scylla-server/`: `./argos.sh scylla-dev up` (everything except scylla-server) plus `cd scylla-server && cargo run` in a separate terminal, so you are not testing a stale binary.

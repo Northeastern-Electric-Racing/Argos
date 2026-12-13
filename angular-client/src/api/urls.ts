@@ -29,7 +29,6 @@ const updateRun = (id: number, driver: string, location: string, notes: string) 
 /* Videos */
 const getAllVideos = () => `${baseURL}/videos`;
 const getVideo = (fileName: string) => `${getAllVideos()}/${encodeURIComponent(fileName)}`;
-const updateVideos = () => `${getAllVideos()}/update`;
 
 /* Car Commands */
 const carCommandConfig = (key: string, values: number[]) =>
@@ -80,7 +79,6 @@ export const urls = {
 
   getAllVideos,
   getVideo,
-  updateVideos,
 
   carCommandConfig,
 
