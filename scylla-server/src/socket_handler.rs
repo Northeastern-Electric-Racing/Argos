@@ -1,7 +1,7 @@
 use chrono::Utc;
 use regex::Regex;
 use ringbuffer::{AllocRingBuffer, RingBuffer};
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde::Serialize;
 use socketioxide::SocketIo;
 use socketioxide::adapter::Adapter;
@@ -10,7 +10,10 @@ use socketioxide::handler::{ConnectHandler, FromConnectParts, Value};
 use socketioxide::socket::{Sid, Socket};
 use std::convert::Infallible;
 use std::sync::Arc;
-use std::{sync::atomic::Ordering, time::Duration};
+use std::{
+    sync::atomic::Ordering,
+    time::{Duration, Instant},
+};
 use tokio::sync::{RwLock, broadcast};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, trace, warn};
@@ -21,8 +24,11 @@ use crate::metadata_structs::{
     METADATA_SOCKET_KEY, Node, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData, TotalTimerData,
     map_dti_flt,
 };
-use crate::rule_structs::{RULE_SOCKET_KEY, RuleManager};
+use crate::rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, RULE_SOCKET_KEY, RuleManager};
 use crate::socket_subscriptions::{SubscribesTopics, Subscriptions};
+
+/// How often the delivery loop checks which subscribed clients are without a socket.
+const CLIENT_GRACE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
 use crate::{ClientData, SOCKET_DISCARD_PERCENT};
 
 pub async fn socket_handler(
@@ -141,13 +147,7 @@ pub async fn socket_handler_with_metadata(
         );
     }
 
-    // init faults, only cirtical faults, as of 3/31 can JSON
-    let fault_regex_bms: Regex =
-        Regex::new(r"BMS\/Faults\/(.*)").expect("Could not compile regex!");
-    let fault_regex_charger: Regex =
-        Regex::new(r"Charger\/Box\/F_(.*)").expect("Could not compile regex!");
-    let fault_regex_mpu: Regex =
-        Regex::new(r"MPU\/Fault\/Critical\/(.*)").expect("Could not compile regex!");
+    let (fault_regex_mpu, fault_regex_bms, fault_regex_charger) = fault_regexes();
     let mut fault_ringbuffer = AllocRingBuffer::<FaultData>::new(100);
 
     // END METADATA
@@ -166,6 +166,9 @@ pub async fn socket_handler_with_metadata(
     let mut heartbeat = tokio::time::interval(Duration::from_secs(30));
     let mut iter_count: u64 = 0;
     let mut msgs_since_hb: u64 = 0;
+
+    let mut client_grace = ClientGrace::new(CLIENT_GRACE_PERIOD);
+    let mut client_grace_interval = tokio::time::interval(CLIENT_GRACE_SWEEP_INTERVAL);
 
     loop {
         iter_count = iter_count.wrapping_add(1);
@@ -198,7 +201,7 @@ pub async fn socket_handler_with_metadata(
                         //         io.sockets().len()
                         //     );
                         // }
-                        handle_socket_msg(&data, &fault_regex_mpu, &fault_regex_bms, &fault_regex_charger, &mut timer_map, &mut fault_ringbuffer);
+                        handle_socket_msg(&data, Instant::now(), &fault_regex_mpu, &fault_regex_bms, &fault_regex_charger, &mut timer_map, &mut fault_ringbuffer);
                         handle_rule_processing(&data, &rules_manager, &client_socket_map, &io).await;
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -209,6 +212,9 @@ pub async fn socket_handler_with_metadata(
                         break;
                     }
                 }
+            }
+            _ = client_grace_interval.tick() => {
+                expire_disconnected_clients(&mut client_grace, &rules_manager, &client_socket_map).await;
             }
             _ = heartbeat.tick() => {
                 info!(
@@ -221,6 +227,7 @@ pub async fn socket_handler_with_metadata(
                 msgs_since_hb = 0;
             }
             _ = recent_faults_interval.tick() => {
+                expire_quiet_faults(&mut fault_ringbuffer, Instant::now());
                 send_socket_msg(
                     &fault_ringbuffer.to_vec(),
                     &mut upload_counter,
@@ -281,6 +288,29 @@ pub async fn socket_handler_with_metadata(
                 last_instant = tokio::time::Instant::now();
             }
         }
+    }
+}
+
+/// Removes the subscriptions of clients that have been without a socket for the grace period.
+async fn expire_disconnected_clients(
+    client_grace: &mut ClientGrace,
+    rule_manager: &Arc<RuleManager>,
+    client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
+) {
+    let subscribed = rule_manager.get_all_clients().await;
+    // copy who is connected and drop the read lock before deleting anything
+    let connected: FxHashSet<String> = client_socket_map.read().await.keys().cloned().collect();
+    let expired = client_grace.sweep(
+        &subscribed,
+        |client| connected.contains(&client.0),
+        tokio::time::Instant::now(),
+    );
+    for client in expired {
+        info!(
+            "Client {} disconnected for over {:?}, removing its Rule subscriptions",
+            client, CLIENT_GRACE_PERIOD
+        );
+        let _ = rule_manager.delete_client(client).await;
     }
 }
 
@@ -362,22 +392,19 @@ async fn handle_rule_processing(
     client_socket_map: &Arc<RwLock<FxHashMap<String, Sid>>>,
     io: &SocketIo,
 ) {
-    let Ok(Some(notifs)) = rule_manager.handle_msg(data).await else {
-        return;
-    };
-
-    for notification in notifs {
+    for notification in rule_manager.handle_msg(data).await {
         // Copy the sid and drop the read lock before any async work
         let sid_opt = {
             let read_clients = client_socket_map.read().await;
             read_clients.get(&notification.0.0).copied()
         };
+        // A client without a socket is reconnecting or away; it keeps its subscriptions until
+        // the grace sweep in the delivery loop removes them (see ClientGrace).
         let Some(sid) = sid_opt else {
             warn!(
-                "Could not find client to deliver notification, deleting client {}",
-                notification.0.0
+                "Client {} is not connected, could not deliver notification of {}",
+                notification.0, notification.1.topic
             );
-            let _ = rule_manager.delete_client(notification.0).await;
             continue;
         };
         debug!(
@@ -386,10 +413,9 @@ async fn handle_rule_processing(
         );
         let Some(socket) = io.get_socket(sid) else {
             warn!(
-                "Could not find client socket, deleting client {}",
-                notification.0.0
+                "Socket for client {} is gone, could not deliver notification of {}",
+                notification.0, notification.1.topic
             );
-            let _ = rule_manager.delete_client(notification.0).await;
             continue;
         };
         if let Err(err) = socket.emit(RULE_SOCKET_KEY, &notification.1) {
@@ -403,9 +429,33 @@ async fn handle_rule_processing(
     }
 }
 
-/// Handles parsing and creating metadata for a newly received socket message.
+/// The fault topic regexes, as `(mpu, bms, charger)`; only critical faults, as of 3/31 can JSON
+///
+/// # Panics
+/// Panics if a Regex is invalid
+fn fault_regexes() -> (Regex, Regex, Regex) {
+    (
+        Regex::new(r"MPU\/Fault\/Critical\/(.*)").expect("Could not compile regex!"),
+        Regex::new(r"BMS\/Faults\/(.*)").expect("Could not compile regex!"),
+        Regex::new(r"Charger\/Box\/F_(.*)").expect("Could not compile regex!"),
+    )
+}
+
+/// Marks expired every Fault not received for more than [`FAULT_MIN_REG_GAP`] before `now`,
+/// so a fault that stops recurring expires without waiting for it to come back.
+fn expire_quiet_faults(fault_ringbuffer: &mut AllocRingBuffer<FaultData>, now: Instant) {
+    for item in fault_ringbuffer.iter_mut() {
+        if !item.expired && now.saturating_duration_since(item.last_received) > FAULT_MIN_REG_GAP {
+            item.expired = true;
+        }
+    }
+}
+
+/// Handles parsing and creating metadata for a newly received socket message,
+/// `received_at` being when scylla received it.
 fn handle_socket_msg(
     data: &ClientData,
+    received_at: Instant,
     fault_regex_mpu: &Regex,
     fault_regex_bms: &Regex,
     fault_regex_charger: &Regex,
@@ -485,12 +535,13 @@ fn handle_socket_msg(
             should_push = false;
             // if the time since the last fault is greater than [FAULT_MIN_REG_GAP], mark this fault as expired
 
-            if (item.last_seen - data.timestamp) > FAULT_MIN_REG_GAP {
+            if received_at.saturating_duration_since(item.last_received) > FAULT_MIN_REG_GAP {
                 item.expired = true;
                 should_push = true;
             } else {
                 // otherwise, if the fault isnt expired, ensure we dont create a duplicate fault
                 item.last_seen = data.timestamp;
+                item.last_received = received_at;
             }
         }
     }
@@ -502,6 +553,7 @@ fn handle_socket_msg(
             occured_at: data.timestamp,
             last_seen: data.timestamp,
             expired: false,
+            last_received: received_at,
         });
     }
 }
@@ -571,5 +623,153 @@ mod tests {
         assert_eq!(map.get("client"), Some(&new));
         unmap_if_current(&mut map, "client", new);
         assert!(map.is_empty());
+    }
+
+    /// Feeds fault messages through [`handle_socket_msg`] and sweeps with [`expire_quiet_faults`],
+    /// at times given in seconds after the start. The car's clock is set a day off scylla's, as it
+    /// can be on track; the Faults still carry the car's times while expiring on scylla's.
+    struct FaultFeed {
+        regexes: (Regex, Regex, Regex),
+        timer_map: FxHashMap<String, TimerData>,
+        faults: AllocRingBuffer<FaultData>,
+        start: Instant,
+        car_start: chrono::DateTime<Utc>,
+    }
+
+    impl FaultFeed {
+        fn new() -> Self {
+            Self {
+                regexes: fault_regexes(),
+                timer_map: FxHashMap::default(),
+                faults: AllocRingBuffer::new(100),
+                start: Instant::now(),
+                car_start: Utc::now() - chrono::TimeDelta::days(1),
+            }
+        }
+
+        fn car_time(&self, secs: f64) -> chrono::DateTime<Utc> {
+            self.car_start + chrono::TimeDelta::milliseconds((secs * 1000.0) as i64)
+        }
+
+        fn receive(&mut self, topic: &str, secs: f64) {
+            let data = ClientData {
+                run_id: 1,
+                name: topic.to_string(),
+                unit: String::new(),
+                values: vec![1.0],
+                timestamp: self.car_time(secs),
+            };
+            let (mpu, bms, charger) = &self.regexes;
+            handle_socket_msg(
+                &data,
+                self.start + Duration::from_secs_f64(secs),
+                mpu,
+                bms,
+                charger,
+                &mut self.timer_map,
+                &mut self.faults,
+            );
+        }
+
+        fn sweep(&mut self, secs: f64) {
+            expire_quiet_faults(&mut self.faults, self.start + Duration::from_secs_f64(secs));
+        }
+
+        /// `(name, occured_at, last_seen, expired)` of each Fault, oldest first
+        fn faults(&self) -> Vec<(String, chrono::DateTime<Utc>, chrono::DateTime<Utc>, bool)> {
+            self.faults
+                .iter()
+                .map(|f| (f.name.clone(), f.occured_at, f.last_seen, f.expired))
+                .collect()
+        }
+    }
+
+    const OVERCURRENT: &str = "BMS/Faults/Overcurrent";
+
+    #[test]
+    fn fault_not_seen_for_more_than_the_gap_expires_without_recurring() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+
+        feed.sweep(8.0);
+        assert!(!feed.faults()[0].3, "still live at exactly the gap");
+
+        feed.sweep(8.5);
+        assert!(feed.faults()[0].3, "expired once past the gap");
+    }
+
+    #[test]
+    fn sweep_expires_only_the_faults_that_went_quiet() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.receive("MPU/Fault/Critical/Overtemp", 5.0);
+
+        feed.sweep(9.0);
+
+        let faults = feed.faults();
+        assert!(faults[0].3, "Overcurrent was quiet for 9 s");
+        assert!(!faults[1].3, "Overtemp was quiet for only 4 s");
+    }
+
+    #[test]
+    fn fault_recurring_after_expiring_is_a_new_fault() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.sweep(9.0);
+        feed.receive(OVERCURRENT, 12.0);
+
+        let faults = feed.faults();
+        assert_eq!(faults.len(), 2);
+        assert_eq!(
+            faults[0],
+            (
+                "Overcurrent".to_string(),
+                feed.car_time(0.0),
+                feed.car_time(0.0),
+                true
+            )
+        );
+        assert_eq!(
+            faults[1],
+            (
+                "Overcurrent".to_string(),
+                feed.car_time(12.0),
+                feed.car_time(12.0),
+                false
+            )
+        );
+    }
+
+    #[test]
+    fn fault_recurring_after_the_gap_before_a_sweep_is_a_new_fault() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.receive(OVERCURRENT, 9.0);
+
+        let faults = feed.faults();
+        assert_eq!(faults.len(), 2);
+        assert!(faults[0].3, "the old Fault expired");
+        assert_eq!(faults[1].1, feed.car_time(9.0));
+        assert!(!faults[1].3);
+    }
+
+    #[test]
+    fn fault_recurring_within_the_gap_stays_one_fault_and_updates_last_seen() {
+        let mut feed = FaultFeed::new();
+        for secs in [0.0, 5.0, 10.0, 15.0] {
+            feed.receive(OVERCURRENT, secs);
+            feed.sweep(secs + 1.0);
+        }
+        feed.sweep(22.0);
+
+        assert_eq!(
+            feed.faults(),
+            vec![(
+                "Overcurrent".to_string(),
+                feed.car_time(0.0),
+                feed.car_time(15.0),
+                false
+            )]
+        );
     }
 }

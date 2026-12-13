@@ -105,15 +105,12 @@ async fn test_handle_msg_rule_triggered() -> Result<(), RuleManagerError> {
     };
 
     // First trigger might not fire due to debounce logic
-    let empty_notifications = rule_manager.handle_msg(&client_data).await;
-    assert!(empty_notifications.is_ok_and(|op| op.is_none()));
+    assert!(rule_manager.handle_msg(&client_data).await.is_empty());
 
     // Wait for debounce time
     tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
 
-    let result = rule_manager.handle_msg(&client_data).await?;
-
-    let notifications = result.unwrap();
+    let notifications = rule_manager.handle_msg(&client_data).await;
     assert!(!notifications.is_empty());
     assert_eq!(notifications[0].0.0, client.0);
     assert_eq!(notifications[0].1.topic.0, "test/topic");
@@ -153,15 +150,14 @@ async fn test_handle_msg_multiple_clients_same_rule() -> Result<(), RuleManagerE
     };
 
     // First trigger to start debounce timers
-    let empty = rule_manager.handle_msg(&client_data).await;
-    assert!(empty.is_ok_and(|op| op.is_none()));
+    assert!(rule_manager.handle_msg(&client_data).await.is_empty());
 
     // Wait for debounce
     tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
 
-    let result = rule_manager.handle_msg(&client_data).await?;
+    let notifications = rule_manager.handle_msg(&client_data).await;
 
-    if let Some(notifications) = result {
+    if !notifications.is_empty() {
         // Both rules should trigger since 15.0 > 10 and 15.0 > 5
         assert_eq!(notifications.len(), 2);
 
@@ -403,9 +399,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
                     values: vec![10.0], // Should trigger rules with threshold < 10
                     timestamp: Utc::now(),
                 };
-                rm.handle_msg(&client_data)
-                    .await
-                    .map(|result| (topic_idx, result))
+                (topic_idx, rm.handle_msg(&client_data).await)
             });
             set
         })
@@ -413,8 +407,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
         .await;
 
     // Verify all messages were processed
-    let successful_messages: Vec<_> = message_results.into_iter().filter_map(|r| r.ok()).collect();
-    assert_eq!(successful_messages.len(), num_topics);
+    assert_eq!(message_results.len(), num_topics);
 
     // Wait for debounce and try again
     tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
@@ -438,11 +431,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
         .await;
 
     // Count total notifications from second round (should have some due to debounce completion)
-    let total_notifications: usize = second_round_results
-        .iter()
-        .filter_map(|r| r.as_ref().ok())
-        .map(|result| result.as_ref().map(|n| n.len()).unwrap_or(0))
-        .sum();
+    let total_notifications: usize = second_round_results.iter().map(Vec::len).sum();
 
     // Should have triggered some rules (those with threshold < 10)
     // Each topic has rules with thresholds 0,1,2,3,4 so value 10.0 should trigger all of them
@@ -526,13 +515,6 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
 
     assert_eq!(all_message_results.len(), total_messages);
 
-    // Verify all messages were processed successfully
-    let successful_messages: Vec<_> = all_message_results
-        .iter()
-        .filter(|(_, _, _, result)| result.is_ok())
-        .collect();
-    assert_eq!(successful_messages.len(), total_messages);
-
     println!(
         "Successfully processed {} high-frequency messages",
         total_messages
@@ -569,14 +551,8 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
     // Verify final test results
     assert_eq!(final_results.len(), 5);
 
-    for (value, result) in final_results {
-        assert!(
-            result.is_ok(),
-            "Failed to process message with value {}",
-            value
-        );
-
-        if let Ok(Some(notifications)) = result {
+    for (value, notifications) in final_results {
+        if !notifications.is_empty() {
             // Count how many rules should trigger for this value
             let expected_triggers = ((value as usize / 10).min(num_rules - 1)) + 1;
             if expected_triggers > 0 {
@@ -1108,6 +1084,123 @@ async fn test_subscribe_rules_concurrent() -> Result<(), RuleManagerError> {
     // Verify rules still exist
     assert_eq!(rule_manager.get_all_rules().await.len(), num_rules);
 
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_handle_msg_failing_rule_does_not_block_others_on_topic()
+-> Result<(), RuleManagerError> {
+    let rule_manager = RuleManager::new();
+    let client = ClientId("test_client".to_string());
+    let topic = "test/topic".to_string();
+
+    // `b` is undefined for a single-value topic, so these fail to evaluate on every message.
+    // Several of them, so the good rule is not the first one evaluated.
+    for i in 0..5 {
+        let broken = Rule::new(
+            RuleId(format!("broken_{i}")),
+            Topic(topic.clone()),
+            core::time::Duration::from_secs(0),
+            format!("b > {i}"),
+        );
+        rule_manager.add_rule(client.clone(), broken).await?;
+    }
+    let good = Rule::new(
+        RuleId("good".to_string()),
+        Topic(topic.clone()),
+        core::time::Duration::from_secs(0),
+        "a > 10".to_owned(),
+    );
+    rule_manager.add_rule(client.clone(), good).await?;
+
+    let client_data = ClientData {
+        run_id: 1,
+        name: topic,
+        unit: "test_unit".to_string(),
+        values: vec![15.0],
+        timestamp: Utc::now(),
+    };
+
+    let notifications = rule_manager.handle_msg(&client_data).await;
+    assert_eq!(notifications.len(), 1);
+    assert_eq!(notifications[0].1.id.0, "good");
+
+    Ok(())
+}
+
+fn rule_with_expr(id: &str, expr: &str) -> Rule {
+    Rule::new(
+        RuleId(id.to_string()),
+        Topic("test/topic".to_string()),
+        core::time::Duration::from_secs(0),
+        expr.to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn test_add_rule_rejects_invalid_expressions() {
+    let rule_manager = RuleManager::new();
+    let client = ClientId("test_client".to_string());
+
+    for expr in [
+        "a >",        // does not parse
+        "",           // empty
+        "speed > 10", // values are named a-z, not by name
+        "a + 1",      // not a boolean
+        "a = 5",      // assignment
+    ] {
+        let result = rule_manager
+            .add_rule(client.clone(), rule_with_expr("rule", expr))
+            .await;
+        assert!(
+            matches!(result, Err(RuleManagerError::InvalidExpression(_))),
+            "expected {expr:?} to be rejected"
+        );
+    }
+    assert!(rule_manager.get_all_rules().await.is_empty());
+}
+
+#[tokio::test]
+async fn test_add_rule_accepts_valid_expressions() -> Result<(), RuleManagerError> {
+    let rule_manager = RuleManager::new();
+    let client = ClientId("test_client".to_string());
+
+    for (i, expr) in ["a > 10", "a > 10 && b < 5", "(a - b) >= 2.5 || z == 0"]
+        .iter()
+        .enumerate()
+    {
+        rule_manager
+            .add_rule(client.clone(), rule_with_expr(&format!("rule_{i}"), expr))
+            .await?;
+    }
+    assert_eq!(rule_manager.get_all_rules().await.len(), 3);
+    Ok(())
+}
+
+#[tokio::test]
+async fn test_edit_rule_rejects_invalid_expression_and_keeps_old() -> Result<(), RuleManagerError> {
+    let rule_manager = RuleManager::new();
+    let client = ClientId("test_client".to_string());
+    rule_manager
+        .add_rule(client, rule_with_expr("rule", "a > 10"))
+        .await?;
+
+    let result = rule_manager
+        .edit_rule(
+            RuleId("rule".to_string()),
+            "a >".to_owned(),
+            core::time::Duration::from_secs(0),
+            None,
+        )
+        .await;
+    assert!(matches!(
+        result,
+        Err(RuleManagerError::InvalidExpression(_))
+    ));
+
+    let rules = rule_manager.get_all_rules().await;
+    assert_eq!(rules.len(), 1);
+    assert_eq!(rules[0].expr, "a > 10");
     Ok(())
 }
 
