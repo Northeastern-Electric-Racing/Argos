@@ -13,6 +13,7 @@ import MapCanvasComponent from './map-canvas/map-canvas.component';
 import { readoutClass } from './map.classes';
 import MapContextMenuComponent from './map-context-menu/map-context-menu.component';
 import { MapPageService } from './map-page.service';
+import ColumnsMenuComponent from './columns-menu/columns-menu.component';
 import StaleBannerComponent from './stale-banner/stale-banner.component';
 import TrackPanelComponent from './track-panel/track-panel.component';
 
@@ -36,6 +37,7 @@ import TrackPanelComponent from './track-panel/track-panel.component';
     Tab,
     TabPanel,
     TabContent,
+    ColumnsMenuComponent,
     StaleBannerComponent,
     TrackPanelComponent,
     LapsPanelComponent

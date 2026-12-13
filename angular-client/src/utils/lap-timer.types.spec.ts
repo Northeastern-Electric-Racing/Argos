@@ -6,7 +6,10 @@ const lap = (startMs: number, endMs: number): TimedLap => ({
   startMs,
   endMs,
   durationMs: endMs - startMs,
-  energyWh: null
+  energyWh: null,
+  distanceM: 0,
+  maxPackTempC: null,
+  socEndPct: null
 });
 
 describe('lapTable', () => {

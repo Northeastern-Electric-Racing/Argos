@@ -3,7 +3,7 @@
 } @else if (!page.selectedTrack()?.startLine) {
   <p [class]="emptyLine">Place the start line to time laps.</p>
 } @else {
-  <div tabindex="0" [class]="lapsBody">
+  <div tabindex="0" [class]="lapsBody" [attr.data-scrolls]="page.tableScrolls() || null">
     <map-laps-table class="px-0.5" />
   </div>
 }

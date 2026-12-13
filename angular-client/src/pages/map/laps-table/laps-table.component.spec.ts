@@ -1,8 +1,10 @@
 import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
+import { topics } from 'src/utils/topic.utils';
 import { LiveLap, TimedLap } from 'src/utils/types.utils';
+import { OptionalColumn } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
-import { lap as completedLap, liveLap, pending, placed } from '../map.testing';
+import { lap as completedLap, liveLap, pending, placed, showing } from '../map.testing';
 import LapsTableComponent from './laps-table.component';
 
 const lap = (startMs: number, durationMs: number, energyWh: number | null = 14.23): TimedLap =>
@@ -15,7 +17,8 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);
   storage.setTracks([placed]);
-  TestBed.inject(MapPageService).selectedTrackId.set(7);
+  const page = TestBed.inject(MapPageService);
+  page.selectedTrackId.set(7);
   const fixture = TestBed.createComponent(LapsTableComponent);
   /** scylla's next resend of the run's laps */
   const send = (laps: TimedLap[], live: LiveLap | null = null) => {
@@ -35,8 +38,9 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
     fixture.detectChanges();
   };
   /** The column titles */
-  const titles = () => [...fixture.nativeElement.querySelectorAll('th')].map((title: HTMLElement) => title.textContent);
-  return { fixture, send, rows, liveRow, wait, titles };
+  const titles = () =>
+    [...fixture.nativeElement.querySelectorAll('th')].map((title: HTMLElement) => title.textContent?.trim());
+  return { storage, page, fixture, send, rows, liveRow, wait, titles };
 };
 
 describe('LapsTableComponent', () => {
@@ -173,6 +177,38 @@ describe('LapsTableComponent', () => {
       expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
     });
 
+    it('fills the added columns with its values so far, and the battery as it is now', () => {
+      // 10 s and 200 m into the lap, using 40 Wh, with the pack at most 35.43 °C
+      const live = { ...liveLap(40_000, 50_000, 40), distanceM: 200, maxPackTempC: 35.43 };
+      const { page, storage, fixture, liveRow } = setup([lap(0, 40_000)], live);
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      fixture.detectChanges();
+      const cells = () => [...liveRow().cells].slice(2);
+
+      // none yet, then one over 5 s old, which a completed lap has none for either
+      storage.addValue(topics.stateOfCharge(), { values: ['0.6'], time: '44999', unit: '%' });
+      fixture.detectChanges();
+
+      expect(cells()[2].textContent?.trim()).toBe('—');
+      expect(cells()[2].title).toBe('No recent state of charge.');
+
+      storage.addValue(topics.stateOfCharge(), { values: ['0.594'], time: '45000', unit: '%' });
+      fixture.detectChanges();
+
+      expect(cells().map((cell) => cell.lastChild?.textContent?.trim())).toEqual(['200', '14.4 kW', '59%', '35.4°']);
+    });
+
+    it('has no Wh/km or Avg kW until it has a distance and time to divide by, which is no data gap', () => {
+      const { page, fixture, liveRow } = setup([lap(0, 40_000)], liveLap(40_000, 40_000, 0));
+      page.columns.set(showing('whPerKm', 'avgKw'));
+      fixture.detectChanges();
+
+      expect([...liveRow().cells].slice(2).map((cell) => [cell.textContent?.trim(), cell.title])).toEqual([
+        ['—', ''],
+        ['—', '']
+      ]);
+    });
+
     it('is marked stale while GPS is, to gray its values and the color of its gap, as they stop with the car', () => {
       const { wait, fixture, liveRow } = setup([lap(0, 40_000)], { ...liveLap(40_000, 64_800), deltaBestMs: -180 });
       const stale = () =>
@@ -186,6 +222,74 @@ describe('LapsTableComponent', () => {
 
       expect(stale()).toEqual([true, false]);
       expect(liveRow().cells[3].dataset['tone']).toBe('plain');
+    });
+  });
+
+  describe('the optional columns', () => {
+    // 36 s over 640 m using 120 Wh, ending at 59.4% state of charge with the pack at most 35.43 °C
+    const driven: TimedLap = { ...lap(0, 36_000, 120), distanceM: 640, maxPackTempC: 35.43, socEndPct: 59.4 };
+    const all = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'] as const;
+
+    it('follows # and Time in their own order, a cell for each on every row', () => {
+      const { page, fixture, titles, rows } = setup([driven], liveLap(36_000, 40_000));
+
+      page.columns.set(showing('delta', 'whPerKm', 'maxPackTemp'));
+      fixture.detectChanges();
+
+      expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Wh/km', 'Pack °C']);
+      expect(rows().map((row) => row.length)).toEqual([5, 5]);
+    });
+
+    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C", () => {
+      const { page, fixture, rows } = setup([driven]);
+
+      page.columns.set(showing(...all));
+      fixture.detectChanges();
+
+      expect(rows()).toEqual([['1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°']]);
+    });
+
+    it("shows — for a missing value, saying why on hover as Energy's does", () => {
+      // an energy gap, no pack temperature and no state of charge
+      const { page, fixture, rows } = setup([{ ...lap(0, 36_000, null), distanceM: 640 }]);
+
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      fixture.detectChanges();
+
+      expect(rows()[0]).toEqual(['1', '00:36.00', '—', '—', '—', '—']);
+      const titled = [...fixture.nativeElement.querySelector('tbody tr').cells].map((cell: HTMLElement) =>
+        cell.getAttribute('title')
+      );
+      expect(titled.slice(2)).toEqual([
+        'No energy data for part of this lap.',
+        'No energy data for part of this lap.',
+        "No state of charge within 5 s of the lap's end.",
+        'No pack temperature during this lap.'
+      ]);
+    });
+
+    it('scrolls sideways to the title of a column the menu adds, leaving the list where it is, and not as one goes', () => {
+      const { page, fixture } = setup([driven]);
+      const body = fixture.nativeElement.parentElement as HTMLElement;
+      // The test DOM has no layout: a body 360px wide, with Pack °C past its right edge and Energy under the pins
+      const lefts: Record<string, number> = { maxPackTemp: 500, energy: 100 };
+      vi.spyOn(body, 'clientWidth', 'get').mockReturnValue(360);
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return new DOMRect(lefts[this.getAttribute('data-column') ?? ''], 0, 75, 0);
+      });
+      [body.scrollLeft, body.scrollTop] = [0, 200];
+      const show = (...columns: OptionalColumn[]) => {
+        page.columns.set(showing(...columns));
+        fixture.detectChanges();
+        return body.scrollLeft;
+      };
+
+      // its right edge 22px in from the body's
+      expect(show('energy', 'delta', 'maxPackTemp')).toBe(500 + 75 - (360 - 22));
+      expect(show('delta', 'maxPackTemp')).toBe(237);
+      // its left edge where the pins end
+      expect(show('energy', 'delta', 'maxPackTemp')).toBe(237 - (178 - 100));
+      expect(body.scrollTop).toBe(200);
     });
   });
 });

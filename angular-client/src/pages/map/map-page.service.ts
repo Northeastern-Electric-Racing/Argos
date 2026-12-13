@@ -20,6 +20,7 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
+import { DEFAULT_COLUMNS, SIDEBAR_PX, widthFor } from './laps-columns';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -42,7 +43,8 @@ const GPS_STALE_MS = 2_000;
 const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
-const NOT_SENT = { energyWh: null };
+const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
+const NOT_SENT_COMPLETED = { socEndPct: null };
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -118,6 +120,12 @@ export class MapPageService {
     },
     { equal: sameJson }
   );
+  /** The laps table's columns after # and Time: the Topics menu shows and hides them */
+  columns = signal(DEFAULT_COLUMNS);
+  /** Those the table shows */
+  shownColumns = computed(() => this.columns().flatMap(({ id, shown }) => (shown ? [id] : [])), { equal: sameJson });
+  /** Whether the laps table is wider than the sidebar, so it scrolls sideways */
+  tableScrolls = computed(() => widthFor(this.shownColumns()) > SIDEBAR_PX);
   private saving = false;
   /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
   placing = linkedSignal<number | undefined, LineSpec | null>({
@@ -212,7 +220,7 @@ export class MapPageService {
     });
     this.liveStarts = starts;
     const laps = Object.entries(runLaps.laps).map(
-      ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...lap }))] as const
+      ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...NOT_SENT_COMPLETED, ...lap }))] as const
     );
     return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
   }

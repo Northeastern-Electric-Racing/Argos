@@ -10,8 +10,9 @@ import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, RunLaps, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
+import { OPTIONAL_COLUMNS } from './laps-columns';
 import { MapPageService } from './map-page.service';
-import { failed, json, laps, liveFix, liveLap, pending, placed, settle, track } from './map.testing';
+import { failed, json, laps, liveFix, liveLap, pending, placed, settle, showing, track } from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 
@@ -312,6 +313,7 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     storage.setTracks([placed]);
     page.selectedTrackId.set(7);
+    page.columns.set(showing(...OPTIONAL_COLUMNS));
     storage.setLiveLaps({
       runId: 1,
       laps: { 7: [{ startMs: 0, endMs: 72500, durationMs: 72500 }] }
@@ -320,7 +322,7 @@ describe('MapComponent live trace and laps', () => {
 
     const rows = [...fixture.nativeElement.querySelectorAll('map-laps-table tbody tr')] as HTMLTableRowElement[];
     const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
-    expect(cells).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00']]);
+    expect(cells).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—']]);
     expect(page.live()).toBeNull();
   });
 
@@ -462,6 +464,16 @@ describe('MapComponent sidebar', () => {
     const titles = await Promise.all((await tabs.getTabs()).map((tab) => tab.getTitle()));
 
     expect(titles).toEqual(['Track', 'Laps']);
+  });
+
+  it('ends the header row with Topics once a lap has completed', async () => {
+    const { storage, fixture } = await shown([placed]);
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
+    await fixture.whenStable();
+    const lastInHeader = fixture.nativeElement.querySelector('[role="tablist"]').parentElement.lastElementChild;
+
+    expect(lastInHeader?.querySelector('button')?.getAttribute('aria-label')).toBe('Topics');
   });
 
   it.each([
