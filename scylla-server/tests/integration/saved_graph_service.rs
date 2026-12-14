@@ -54,7 +54,7 @@ async fn test_a_saved_graph_loads_as_it_was_saved() -> Result<(), ScyllaError> {
 
     let loaded = saved_graph_controller::get_saved_graph(Extension(argos_pool), Path(id)).await?;
 
-    assert_eq!(loaded.name, "Accel");
+    assert_eq!(loaded.summary.name, "Accel");
     assert_eq!(loaded.graph, speed_graph());
     Ok(())
 }
@@ -111,5 +111,42 @@ async fn test_delete_saved_graph() -> Result<(), diesel::result::Error> {
         .map(|(id, _, _)| id)
         .collect();
     assert_eq!(remaining, [kept]);
+    Ok(())
+}
+
+/// A whole Run's graph, over 1 MB as JSON
+fn big_graph() -> Value {
+    let points: Vec<Value> = (0..60_000_i64)
+        .map(|i| {
+            json!([
+                1_712_345_678_901_i64 + i * 10,
+                (i as f64 / 50.0).sin() * 100.0
+            ])
+        })
+        .collect();
+    json!({
+        "version": 1,
+        "source": "Run #3",
+        "series": [{ "topic": "BMS/Pack/Voltage", "unit": "V", "lines": [points] }]
+    })
+}
+
+#[tokio::test]
+async fn test_a_big_graph_is_listed_as_soon_as_it_is_saved() -> Result<(), ScyllaError> {
+    let (_, argos_pool) = cleanup_and_prepare().await.unwrap();
+    let big = big_graph();
+    assert!(big.to_string().len() > 1_000_000);
+
+    for _ in 0..20 {
+        // hold the saving connection, so the list goes over another, as a request right after the save can
+        let mut saving = argos_pool.get().await?;
+        let (saved, _, _) =
+            saved_graph_service::add_saved_graph(&mut saving, "Big".to_owned(), big.clone())
+                .await?;
+
+        let listed =
+            saved_graph_controller::list_saved_graphs(Extension(argos_pool.clone())).await?;
+        assert!(listed.iter().any(|g| g.id == saved));
+    }
     Ok(())
 }

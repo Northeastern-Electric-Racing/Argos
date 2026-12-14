@@ -23,13 +23,18 @@
             placeholder="Graph name…"
             (keyup.enter)="onSave()"
           />
-          <button uiButton type="button" (click)="onSave()" [disabled]="!snapshot || newName().trim().length === 0">
+          <button
+            uiButton
+            type="button"
+            (click)="onSave()"
+            [disabled]="!snapshot || newName().trim().length === 0 || saving()"
+          >
             Save
           </button>
         </div>
       </div>
 
-      <button uiButton variant="neutral" type="button" (click)="onUploadClick()">Upload JSON</button>
+      <button uiButton variant="neutral" type="button" (click)="onUploadClick()" [disabled]="saving()">Upload JSON</button>
     </div>
     @if (!snapshot) {
       <small id="saved-graph-name-hint" [class]="field.hint">Load a Run or time range to save its graph</small>

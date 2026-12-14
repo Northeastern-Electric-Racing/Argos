@@ -374,12 +374,6 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
                 .route("/trace/{runId}", get(trace_controller::get_trace))
-                .layer(Extension(argos_pool.clone()))
-                .layer(Extension(tracks_changed))
-                .layer(Extension(live_run)),
-        )
-        .merge(
-            Router::new()
                 // SAVED GRAPHS, kept in the argos database so they outlast car database wipes
                 .route("/graphs", get(saved_graph_controller::list_saved_graphs))
                 .route("/graphs/{id}", get(saved_graph_controller::get_saved_graph))
@@ -392,7 +386,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "/graphs/delete/{id}",
                     post(saved_graph_controller::delete_saved_graph),
                 )
-                .layer(Extension(argos_pool.clone())),
+                .layer(Extension(argos_pool))
+                .layer(Extension(tracks_changed))
+                .layer(Extension(live_run)),
         )
         .merge(
             Router::new()

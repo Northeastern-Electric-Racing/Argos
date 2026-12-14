@@ -9,6 +9,7 @@ import { fieldClasses } from 'src/ui/recipes/field';
 import { cellClass, headerCellClass, tableClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { ToastService } from 'src/ui/toast/toast.service';
+import { requestJson } from 'src/utils/api.utils';
 import { downloadAsFile, readTextFile } from 'src/utils/file.utils';
 import { parseSavedGraphFile, SavedGraph, SavedGraphFormat, SavedGraphSummary } from 'src/utils/saved-graph.utils';
 
@@ -43,6 +44,9 @@ export class SavedGraphsDialogComponent implements OnInit {
 
   graphs = signal<SavedGraphSummary[]>([]);
   newName = signal('');
+  saving = signal(false);
+  // Counts the list requests, so one answering after a later one can't replace its newer list
+  private listRequests = 0;
   private fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
 
   ngOnInit(): void {
@@ -50,14 +54,16 @@ export class SavedGraphsDialogComponent implements OnInit {
   }
 
   private async refresh(): Promise<void> {
-    const response = await this.call(listSavedGraphs());
-    if (response) this.graphs.set(await response.json());
+    const request = ++this.listRequests;
+    const graphs = await requestJson<SavedGraphSummary[]>(this.toast, 'Saved Graphs Unavailable', listSavedGraphs);
+    if (graphs && request === this.listRequests) this.graphs.set(graphs);
   }
 
   async onSave(): Promise<void> {
     const name = this.newName().trim();
-    if (!this.snapshot || name.length === 0) return;
-    if (await this.call(saveGraph(name, this.snapshot))) {
+    const { snapshot } = this;
+    if (!snapshot || name.length === 0) return;
+    if (await this.save(() => saveGraph(name, snapshot))) {
       this.toast.add({ severity: 'success', summary: 'Graph Saved', detail: name });
       this.newName.set('');
       await this.refresh();
@@ -84,7 +90,7 @@ export class SavedGraphsDialogComponent implements OnInit {
       rejectLabel: 'Cancel',
       danger: true,
       accept: async () => {
-        if (await this.call(deleteSavedGraph(summary.id))) await this.refresh();
+        if (await requestJson(this.toast, 'Delete Failed', () => deleteSavedGraph(summary.id))) await this.refresh();
       }
     });
   }
@@ -104,7 +110,7 @@ export class SavedGraphsDialogComponent implements OnInit {
       this.toast.add({ severity: 'error', summary: 'Invalid File', detail: 'Not an exported saved graph' });
       return;
     }
-    if (await this.call(saveGraph(uploaded.name, uploaded.graph))) {
+    if (await this.save(() => saveGraph(uploaded.name, uploaded.graph))) {
       this.toast.add({ severity: 'success', summary: 'Graph Uploaded', detail: uploaded.name });
       await this.refresh();
     }
@@ -114,21 +120,17 @@ export class SavedGraphsDialogComponent implements OnInit {
     this.ref.close(null);
   }
 
-  private async load(summary: SavedGraphSummary): Promise<SavedGraph | null> {
-    const response = await this.call(getSavedGraph(summary.id));
-    return response ? response.json() : null;
+  private load(summary: SavedGraphSummary): Promise<SavedGraph | null> {
+    return requestJson<SavedGraph>(this.toast, 'Load Failed', () => getSavedGraph(summary.id));
   }
 
-  /** The response, or null after telling the user why it failed */
-  private async call(request: Promise<Response>): Promise<Response | null> {
-    try {
-      const response = await request;
-      if (response.ok) return response;
-      this.toast.add({ severity: 'error', summary: 'Server Error', detail: await response.text() });
-    } catch (err) {
-      this.toast.add({ severity: 'error', summary: 'Server Error', detail: (err as Error).message });
-    }
-    return null;
+  // One save at a time: there is no upsert, so a second click or Enter while one saves would save it twice
+  private async save(send: () => Promise<Response>): Promise<SavedGraphSummary | null> {
+    if (this.saving()) return null;
+    this.saving.set(true);
+    const saved = await requestJson<SavedGraphSummary>(this.toast, 'Save Failed', send);
+    this.saving.set(false);
+    return saved;
   }
 
   protected formatSavedAt(ms: number): string {

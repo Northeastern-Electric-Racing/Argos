@@ -14,6 +14,13 @@ const graph: SavedGraphFormat = {
 const accel: SavedGraph = { id: 4, name: 'Accel', savedAt: 1_765_000_000_000, graph };
 
 const json = (body: unknown) => Promise.resolve(new Response(JSON.stringify(body)));
+const summary = ({ id, name, savedAt }: SavedGraph) => ({ id, name, savedAt });
+/** A response the test answers when it chooses */
+const later = () => {
+  let answer!: (body: unknown) => void;
+  const response = new Promise<Response>((resolve) => (answer = (body) => resolve(new Response(JSON.stringify(body)))));
+  return { response, answer };
+};
 /** Lets the server calls answer, which whenStable alone doesn't wait for */
 const settle = async (fixture: ComponentFixture<unknown>) => {
   await new Promise((resolve) => setTimeout(resolve));
@@ -25,12 +32,15 @@ describe('SavedGraphsDialogComponent', () => {
   let close: Mock;
   let fetchMock: Mock;
   let toast: Mock;
+  let confirm: Mock;
 
   const create = async (snapshot: SavedGraphFormat | null) => {
     close = vi.fn();
     toast = vi.fn();
+    confirm = vi.fn();
     fetchMock = vi.fn((url: string, init?: RequestInit) => {
-      if (url.endsWith('/graphs')) return json([{ id: accel.id, name: accel.name, savedAt: accel.savedAt }]);
+      if (url.endsWith('/graphs')) return json([summary(accel)]);
+      if (url.endsWith('/graphs/delete/4')) return json('Saved graph deleted!');
       if (url.endsWith('/graphs/4')) return json(accel);
       if (url.endsWith('/graphs/add')) {
         const { name } = JSON.parse(init!.body as string);
@@ -45,7 +55,7 @@ describe('SavedGraphsDialogComponent', () => {
         { provide: DialogRef, useValue: { close } },
         { provide: DIALOG_DATA, useValue: { snapshot } },
         { provide: ToastService, useValue: { add: toast } },
-        { provide: ConfirmService, useValue: { confirm: vi.fn() } }
+        { provide: ConfirmService, useValue: { confirm } }
       ]
     }).compileComponents();
     fixture = TestBed.createComponent(SavedGraphsDialogComponent);
@@ -62,6 +72,18 @@ describe('SavedGraphsDialogComponent', () => {
   const buttons = (label: string) =>
     [...el().querySelectorAll<HTMLButtonElement>('button')].filter((b) => b.textContent?.trim() === label);
   const saveCalls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/graphs/add'));
+  const rows = () => [...el().querySelectorAll('tbody tr')].map((r) => r.textContent);
+  const nameInput = () => el().querySelector<HTMLInputElement>('#saved-graph-name')!;
+  const typeName = async (name: string) => {
+    nameInput().value = name;
+    nameInput().dispatchEvent(new Event('input'));
+    await fixture.whenStable();
+  };
+  /** Answers the requests to `path` with `respond` from now on, the others as before */
+  const answer = (path: string, respond: () => Promise<Response>) => {
+    const others = fetchMock.getMockImplementation()!;
+    fetchMock.mockImplementation((url: string, init?: RequestInit) => (url.endsWith(path) ? respond() : others(url, init)));
+  };
 
   it('lists the graphs saved on the server', async () => {
     await create(null);
@@ -116,5 +138,70 @@ describe('SavedGraphsDialogComponent', () => {
 
     expect(saveCalls()).toEqual([]);
     expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' }));
+  });
+
+  it('deletes a graph once confirmed, then lists what is left', async () => {
+    await create(null);
+    buttons('Delete')[0].click();
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/delete/'))).toBe(false);
+
+    answer('/graphs', () => json([]));
+    await confirm.mock.calls[0][0].accept();
+    await settle(fixture);
+
+    expect(fetchMock.mock.calls.some(([url, init]) => url.endsWith('/graphs/delete/4') && init.method === 'POST')).toBe(
+      true
+    );
+    expect(rows()).toEqual([]);
+  });
+
+  it('keeps the list and the typed name when the save fails', async () => {
+    await create(graph);
+    answer('/graphs/add', () => Promise.resolve(new Response('The argos database is unavailable', { status: 503 })));
+    await typeName('Accel after');
+
+    buttons('Save')[0].click();
+    await settle(fixture);
+
+    expect(toast).toHaveBeenCalledWith(
+      expect.objectContaining({ severity: 'error', detail: 'The argos database is unavailable' })
+    );
+    expect(rows().length).toBe(1);
+    expect(nameInput().value).toBe('Accel after');
+  });
+
+  it('saves once when Save is pressed again while saving', async () => {
+    await create(graph);
+    const saving = later();
+    answer('/graphs/add', () => saving.response);
+    await typeName('Accel after');
+
+    buttons('Save')[0].click();
+    await fixture.whenStable();
+    expect(buttons('Save')[0].disabled).toBe(true);
+    nameInput().dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter' }));
+    saving.answer({ id: 5, name: 'Accel after', savedAt: accel.savedAt });
+    await settle(fixture);
+
+    expect(saveCalls().length).toBe(1);
+  });
+
+  it('shows the latest list when an earlier one answers after it', async () => {
+    const first = later();
+    let lists = 0;
+    await create(graph);
+    // the dialog's first list is answered already; start over with one that answers late
+    answer('/graphs', () =>
+      ++lists === 1 ? first.response : json([{ id: 5, name: 'Accel after', savedAt: accel.savedAt }, summary(accel)])
+    );
+    fixture.componentInstance.ngOnInit();
+    await typeName('Accel after');
+
+    buttons('Save')[0].click();
+    await settle(fixture);
+    first.answer([summary(accel)]);
+    await settle(fixture);
+
+    expect(rows().map((r) => r?.includes('Accel after'))).toEqual([true, false]);
   });
 });

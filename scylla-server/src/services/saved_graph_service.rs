@@ -34,16 +34,22 @@ pub async fn get_saved_graph(
 /// * `db` - The database connection to use
 /// * `graph_name` - The name to list it under
 /// * `saved` - The graph, in the client's saved-graph format
-///   returns: A result containing the saved graph or the `QueryError` propogated by the db
+///   returns: A result containing the saved graph's id, name and save time or the `QueryError` propogated by the db
 pub async fn add_saved_graph(
     db: &mut Database<'_>,
     graph_name: String,
     saved: serde_json::Value,
-) -> Result<SavedGraph, diesel::result::Error> {
+) -> Result<(i32, String, chrono::DateTime<chrono::Utc>), diesel::result::Error> {
+    // get_results, not get_result: Postgres sends a row too big for its send buffer (a big graph) before it commits,
+    // and get_result answers on that row, so a list right after over another connection could miss it; get_results
+    // waits for the end of the reply, after the commit
     diesel::insert_into(saved_graph)
         .values((name.eq(graph_name), graph.eq(saved)))
-        .get_result(db)
-        .await
+        .returning((id, name, savedAt))
+        .get_results(db)
+        .await?
+        .pop()
+        .ok_or(diesel::result::Error::NotFound)
 }
 
 /// Deletes a saved graph

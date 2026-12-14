@@ -342,7 +342,10 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     });
     // eslint-disable-next-line rxjs-angular-x/prefer-takeuntil -- one-shot dialog result; take(1) ends it, and tying it to destroy could drop the result
     this.savedGraphsDialogRef?.closed.pipe(take(1)).subscribe((saved) => {
-      if (saved) this.onSavedGraphOpened(saved);
+      if (!saved) return;
+      this.onSavedGraphOpened(saved);
+      // The dialog closes after a render, past this page's check, so check it again (or the header throws NG0100)
+      this.cdr.markForCheck();
     });
   };
 
@@ -355,6 +358,16 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.openedGraph = saved;
     this.rightHeader = `Saved: ${saved.name}`;
     this.selectedDataTypeValuesSubject = toGraphValues(saved.graph);
+  };
+
+  // Clear Graph: a saved graph has no Run or live feed behind it, so clearing one goes back to an empty real-time graph
+  onClearGraph = () => {
+    const wasSaved = this.openedGraph !== undefined;
+    this.clearDataType();
+    if (!wasSaved) return;
+    this.realTime = true;
+    this.isPaused = false;
+    this.rightHeader = 'Real Time';
   };
 
   private startHistoricalQuery() {

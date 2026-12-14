@@ -65,11 +65,7 @@ pub async fn save_graph(
     let mut db = argos_pool.get().await?;
     let saved = saved_graph_service::add_saved_graph(&mut db, name.to_owned(), graph).await?;
 
-    Ok(Json::from(PublicSavedGraphSummary {
-        id: saved.id,
-        name: saved.name,
-        saved_at_ms: saved.savedAt.timestamp_millis(),
-    }))
+    Ok(Json::from(PublicSavedGraphSummary::from(saved)))
 }
 
 /// delete a saved graph given its id

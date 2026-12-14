@@ -224,6 +224,24 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       expect(shown()).toEqual([[dataTypeB.name, [[{ x: 1000, y: 12.5 }]]]]);
     });
 
+    it('goes back to an empty real-time graph when Clear Graph clears a saved graph', () => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      page.onSavedGraphOpened(accel);
+
+      page.onClearGraph();
+
+      expect(shown()).toEqual([]);
+      expect(page.realTime).toBe(true);
+      expect(page.rightHeader).toBe('Real Time');
+      topicService.setSelectedDataTypes([dataTypeA]);
+      expect(toast).not.toHaveBeenCalledWith(
+        expect.objectContaining({ detail: expect.stringContaining('No run selected') })
+      );
+      expect(shown()).toEqual([[dataTypeA.name, []]]);
+    });
+
     it('has nothing to save in real time', () => {
       mountAndLoadDataTypes();
       expect(fixture.componentInstance.savedGraphSnapshot()).toBeNull();
