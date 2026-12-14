@@ -15,16 +15,31 @@ const GRAPH: SavedGraph = {
   view: { min: 1_700_000_000_000, max: 1_700_000_060_000 },
   series: [
     {
-      label: 'BMS/Pack/Voltage 0',
-      points: [
-        { x: 1_700_000_000_000, y: 400.1234 },
-        { x: 1_700_000_000_100, y: 401 },
-        { x: 1_700_000_000_250, y: -3.5 }
+      topic: 'BMS/Pack/Voltage',
+      values: [
+        [
+          { x: 1_700_000_000_000, y: 400.1234 },
+          { x: 1_700_000_000_100, y: 401 },
+          { x: 1_700_000_000_250, y: -3.5 }
+        ],
+        [],
+        [{ x: 1_700_000_000_020, y: 3.9 }]
       ]
     },
-    { label: 'VCU/CarState/speed 0', points: [{ x: 1_700_000_000_050, y: 12 }] }
+    { topic: 'VCU/CarState/speed', values: [[{ x: 1_700_000_000_050, y: 12 }]] }
   ]
 };
+
+/** A PNG chunk of this type and data, length and CRC framed as the spec says. */
+function framedChunk(type: string, data: Uint8Array): Uint8Array {
+  const typeAndData = new Uint8Array([...new TextEncoder().encode(type), ...data]);
+  const out = new Uint8Array(typeAndData.length + 8);
+  const view = new DataView(out.buffer);
+  view.setUint32(0, data.length);
+  out.set(typeAndData, 4);
+  view.setUint32(out.length - 4, crc32(typeAndData));
+  return out;
+}
 
 /** Each chunk's type and whether its CRC matches, in file order. */
 function chunks(png: Uint8Array): { type: string; crcOk: boolean }[] {
@@ -67,5 +82,16 @@ describe('saved graph images', () => {
   it('finds no graph in a PNG whose chunk was cut short', async () => {
     const saved = await embedSavedGraph(PNG, GRAPH);
     expect(await readSavedGraph(saved.subarray(0, saved.length - 40))).toBeUndefined();
+  });
+
+  it('finds no graph in a whole, correctly framed chunk whose compressed data is broken', async () => {
+    // The iTXt header embedSavedGraph writes, then a zlib header followed by bytes that are no deflate stream
+    const header = new TextEncoder().encode('argos-graph\0\x01\x00\0\0');
+    const garbage = framedChunk('iTXt', new Uint8Array([...header, 0x78, 0x9c, 0xff, 0xff, 0xff, 0x00, 0x13, 0x37]));
+    const iend = PNG.length - 12;
+    const png = new Uint8Array([...PNG.subarray(0, iend), ...garbage, ...PNG.subarray(iend)]);
+    expect(chunks(png).map((c) => c.crcOk)).toEqual([true, true, true, true]);
+
+    expect(await readSavedGraph(png)).toBeUndefined();
   });
 });

@@ -47,15 +47,21 @@ import { embedSavedGraph } from './graph-image.utils';
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
 
-/** Saves a URL's content as argos-graph-<time>.<extension>. */
-function download(href: string, extension: string): void {
+/** Saves the blob as argos-graph-<time>.<extension>. */
+function download(blob: Blob, extension: string): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = href;
+  link.href = url;
   // Joined rather than a template literal: tw-lint reads "graph-${" as a built h-* class
   const time = new Date().toISOString().replace(/[:.]/g, '-');
   link.download = 'argos-graph-' + time + '.' + extension;
   link.click();
+  // Released once the click has handed the file to the browser's download
+  setTimeout(() => URL.revokeObjectURL(url));
 }
+
+/** A topic value's chart label, which keys its line in CustomGraphComponent.data. */
+const seriesLabel = (topic: string, index: number) => topic + ' ' + index;
 
 @Component({
   selector: 'graph',
@@ -243,11 +249,11 @@ export default class CustomGraphComponent implements OnDestroy {
       return;
     }
     info.data.forEach((value, i) => {
-      const seriesLabel = info.label + ' ' + i;
-      if (!this.data.has(seriesLabel)) {
-        this.data.set(seriesLabel, []);
+      const label = seriesLabel(info.label, i);
+      if (!this.data.has(label)) {
+        this.data.set(label, []);
       }
-      const line = this.data.get(seriesLabel)!;
+      const line = this.data.get(label)!;
 
       value.forEach((val) => {
         const point = { x: val.x, y: Math.round(val.y * 10000) / 10000 };
@@ -314,12 +320,7 @@ export default class CustomGraphComponent implements OnDestroy {
   }
 
   /** Downloads the series shown as CSV. */
-  saveCsv = () => {
-    const url = URL.createObjectURL(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }));
-    download(url, 'csv');
-    // Released once the click has handed the file to the browser's download
-    setTimeout(() => URL.revokeObjectURL(url));
-  };
+  saveCsv = () => download(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }), 'csv');
 
   /**
    * Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). The PNG also
@@ -335,19 +336,26 @@ export default class CustomGraphComponent implements OnDestroy {
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
     context.drawImage(chart.canvas, 0, 0);
-    const png = Uint8Array.from(atob(image.toDataURL('image/png').split(',')[1]), (c) => c.charCodeAt(0));
+    const blob = await new Promise<Blob | null>((resolve) => image.toBlob(resolve, 'image/png'));
+    if (!blob) return;
+    const shown = this.shownSeries();
     const { yMin, yMax } = this.graphConfig();
-    const saved = await embedSavedGraph(png, {
+    const saved = await embedSavedGraph(new Uint8Array(await blob.arrayBuffer()), {
       title: this.title(),
       multipleYAxes: this.showMultipleYAxes(),
       yMin,
       yMax,
       view: { min: chart.scales['x'].min, max: chart.scales['x'].max },
-      series: Array.from(this.shownSeries(), ([label, points]) => ({ label, points }))
+      series: this.valuesSubject()
+        .map(({ label: topic }) => {
+          const values: GraphData[][] = [];
+          for (let i = 0; this.data.has(seriesLabel(topic, i)); i++) values.push(shown.get(seriesLabel(topic, i)) ?? []);
+          return { topic, values };
+        })
+        // A topic hidden from the legend altogether is left out
+        .filter(({ values }) => values.some((points) => points.length > 0))
     });
-    const url = URL.createObjectURL(new Blob([saved as BlobPart], { type: 'image/png' }));
-    download(url, 'png');
-    setTimeout(() => URL.revokeObjectURL(url));
+    download(new Blob([saved], { type: 'image/png' }), 'png');
   };
 
   resetRange() {

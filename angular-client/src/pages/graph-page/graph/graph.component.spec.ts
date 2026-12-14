@@ -349,14 +349,15 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(c.scales['x'].max - c.scales['x'].min).toBe(40_000);
   });
 
-  it('saves the chart as a PNG that carries the series shown and the view, for reopening', async () => {
+  it('saves the chart as a PNG that carries the series shown, by topic and value, and the view, for reopening', async () => {
     const c = await render({
       valuesSubject: [
         topic('V', [
           { x: 1000, y: 1 },
           { x: 3000, y: 2 }
         ]),
-        topic('I', [{ x: 2000, y: 5 }])
+        // Two values, the first of which is hidden below
+        { label: 'I', updates: new BehaviorSubject<GraphData[][]>([[{ x: 2000, y: 5 }], [{ x: 2500, y: 6 }]]) }
       ],
       title: 'Run #12',
       showMultipleYAxes: true,
@@ -364,9 +365,13 @@ describe('CustomGraphComponent (Chart.js)', () => {
     });
     c.setDatasetVisibility(1, false);
     c.update('none');
-    // A real (1 x 1) PNG in place of the canvas mock's placeholder data URL
-    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
-      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    // A real (1 x 1) PNG in place of the canvas mock's placeholder image
+    const png = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0)
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) =>
+      callback(new Blob([png], { type: 'image/png' }))
     );
     const blobs: Blob[] = [];
     vi.stubGlobal(
@@ -378,9 +383,9 @@ describe('CustomGraphComponent (Chart.js)', () => {
     );
     const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
 
-    await fixture.componentInstance.savePng();
+    toolbarButton('Save PNG').click();
 
-    expect(download).toHaveBeenCalledTimes(1);
+    await vi.waitFor(() => expect(download).toHaveBeenCalledTimes(1));
     const saved = download.mock.contexts.at(-1) as unknown as HTMLAnchorElement;
     expect(saved.download).toMatch(/\.png$/);
     expect(blobs[0].type).toBe('image/png');
@@ -392,12 +397,15 @@ describe('CustomGraphComponent (Chart.js)', () => {
       view: { min: 1000, max: 3000 },
       series: [
         {
-          label: 'V 0',
-          points: [
-            { x: 1000, y: 1 },
-            { x: 3000, y: 2 }
+          topic: 'V',
+          values: [
+            [
+              { x: 1000, y: 1 },
+              { x: 3000, y: 2 }
+            ]
           ]
-        }
+        },
+        { topic: 'I', values: [[], [{ x: 2500, y: 6 }]] }
       ]
     });
   });

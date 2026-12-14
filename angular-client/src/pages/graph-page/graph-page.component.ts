@@ -119,8 +119,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   customLastXMinutes = signal<number | undefined>(undefined);
   customDateRange = signal<{ startMs: number; endMs: number } | undefined>(undefined);
   showMultiYaxis = false;
-  /** The x window a reopened saved graph was saved with; undefined for any other graph. */
-  savedView?: { min: number; max: number };
+  /** The saved graph reopened from a PNG (openImage), whose data the selected topics show; undefined in other modes. */
+  savedGraph?: SavedGraph;
   toggleMultiYaxis = () => {
     this.showMultiYaxis = !this.showMultiYaxis;
   };
@@ -307,6 +307,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -327,6 +328,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -402,7 +404,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   }
 
   private openSavedGraph(saved: SavedGraph) {
-    this.clearDataType();
     this.run = undefined;
     this.realTime = false;
     this.isPaused = false;
@@ -411,22 +412,14 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.yAxisMin = saved.yMin;
     this.yAxisMax = saved.yMax;
     this.graphConfig = { ...this.graphConfig, yMin: saved.yMin, yMax: saved.yMax };
-    this.savedView = saved.view;
+    this.savedGraph = saved;
+    // A reopened graph saved again keeps its heading as its title
     this.rightHeader = saved.title.startsWith('Saved: ') ? saved.title : 'Saved: ' + saved.title;
 
-    // Series are labelled "<topic> <value index>" (CustomGraphComponent.graphInfoCallback); regroup them by topic
-    const topics = new Map<string, GraphData[][]>();
-    for (const { label, points } of saved.series) {
-      const [, topic, index] = /^(.*) (\d+)$/.exec(label) ?? [label, label, '0'];
-      const values = topics.get(topic) ?? [];
-      values[+index] = points;
-      topics.set(topic, values);
-    }
-    this.selectedDataTypeValuesSubject = Array.from(topics, ([label, values]) => ({
-      label,
-      // A value hidden from the legend when saved is not in the image
-      updates: new BehaviorSubject<GraphData[][]>(Array.from(values, (points) => points ?? []))
-    }));
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the saved graph
+    this.topicSelectionService.setSelectedDataTypes(
+      saved.series.map(({ topic }) => this.dataTypes.find((dt) => dt.name === topic) ?? { name: topic, unit: '' })
+    );
   }
 
   // get real time ready
@@ -435,6 +428,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
+    this.savedGraph = undefined;
     this.realTime = true;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
@@ -630,6 +624,12 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
+    } else if (this.savedGraph !== undefined) {
+      // A topic the saved graph doesn't have stays empty
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const saved = this.savedGraph.series.find(({ topic }) => topic === label);
+        if (saved) updates.next(saved.values);
+      }
     } else {
       this.toastService.add({
         severity: 'error',
@@ -655,7 +655,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.selectedDataTypeValuesIsLoading = false;
     this.selectedDataTypeValuesIsError = false;
     this.selectedDataTypeValuesError = undefined;
-    this.savedView = undefined;
     this.clearGraph++;
   };
 }

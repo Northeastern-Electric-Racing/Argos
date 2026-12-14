@@ -189,6 +189,25 @@ module.exports = {
       },
     },
     {
+      name: 'Its topics are selected',
+      caption:
+        'The sidebar (and the URL) now hold the saved graph\'s topics. Deselect one and its line leaves the graph; ' +
+        'the rest stay, still drawn from the file.',
+      run: async (h) => {
+        const { page } = h;
+        const search = page.getByRole('searchbox', { name: 'Select Data Type' });
+        await h.click(search);
+        await search.fill('');
+        await h.click(page.getByRole('switch', { name: 'Show only selected topics' }));
+        await h.dwell(1500);
+        await h.click(page.getByRole('treeitem', { name: /^BMS\/Cells\/Temp_Avg_Value / }));
+        await page.locator('canvas').first().waitFor();
+        await h.wait(1000); // the chart redraws
+        await h.park(170, 420);
+        await h.dwell(2500);
+      },
+    },
+    {
       name: 'Zoom in',
       caption: 'It is a live graph again, not a picture: zoom in and the full-resolution points are there.',
       run: async (h) => {

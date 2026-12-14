@@ -97,7 +97,7 @@
                 [onRunSelected]="onRunSelected"
                 [onClearDataType]="clearDataType"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.savedView !== undefined"
+                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.savedGraph !== undefined"
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"
@@ -142,7 +142,7 @@
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
             [title]="this.rightHeader"
-            [view]="this.savedView"
+            [view]="this.savedGraph?.view"
           />
         </div>
         @if (isMobile()) {

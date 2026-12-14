@@ -208,79 +208,118 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       yMax: 450,
       view: { min: 1000, max: 2000 },
       series: [
-        { label: 'BMS/Pack/Voltage 0', points: [{ x: 1000, y: 400 }] },
-        { label: 'BMS/Pack/Voltage 1', points: [{ x: 1500, y: 3.9 }] },
-        { label: 'MPU/State/Speed 0', points: [{ x: 1200, y: 30 }] }
+        { topic: 'BMS/Pack/Voltage', values: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
+        { topic: 'MPU/State/Speed', values: [[{ x: 1200, y: 30 }]] }
       ]
     };
     const pngFile = async (graph?: SavedGraph) =>
-      new File([(graph ? await embedSavedGraph(PNG, graph) : PNG) as BlobPart], 'graph.png', { type: 'image/png' });
+      new File([graph ? await embedSavedGraph(PNG, graph) : PNG], 'graph.png', { type: 'image/png' });
     /** Fires the event with these files on it, as a paste's clipboardData or a drop's dataTransfer. */
-    async function fire(type: 'paste' | 'drop', target: EventTarget, files: File[]) {
+    function fire(type: 'paste' | 'drop', target: EventTarget, files: File[]) {
       const event = new Event(type, { bubbles: true, cancelable: true });
       Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files } });
       target.dispatchEvent(event);
-      // Reading the file is async
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      fixture.detectChanges();
       return event;
     }
+    const page = () => fixture.componentInstance;
+    /** Pastes a saved graph and waits until the page has read the file and opened it. */
+    async function paste(graph: SavedGraph) {
+      fire('paste', document, [await pngFile(graph)]);
+      await vi.waitFor(() => expect(page().savedGraph).toEqual(graph));
+      fixture.detectChanges();
+    }
     const shownTopics = () =>
-      fixture.componentInstance.selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+      page().selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+    const selectedTopics = () => topicService.getSelectedDataTypes().value.map((dt) => dt.name);
 
     it('reopens a pasted saved graph as it was saved', async () => {
       await mountLoaded();
 
-      await fire('paste', document, [await pngFile(SAVED)]);
+      await paste(SAVED);
 
-      const page = fixture.componentInstance;
       expect(shownTopics()).toEqual([
         { label: 'BMS/Pack/Voltage', data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
         { label: 'MPU/State/Speed', data: [[{ x: 1200, y: 30 }]] }
       ]);
-      expect(page.realTime).toBe(false);
-      expect(page.rightHeader).toBe('Saved: Run #12');
-      expect(page.showMultiYaxis).toBe(true);
-      expect(page.graphConfig).toEqual(expect.objectContaining({ yMin: 0, yMax: 450 }));
-      expect(page.savedView).toEqual({ min: 1000, max: 2000 });
+      expect(page().realTime).toBe(false);
+      expect(page().rightHeader).toBe('Saved: Run #12');
+      expect(page().showMultiYaxis).toBe(true);
+      expect(page().graphConfig).toEqual(expect.objectContaining({ yMin: 0, yMax: 450 }));
+      expect(page().savedGraph?.view).toEqual({ min: 1000, max: 2000 });
+    });
+
+    it('selects the topics of the saved graph in place of those selected before, in the sidebar and the URL', async () => {
+      topicService.setSelectedDataTypes([dataTypeA]);
+      await mountLoaded();
+
+      await paste(SAVED);
+
+      expect(selectedTopics()).toEqual(['BMS/Pack/Voltage', 'MPU/State/Speed']);
+      expect(routerNavigate.mock.lastCall![1].queryParams.topics).toBe('BMS/Pack/Voltage,MPU/State/Speed');
+    });
+
+    it('keeps showing the saved graph when a topic is deselected in the sidebar', async () => {
+      await mountLoaded();
+      await paste(SAVED);
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      topicService.removeDataType(dataTypeB);
+
+      expect(shownTopics()).toEqual([{ label: 'BMS/Pack/Voltage', data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] }]);
+      expect(page().rightHeader).toBe('Saved: Run #12');
+      expect(page().savedGraph?.view).toEqual({ min: 1000, max: 2000 });
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('keeps one "Saved: " in the heading when a reopened graph is saved and reopened again', async () => {
+      await mountLoaded();
+      await paste(SAVED);
+
+      // The graph saves the page's heading as its title
+      await paste({ ...SAVED, title: page().rightHeader });
+
+      expect(page().rightHeader).toBe('Saved: Run #12');
     });
 
     it('reopens a saved graph dropped on the page, instead of the browser opening the file', async () => {
       await mountLoaded();
 
-      const drop = await fire('drop', fixture.nativeElement, [await pngFile(SAVED)]);
+      const drop = fire('drop', fixture.nativeElement, [await pngFile(SAVED)]);
 
       expect(drop.defaultPrevented).toBe(true);
-      expect(shownTopics().map((t) => t.label)).toEqual(['BMS/Pack/Voltage', 'MPU/State/Speed']);
+      await vi.waitFor(() => expect(shownTopics().map((t) => t.label)).toEqual(['BMS/Pack/Voltage', 'MPU/State/Speed']));
     });
 
     it('says so when the image has no graph in it, and leaves the graph alone', async () => {
       await mountLoaded();
       const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
 
-      await fire('paste', document, [await pngFile()]);
+      fire('paste', document, [await pngFile()]);
 
-      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', summary: 'No graph in this image' }));
-      expect(fixture.componentInstance.realTime).toBe(true);
+      await vi.waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', summary: 'No graph in this image' }))
+      );
+      expect(page().realTime).toBe(true);
     });
 
     it('ignores a paste without an image, such as text into a field', async () => {
       await mountLoaded();
       const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
 
-      const paste = await fire('paste', document, []);
+      const pasted = fire('paste', document, []);
 
-      expect(paste.defaultPrevented).toBe(false);
+      expect(pasted.defaultPrevented).toBe(false);
       expect(toast).not.toHaveBeenCalled();
     });
 
-    it('drops the saved view when the graph goes back to real time', async () => {
+    it('drops the saved graph when the graph goes back to real time', async () => {
       await mountLoaded();
-      await fire('paste', document, [await pngFile(SAVED)]);
+      await paste(SAVED);
 
-      fixture.componentInstance.onSetRealtime();
+      page().onSetRealtime();
 
-      expect(fixture.componentInstance.savedView).toBeUndefined();
+      expect(page().savedGraph).toBeUndefined();
+      expect(selectedTopics()).toEqual(['BMS/Pack/Voltage', 'MPU/State/Speed']);
     });
   });
 
