@@ -199,11 +199,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
   describe('opening a saved graph', () => {
     const savedJson = savedGraphToJson({
       source: 'Run #3',
-      savedAt: 0,
       multipleYAxes: true,
       yMin: -1,
       yMax: 9,
-      series: new Map([['Old/Topic 0', [{ x: 1000, y: 4 }]]])
+      series: [{ topic: 'Old/Topic', index: 0, points: [{ x: 1000, y: 4 }] }]
     });
 
     async function open(name: string, text: string) {

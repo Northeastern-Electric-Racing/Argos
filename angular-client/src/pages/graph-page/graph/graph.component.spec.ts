@@ -417,7 +417,11 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(saved.download).toMatch(/\.json$/);
     const reopened = parseSavedGraph(await blobs[0].text(), saved.download);
     expect(reopened).toMatchObject({ source: 'Run #3', multipleYAxes: true, yMin: -5, yMax: 5 });
-    expect(reopened.series).toEqual(fixture.componentInstance.data);
+    expect(reopened.series).toEqual([
+      { topic: 'V', index: 0, points: fixture.componentInstance.data.get('V 0') },
+      { topic: 'A', index: 0, points: [{ x: 10, y: 0 }] },
+      { topic: 'A', index: 1, points: [{ x: 10, y: -2 }] }
+    ]);
   });
 
   // The message overlays the chart box, after the canvas

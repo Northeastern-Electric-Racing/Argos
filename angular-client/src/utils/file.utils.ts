@@ -6,8 +6,8 @@ export function downloadAsFile(filename: string, content: string, mimeType: stri
   link.href = url;
   link.download = filename;
   link.click();
-
-  URL.revokeObjectURL(url);
+  // Released once the click has handed the file to the browser's download
+  setTimeout(() => URL.revokeObjectURL(url));
 }
 
 export type FileReadErrorKind = 'invalid-extension' | 'read-error';

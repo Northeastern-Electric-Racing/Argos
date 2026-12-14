@@ -28,6 +28,7 @@ import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
+import { downloadAsFile } from 'src/utils/file.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   buildBaseOptions,
@@ -47,21 +48,11 @@ import { savedGraphToJson } from './saved-graph.utils';
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
 
-/** Saves a URL's content as argos-graph-<time>.<extension>. */
-function download(href: string, extension: string): void {
-  const link = document.createElement('a');
-  link.href = href;
+/** A saved file's name: argos-graph-<time>.<extension>. */
+function fileName(extension: string): string {
   // Joined rather than a template literal: tw-lint reads "graph-${" as a built h-* class
   const time = new Date().toISOString().replace(/[:.]/g, '-');
-  link.download = 'argos-graph-' + time + '.' + extension;
-  link.click();
-}
-
-/** Saves a file's content, releasing its URL once the click has handed it to the browser's download. */
-function downloadBlob(blob: Blob, extension: string): void {
-  const url = URL.createObjectURL(blob);
-  download(url, extension);
-  setTimeout(() => URL.revokeObjectURL(url));
+  return 'argos-graph-' + time + '.' + extension;
 }
 
 @Component({
@@ -318,20 +309,23 @@ export default class CustomGraphComponent implements OnDestroy {
   }
 
   /** Downloads the series shown as CSV. */
-  saveCsv = () => downloadBlob(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }), 'csv');
+  saveCsv = () => downloadAsFile(fileName('csv'), buildCsv(this.shownSeries()), 'text/csv');
 
   /** Downloads the series shown, with the view they are drawn in, as a file the graph page can open again. */
   saveGraph = () => {
     const { yMin, yMax } = this.graphConfig();
     const json = savedGraphToJson({
       source: this.source(),
-      savedAt: Date.now(),
       multipleYAxes: this.showMultipleYAxes(),
       yMin,
       yMax,
-      series: this.shownSeries()
+      // Keyed as graphInfoCallback keys them: "<topic> <value index>"
+      series: Array.from(this.shownSeries(), ([key, points]) => {
+        const split = key.lastIndexOf(' ');
+        return { topic: key.slice(0, split), index: Number(key.slice(split + 1)), points };
+      })
     });
-    downloadBlob(new Blob([json], { type: 'application/json' }), 'json');
+    downloadAsFile(fileName('json'), json, 'application/json');
   };
 
   /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
@@ -345,7 +339,10 @@ export default class CustomGraphComponent implements OnDestroy {
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
     context.drawImage(chart.canvas, 0, 0);
-    download(image.toDataURL('image/png'), 'png');
+    const link = document.createElement('a');
+    link.href = image.toDataURL('image/png');
+    link.download = fileName('png');
+    link.click();
   };
 
   resetRange() {
