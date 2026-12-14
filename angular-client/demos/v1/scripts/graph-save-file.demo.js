@@ -39,12 +39,52 @@ const save = async (h, label, ext) => {
   await showState(h.page);
 };
 
-/** Opens a saved file with Open Graph, through the file chooser it opens, and waits for the source it shows. */
+/** Draws a stand-in for the browser's file picker, which headless Chromium never shows: the files saved so far. */
+const showPicker = (page) =>
+  page.evaluate(
+    (rows) => {
+      const card = document.createElement('div');
+      card.id = 'demo-picker';
+      card.style.cssText =
+        'position:fixed;left:50%;top:40%;transform:translate(-50%,-50%);z-index:2147483646;width:520px;' +
+        'border-radius:12px;background:#2b2b2e;color:#eee;box-shadow:0 12px 40px rgba(0,0,0,.6);' +
+        'border:1px solid #555;font:14px/1.4 system-ui,sans-serif;overflow:hidden;';
+      card.innerHTML =
+        '<div style="padding:12px 16px;font-weight:700;font-size:16px;border-bottom:1px solid #444">Open</div>' +
+        '<div style="padding:8px 16px 4px;color:#aaa;font-size:12px">Downloads</div>' +
+        rows
+          .map(
+            ({ name, kb }) =>
+              `<div data-file="${name}" style="display:flex;gap:12px;align-items:center;padding:10px 16px;cursor:default">` +
+              '<span style="width:14px;height:18px;border:2px solid #bbb;border-radius:2px;flex:none"></span>' +
+              `<span style="flex:1">${name}</span><span style="color:#aaa">${kb} KB</span></div>`
+          )
+          .join('') +
+        '<div style="height:8px"></div>';
+      card.addEventListener('mousedown', (e) => {
+        const row = e.target.closest('[data-file]');
+        if (row) row.style.background = '#2f6fdb';
+      });
+      document.body.appendChild(card);
+    },
+    Object.values(saved).map((file) => ({
+      name: path.basename(file),
+      kb: (fs.statSync(file).size / 1024).toFixed(0),
+    }))
+  );
+
+/** Opens a saved file with Open Graph: picks it in the stand-in picker, hands it to the page's file chooser,
+ * and waits for the source the page shows. */
 const open = async (h, file, source) => {
   const [chooser] = await Promise.all([
     h.page.waitForEvent('filechooser'),
     h.click(h.page.getByRole('button', { name: 'Open Graph', exact: true })),
   ]);
+  await showPicker(h.page);
+  await h.dwell(1200);
+  await h.click(h.page.locator(`#demo-picker [data-file="${path.basename(file)}"]`));
+  await h.dwell(500);
+  await h.page.evaluate(() => document.getElementById('demo-picker')?.remove());
   await chooser.setFiles(file);
   await h.page.getByText(`Saved: ${source}`).waitFor({ timeout: 10000 });
 };
@@ -144,7 +184,7 @@ module.exports = {
     {
       name: 'Open Graph',
       caption:
-        "Open Graph and pick the saved file: the Run's graph comes back with its three Y axes, " +
+        "Open Graph, then pick the saved .json file: the Run's graph comes back with its three Y axes, " +
         'drawn from the file. The query count does not move.',
       run: async (h) => {
         await open(h, saved.json, 'Run #');
@@ -166,7 +206,8 @@ module.exports = {
     {
       name: 'Open the CSV',
       caption:
-        'Open Graph reads that CSV too, but a plain CSV has no view: the graph comes back on one Y axis. ' +
+        'Open Graph, then pick that .csv: it opens too, but a plain CSV has no view, ' +
+        'so the graph comes back on one Y axis. ' +
         'Verdict: JSON for Save Graph, Save CSV kept as the export.',
       run: async (h) => {
         await open(h, saved.csv, path.basename(saved.csv));
