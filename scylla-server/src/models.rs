@@ -100,3 +100,15 @@ pub struct NewLap {
     pub startMs: f64,
     pub endMs: f64,
 }
+
+/// A graph saved through scylla; `graph` is the client's saved-graph format, kept as it was sent
+#[derive(Queryable, Debug, Identifiable, Selectable)]
+#[diesel(table_name = crate::argos_schema::saved_graph)]
+#[diesel(primary_key(id))]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct SavedGraph {
+    pub id: i32,
+    pub name: String,
+    pub savedAt: DateTime<Utc>,
+    pub graph: serde_json::Value,
+}

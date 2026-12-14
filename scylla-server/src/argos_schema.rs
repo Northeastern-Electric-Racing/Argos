@@ -11,6 +11,15 @@ diesel::table! {
 }
 
 diesel::table! {
+    saved_graph (id) {
+        id -> Int4,
+        name -> Text,
+        savedAt -> Timestamptz,
+        graph -> Jsonb,
+    }
+}
+
+diesel::table! {
     track (id) {
         id -> Int4,
         name -> Text,
@@ -21,4 +30,4 @@ diesel::table! {
 
 diesel::joinable!(lap -> track (trackId));
 
-diesel::allow_tables_to_appear_in_same_query!(lap, track,);
+diesel::allow_tables_to_appear_in_same_query!(lap, saved_graph, track,);

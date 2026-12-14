@@ -12,7 +12,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
-import { BehaviorSubject, Subject, takeUntil } from 'rxjs';
+import { BehaviorSubject, Subject, take, takeUntil } from 'rxjs';
 import { getDataByDatatTypeNameAndTiming, getDataByDataTypeNameAndRunId } from 'src/api/data.api';
 import { getAllDatatypes } from 'src/api/datatype.api';
 import { getAllRuns } from 'src/api/run.api';
@@ -36,6 +36,10 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { DialogRef } from '@angular/cdk/dialog';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
+import { SavedGraph, SavedGraphFormat, snapshotGraph, toGraphValues } from 'src/utils/saved-graph.utils';
+import { SavedGraphsDialogComponent } from './saved-graphs-dialog/saved-graphs-dialog.component';
 
 @Component({
   selector: 'graph-page',
@@ -68,6 +72,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  private dialogService = inject(UiDialogService);
+  private savedGraphsDialogRef?: DialogRef<SavedGraph | null>;
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -105,6 +111,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  // The saved graph on screen, shown from its own data rather than queried, so topic selection leaves it alone
+  openedGraph?: SavedGraph;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -245,6 +253,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   // All memory in use should be discarded here.
   ngOnDestroy(): void {
+    this.savedGraphsDialogRef?.close();
     this.selectedDataTypeValuesSubject.forEach((item) => {
       item.updates.complete();
     });
@@ -314,6 +323,38 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     // Re-apply current selection from service to trigger data load for this run
     const currentSelection = this.topicSelectionService.getSelectedDataTypes().value;
     this.processDataTypeSelection(currentSelection);
+  };
+
+  /** The graph on screen to save, or null in real time (its values arrive a point at a time) or with nothing shown */
+  savedGraphSnapshot(): SavedGraphFormat | null {
+    if (this.openedGraph) return this.openedGraph.graph;
+    if (this.realTime) return null;
+    const graph = snapshotGraph(this.rightHeader, this.dataTypes, this.selectedDataTypeValuesSubject);
+    return graph.series.length > 0 ? graph : null;
+  }
+
+  openSavedGraphsDialog = () => {
+    this.savedGraphsDialogRef = this.dialogService.open<SavedGraph | null>(SavedGraphsDialogComponent, {
+      header: 'Saved Graphs',
+      width: '640px',
+      draggable: true,
+      data: { snapshot: this.savedGraphSnapshot() }
+    });
+    // eslint-disable-next-line rxjs-angular-x/prefer-takeuntil -- one-shot dialog result; take(1) ends it, and tying it to destroy could drop the result
+    this.savedGraphsDialogRef?.closed.pipe(take(1)).subscribe((saved) => {
+      if (saved) this.onSavedGraphOpened(saved);
+    });
+  };
+
+  onSavedGraphOpened = (saved: SavedGraph) => {
+    this.clearDataType();
+    this.isPaused = false;
+    this.run = undefined;
+    this.realTime = false;
+    this.clearHistoricalRangeState();
+    this.openedGraph = saved;
+    this.rightHeader = `Saved: ${saved.name}`;
+    this.selectedDataTypeValuesSubject = toGraphValues(saved.graph);
   };
 
   private startHistoricalQuery() {
@@ -561,6 +602,10 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
+    if (this.openedGraph) {
+      this.selectedDataTypes = dataTypes;
+      return;
+    }
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 
@@ -587,6 +632,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   clearDataType: () => void = () => {
     // End the subscriptions made for the previous data types
     this.dataTypeChange$.next();
+    this.openedGraph = undefined;
 
     // Clear and complete existing subjects to prevent memory leaks
     this.selectedDataTypeValuesSubject.forEach((item) => {

@@ -10,6 +10,7 @@ import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
+import { SavedGraph } from 'src/utils/saved-graph.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
@@ -192,6 +193,51 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('saved graphs', () => {
+    const accel: SavedGraph = {
+      id: 4,
+      name: 'Accel',
+      savedAt: 1,
+      graph: { version: 1, source: 'Run #3', series: [{ topic: dataTypeB.name, unit: 'mph', lines: [[[1000, 12.5]]] }] }
+    };
+    const shown = () => fixture.componentInstance.selectedDataTypeValuesSubject.map((v) => [v.label, v.updates.value]);
+
+    it('opens a saved graph with its data, named in the header', () => {
+      mountAndLoadDataTypes();
+
+      fixture.componentInstance.onSavedGraphOpened(accel);
+
+      expect(shown()).toEqual([[dataTypeB.name, [[{ x: 1000, y: 12.5 }]]]]);
+      expect(fixture.componentInstance.realTime).toBe(false);
+      expect(fixture.componentInstance.rightHeader).toBe('Saved: Accel');
+    });
+
+    it('keeps showing the saved graph when the topic selection changes', () => {
+      mountAndLoadDataTypes();
+      fixture.componentInstance.onSavedGraphOpened(accel);
+
+      topicService.setSelectedDataTypes([dataTypeA]);
+
+      expect(shown()).toEqual([[dataTypeB.name, [[{ x: 1000, y: 12.5 }]]]]);
+    });
+
+    it('has nothing to save in real time', () => {
+      mountAndLoadDataTypes();
+      expect(fixture.componentInstance.savedGraphSnapshot()).toBeNull();
+    });
+
+    it('snapshots a loaded Run to save, named by the header', () => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      page.onRunSelected({ id: 3 } as Run);
+      page.selectedDataTypeValuesSubject = [
+        { label: dataTypeB.name, updates: new BehaviorSubject([[{ x: 1000, y: 12.5 }]]) }
+      ];
+
+      expect(page.savedGraphSnapshot()).toEqual(accel.graph);
     });
   });
 

@@ -12,7 +12,7 @@ use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use dotenvy::dotenv;
 use scylla_server::{
     ArgosPoolHandle, argos_database,
-    argos_schema::{lap, track},
+    argos_schema::{lap, saved_graph, track},
     schema::{data, data_type, run},
 };
 use tokio::sync::OnceCell;
@@ -96,6 +96,9 @@ pub async fn cleanup_and_prepare()
         .execute(&mut argos_client)
         .await?;
     diesel::delete(track::table)
+        .execute(&mut argos_client)
+        .await?;
+    diesel::delete(saved_graph::table)
         .execute(&mut argos_client)
         .await?;
 

@@ -31,6 +31,7 @@
               variant="tonal"
               [ariaPressed]="showMultiYaxis"
             />
+            <argos-button [onClick]="this.openSavedGraphsDialog" label="Saved Graphs" size="sm" variant="tonal" />
             @if (realTime === true) {
               <argos-button [onClick]="this.togglePause" [label]="isPaused ? 'Play' : 'Pause'" size="sm" variant="tonal" />
             }
@@ -97,7 +98,7 @@
                 [onRunSelected]="onRunSelected"
                 [onClearDataType]="clearDataType"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
+                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.openedGraph !== undefined"
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"

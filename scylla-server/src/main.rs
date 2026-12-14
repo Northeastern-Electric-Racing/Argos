@@ -24,7 +24,8 @@ use scylla_server::{
         car_command_controller::{self},
         data_type_controller, file_insertion_controller,
         rule_controller::rule_router,
-        run_controller, scylla_config_controller, trace_controller, track_controller,
+        run_controller, saved_graph_controller, scylla_config_controller, trace_controller,
+        track_controller,
         video_streamer_controller::{self},
     },
     rule_structs::RuleManager,
@@ -133,6 +134,9 @@ struct ScyllaArgs {
 }
 
 const MIGRATIONS: EmbeddedMigrations = embed_migrations!();
+
+/// A saved graph carries its data, so it is far past axum's 2 MB default: a Run's worth of a dozen topics
+const SAVED_GRAPH_BODY_LIMIT: usize = 64 * 1024 * 1024;
 
 fn ensure_directory_exists(path: &str) -> std::io::Result<()> {
     let dir_path = Path::new(path);
@@ -370,9 +374,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
                 .route("/trace/{runId}", get(trace_controller::get_trace))
-                .layer(Extension(argos_pool))
+                .layer(Extension(argos_pool.clone()))
                 .layer(Extension(tracks_changed))
                 .layer(Extension(live_run)),
+        )
+        .merge(
+            Router::new()
+                // SAVED GRAPHS, kept in the argos database so they outlast car database wipes
+                .route("/graphs", get(saved_graph_controller::list_saved_graphs))
+                .route("/graphs/{id}", get(saved_graph_controller::get_saved_graph))
+                .route(
+                    "/graphs/add",
+                    put(saved_graph_controller::save_graph)
+                        .layer(DefaultBodyLimit::max(SAVED_GRAPH_BODY_LIMIT)),
+                )
+                .route(
+                    "/graphs/delete/{id}",
+                    post(saved_graph_controller::delete_saved_graph),
+                )
+                .layer(Extension(argos_pool.clone())),
         )
         .merge(
             Router::new()
