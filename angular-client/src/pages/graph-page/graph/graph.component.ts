@@ -41,6 +41,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { savedGraphToJson } from './saved-graph.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -54,6 +55,13 @@ function download(href: string, extension: string): void {
   const time = new Date().toISOString().replace(/[:.]/g, '-');
   link.download = 'argos-graph-' + time + '.' + extension;
   link.click();
+}
+
+/** Saves a file's content, releasing its URL once the click has handed it to the browser's download. */
+function downloadBlob(blob: Blob, extension: string): void {
+  const url = URL.createObjectURL(blob);
+  download(url, extension);
+  setTimeout(() => URL.revokeObjectURL(url));
 }
 
 @Component({
@@ -88,6 +96,8 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** What the graph shows, e.g. "Run #12", recorded in a saved graph. */
+  source = input<string>('');
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -298,17 +308,30 @@ export default class CustomGraphComponent implements OnDestroy {
     this.chart?.zoom({ x: factor }, 'none');
   }
 
-  /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
-  saveCsv = () => {
+  /** The series shown (not hidden from the legend), at full resolution, not the decimated points drawn. */
+  private shownSeries(): Map<string, GraphData[]> {
     const { chart } = this;
     // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
-    const shown = new Map(
+    return new Map(
       Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
     );
-    const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
-    download(url, 'csv');
-    // Released once the click has handed the file to the browser's download
-    setTimeout(() => URL.revokeObjectURL(url));
+  }
+
+  /** Downloads the series shown as CSV. */
+  saveCsv = () => downloadBlob(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }), 'csv');
+
+  /** Downloads the series shown, with the view they are drawn in, as a file the graph page can open again. */
+  saveGraph = () => {
+    const { yMin, yMax } = this.graphConfig();
+    const json = savedGraphToJson({
+      source: this.source(),
+      savedAt: Date.now(),
+      multipleYAxes: this.showMultipleYAxes(),
+      yMin,
+      yMax,
+      series: this.shownSeries()
+    });
+    downloadBlob(new Blob([json], { type: 'application/json' }), 'json');
   };
 
   /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */

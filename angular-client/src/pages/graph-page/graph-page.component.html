@@ -97,7 +97,9 @@
                 [onRunSelected]="onRunSelected"
                 [onClearDataType]="clearDataType"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
+                [historicalOn]="
+                  this.run !== undefined || this.historicalRangeActive() || this.savedGraphSource !== undefined
+                "
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"
@@ -107,6 +109,15 @@
                 [onSelectPreset]="onSelectPreset"
                 [onApplyCustomLastX]="onApplyCustomLastX"
                 [onApplyCustomDateRange]="onApplyCustomDateRange"
+              />
+              <argos-button [onClick]="onOpenSavedGraph" label="Open Graph" size="sm" variant="tonal" />
+              <input
+                #savedGraphInput
+                type="file"
+                accept=".json,.csv"
+                class="hidden"
+                aria-hidden="true"
+                (change)="onSavedGraphFile($event)"
               />
             }
           </div>
@@ -141,6 +152,7 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
+            [source]="this.savedGraphSource ?? this.rightHeader"
           />
         </div>
         @if (isMobile()) {

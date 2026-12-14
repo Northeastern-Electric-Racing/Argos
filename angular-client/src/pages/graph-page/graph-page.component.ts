@@ -8,7 +8,9 @@ import {
   signal,
   inject,
   DestroyRef,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
+  ElementRef,
+  viewChild
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -28,6 +30,8 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { parseSavedGraph, SavedGraph, toGraphInfo } from './graph/saved-graph.utils';
+import { readTextFile } from 'src/utils/file.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -105,6 +109,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  /** Set while the graph shows a saved graph opened from a file: what it showed when saved, e.g. "Run #12". */
+  savedGraphSource?: string;
+  private savedGraphInput = viewChild<ElementRef<HTMLInputElement>>('savedGraphInput');
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -304,6 +311,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     this.run = run;
     this.realTime = false;
+    this.savedGraphSource = undefined;
     this.clearHistoricalRangeState();
     this.selectedDataTypeValuesSubject = [];
     this.selectedDataTypeValuesIsLoading = false;
@@ -320,6 +328,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.isPaused = false;
     this.run = undefined;
     this.realTime = false;
+    this.savedGraphSource = undefined;
     this.selectedDataTypeValuesIsLoading = false;
     this.selectedDataTypeValuesIsError = false;
     this.selectedDataTypeValuesError = undefined;
@@ -379,6 +388,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     this.run = undefined;
     this.realTime = true;
+    this.savedGraphSource = undefined;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
     // making the reset explicit here keeps the invariant local to the transition itself.
@@ -561,6 +571,11 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
+    if (this.savedGraphSource !== undefined) {
+      // A saved graph stays on screen until a run, range or Realtime is chosen
+      this.selectedDataTypes = dataTypes;
+      return;
+    }
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 
@@ -581,6 +596,37 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       });
     }
   };
+
+  onOpenSavedGraph = () => this.savedGraphInput()?.nativeElement.click();
+
+  async onSavedGraphFile(event: Event): Promise<void> {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    input.value = '';
+    try {
+      this.showSavedGraph(parseSavedGraph(await readTextFile(file, ['.json', '.csv']), file.name));
+    } catch (error) {
+      this.toastService.add({ severity: 'error', summary: 'Cannot Open Graph', detail: (error as Error).message });
+    }
+    this.cdr.markForCheck();
+  }
+
+  /** Draws a saved graph from its own data, in the view it was saved with, in place of the selected topics. */
+  private showSavedGraph(graph: SavedGraph) {
+    this.clearDataType();
+    this.clearHistoricalRangeState();
+    this.run = undefined;
+    this.realTime = false;
+    this.isPaused = false;
+    this.savedGraphSource = graph.source;
+    this.rightHeader = `Saved: ${graph.source}`;
+    this.showMultiYaxis = graph.multipleYAxes;
+    this.yAxisMin = graph.yMin;
+    this.yAxisMax = graph.yMax;
+    this.onGraphConfigChange();
+    this.selectedDataTypeValuesSubject = toGraphInfo(graph.series);
+  }
 
   clearGraph = 0;
 

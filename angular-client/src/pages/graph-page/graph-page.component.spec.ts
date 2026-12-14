@@ -12,6 +12,7 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import { savedGraphToJson } from './graph/saved-graph.utils';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -192,6 +193,59 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('opening a saved graph', () => {
+    const savedJson = savedGraphToJson({
+      source: 'Run #3',
+      savedAt: 0,
+      multipleYAxes: true,
+      yMin: -1,
+      yMax: 9,
+      series: new Map([['Old/Topic 0', [{ x: 1000, y: 4 }]]])
+    });
+
+    async function open(name: string, text: string) {
+      await mountLoaded();
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('input[type=file]');
+      Object.defineProperty(input, 'files', { value: [new File([text], name)], configurable: true });
+      input.dispatchEvent(new Event('change'));
+    }
+
+    it('draws the file in place of the selected topics, in the view it was saved with', async () => {
+      await open('run-3.json', savedJson);
+
+      const page = fixture.componentInstance;
+      await vi.waitFor(() => expect(page.rightHeader).toBe('Saved: Run #3'));
+      expect(page.realTime).toBe(false);
+      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual(['Old/Topic']);
+      expect(page.selectedDataTypeValuesSubject[0].updates.value).toEqual([[{ x: 1000, y: 4 }]]);
+      expect([page.showMultiYaxis, page.graphConfig.yMin, page.graphConfig.yMax]).toEqual([true, -1, 9]);
+    });
+
+    it('keeps the saved graph when the topic selection changes, until Realtime is chosen', async () => {
+      await open('run-3.json', savedJson);
+      const page = fixture.componentInstance;
+      await vi.waitFor(() => expect(page.rightHeader).toBe('Saved: Run #3'));
+
+      topicService.setSelectedDataTypes([dataTypeA]);
+      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual(['Old/Topic']);
+
+      page.onSetRealtime();
+      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual([dataTypeA.name]);
+    });
+
+    it('says why a file cannot be opened', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      await open('broken.json', '{');
+
+      await vi.waitFor(() =>
+        expect(toast).toHaveBeenCalledWith(
+          expect.objectContaining({ severity: 'error', detail: 'The file is not valid JSON' })
+        )
+      );
+      expect(fixture.componentInstance.rightHeader).toBe('Real Time');
     });
   });
 

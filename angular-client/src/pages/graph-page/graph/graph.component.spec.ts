@@ -5,6 +5,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { parseSavedGraph } from './saved-graph.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -385,6 +386,38 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect((await blobs[0].text()).split('\r\n')[0]).toBe('time,V,T');
     await new Promise((resolve) => setTimeout(resolve));
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:graph');
+  });
+
+  it('saves the graph as a file that reopens with the same series and view', async () => {
+    await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 0, y: 1.5 },
+          { x: 25, y: 1.25 }
+        ]),
+        { label: 'A', updates: new BehaviorSubject<GraphData[][]>([[{ x: 10, y: 0 }], [{ x: 10, y: -2 }]]) }
+      ],
+      showMultipleYAxes: true,
+      graphConfig: { ...BASE_CONFIG, yMin: -5, yMax: 5 },
+      source: 'Run #3'
+    });
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = (blob: Blob) => (blobs.push(blob), 'blob:graph');
+        static override revokeObjectURL = vi.fn();
+      }
+    );
+    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+    toolbarButton('Save Graph').click();
+
+    const saved = download.mock.contexts.at(-1) as unknown as HTMLAnchorElement;
+    expect(saved.download).toMatch(/\.json$/);
+    const reopened = parseSavedGraph(await blobs[0].text(), saved.download);
+    expect(reopened).toMatchObject({ source: 'Run #3', multipleYAxes: true, yMin: -5, yMax: 5 });
+    expect(reopened.series).toEqual(fixture.componentInstance.data);
   });
 
   // The message overlays the chart box, after the canvas
