@@ -25,6 +25,46 @@ const showFile = (page, text) =>
     box.textContent = text;
   }, text);
 
+/**
+ * A stand-in for the browser's Open picker, which headless Chromium never draws: a card listing the file to pick.
+ * A manual popover, so it sits in the top layer above the app's dialog (and the video's cursor is raised over it).
+ */
+const showPicker = (page, name, size) =>
+  page.evaluate(
+    ({ name, size }) => {
+      const card = document.createElement('div');
+      card.id = 'demo-picker';
+      card.setAttribute('popover', 'manual');
+      card.style.cssText =
+        'inset:auto;left:50%;top:50%;transform:translate(-50%,-50%);margin:0;width:420px;padding:0;border:1px solid #555;' +
+        'border-radius:10px;background:#f4f4f5;color:#18181b;box-shadow:0 20px 50px rgba(0,0,0,.6);' +
+        'font:14px/1.4 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;overflow:hidden;';
+      card.innerHTML =
+        '<div style="padding:10px 14px;font-weight:600;border-bottom:1px solid #d4d4d8;background:#e4e4e7">Open</div>' +
+        '<div style="padding:6px 14px 2px;font-size:12px;color:#52525b">Downloads</div>' +
+        '<div id="demo-picker-file" style="margin:4px 8px 10px;padding:8px 10px;border-radius:6px;display:flex;' +
+        'justify-content:space-between;cursor:default"><span></span><span style="color:#71717a"></span></div>' +
+        '<div style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid #d4d4d8">' +
+        '<button type="button" style="padding:5px 14px;border-radius:6px;border:1px solid #a1a1aa;background:#fff">Cancel</button>' +
+        '<button type="button" id="demo-picker-open" disabled style="padding:5px 14px;border-radius:6px;border:0;' +
+        'background:#a1a1aa;color:#fff;font-weight:600">Open</button></div>';
+      const file = card.querySelector('#demo-picker-file');
+      file.children[0].textContent = name;
+      file.children[1].textContent = size;
+      file.addEventListener('mousedown', () => {
+        file.style.background = '#2563eb';
+        file.style.color = '#fff';
+        file.children[1].style.color = '#dbeafe';
+        const open = card.querySelector('#demo-picker-open');
+        open.disabled = false;
+        open.style.background = '#2563eb';
+      });
+      document.documentElement.appendChild(card);
+      card.showPopover();
+    },
+    { name, size },
+  );
+
 const dialog = (h) => h.page.locator('saved-graphs-dialog');
 const row = (h) => dialog(h).locator('tbody tr', { hasText: NAME });
 const openDialog = async (h) => {
@@ -34,6 +74,7 @@ const openDialog = async (h) => {
 const topic = (h, name) => h.click(h.page.getByRole('tree').getByRole('treeitem', { name }).first());
 
 let exported; // the exported file, as a file chooser takes it
+let picker; // the upload's file chooser, waiting for the picked file
 
 module.exports = {
   title: 'Saved graphs through scylla-server',
@@ -157,12 +198,25 @@ module.exports = {
       },
     },
     {
-      name: 'Upload the file',
-      caption: 'Upload JSON takes the exported file back as a new saved graph, listed again.',
+      name: 'Pick the file',
+      caption: 'Upload JSON opens a file picker (drawn in for the video: headless Chrome has none); pick the exported file.',
       run: async (h) => {
         const chooser = h.page.waitForEvent('filechooser');
         await h.click(dialog(h).getByRole('button', { name: 'Upload JSON' }));
-        await (await chooser).setFiles(exported);
+        picker = await chooser;
+        await showPicker(h.page, exported.name, `${(exported.buffer.length / 1024).toFixed(0)} KB`);
+        await h.dwell(1200);
+        await h.click(h.page.locator('#demo-picker-file'));
+        await h.dwell(1200);
+      },
+    },
+    {
+      name: 'Upload it',
+      caption: 'Open uploads it to the server as a new saved graph, listed again.',
+      run: async (h) => {
+        await h.click(h.page.locator('#demo-picker-open'));
+        await h.page.evaluate(() => document.getElementById('demo-picker').remove());
+        await picker.setFiles(exported);
         await row(h).waitFor();
         await h.moveTo(row(h).locator('td').first());
         await h.dwell(2500);
