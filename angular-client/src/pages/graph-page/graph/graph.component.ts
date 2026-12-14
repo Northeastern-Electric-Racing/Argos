@@ -9,7 +9,8 @@ import {
   DestroyRef,
   viewChild,
   signal,
-  afterNextRender
+  afterNextRender,
+  ElementRef
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, takeUntil } from 'rxjs';
@@ -31,6 +32,8 @@ import { binarySearchInsertIndex } from 'src/utils/array.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
 import { buildGraphLink, encodeGraphSnapshotToFit } from 'src/utils/graph-link.utils';
 import { ToastService } from 'src/ui/toast/toast.service';
+import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
+import { UiInputDirective, UiLabelDirective } from 'src/ui/field/field.directive';
 import {
   buildBaseOptions,
   buildCsv,
@@ -64,12 +67,28 @@ function download(href: string, extension: string): void {
   link.click();
 }
 
+/**
+ * Puts text on the clipboard, false where the page has none (plain HTTP, as the car's router serves Argos) or the
+ * browser refuses. The text goes in as a promise, so the write starts within the click: Safari refuses a write
+ * started after an await.
+ */
+async function writeClipboard(text: Promise<string>): Promise<boolean> {
+  try {
+    await navigator.clipboard.write([
+      new ClipboardItem({ 'text/plain': text.then((t) => new Blob([t], { type: 'text/plain' })) })
+    ]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 @Component({
   selector: 'graph',
   templateUrl: './graph.component.html',
   // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
   host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, UiInputDirective, UiLabelDirective],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
@@ -81,6 +100,9 @@ function download(href: string, extension: string): void {
 export default class CustomGraphComponent implements OnDestroy {
   private destroyRef = inject(DestroyRef);
   private toastService = inject(ToastService);
+  private focusAfterRender = injectFocusAfterRender();
+  private linkField = viewChild<ElementRef<HTMLInputElement>>('linkField');
+  private host: ElementRef<HTMLElement> = inject(ElementRef);
   /** Emits when the topics change, ending the subscriptions made for the previous ones. */
   private valuesChange$ = new Subject<void>();
   private chartDirective = viewChild<BaseChartDirective<'line', GraphData[]>>(BaseChartDirective);
@@ -102,10 +124,14 @@ export default class CustomGraphComponent implements OnDestroy {
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
+  /** A link Copy Link couldn't put on the clipboard, shown in a field to copy by hand. */
+  readonly linkToCopy = signal<string | undefined>(undefined);
   /** False until a series has a point; the template shows an empty-state message instead of bare axes. */
   readonly hasData = signal(false);
   // label -> x,y (topic, data point). These arrays are handed to Chart.js as-is (parsing: false).
   data = new Map<string, GraphData[]>();
+  /** Each series' topic and value index, which its label joins. */
+  private lineOf = new Map<string, { topic: string; index: number }>();
   timeRangeMs: number | undefined = undefined;
   private datasets = new Map<string, SeriesDataset>();
   private frame: number | undefined;
@@ -132,6 +158,7 @@ export default class CustomGraphComponent implements OnDestroy {
       this.clearGraph();
       this.valuesSubject();
       this.data = new Map();
+      this.lineOf.clear();
       this.datasets.clear();
       this.timeRangeMs = undefined;
       // A zoom window from the old data would leave the new data off-screen
@@ -251,6 +278,7 @@ export default class CustomGraphComponent implements OnDestroy {
       const seriesLabel = info.label + ' ' + i;
       if (!this.data.has(seriesLabel)) {
         this.data.set(seriesLabel, []);
+        this.lineOf.set(seriesLabel, { topic: info.label, index: i });
       }
       const line = this.data.get(seriesLabel)!;
 
@@ -319,21 +347,50 @@ export default class CustomGraphComponent implements OnDestroy {
 
   /**
    * Copies a link that carries the series shown, so it redraws with no database behind it. Downsampled, keeping each
-   * stretch's extremes, when full resolution would make the link too long to paste.
+   * stretch's extremes, when full resolution would make the link too long to paste. Where the clipboard fails, shows
+   * the link in a field to copy by hand.
    */
   copyLink = async () => {
-    const series = Array.from(this.shownSeries(), ([label, points]) => ({ label, points }));
-    const { encoded, maxPointsPerSeries } = await encodeGraphSnapshotToFit(
-      { title: this.title(), savedAt: Date.now(), series },
-      MAX_LINK_PAYLOAD
-    );
-    await navigator.clipboard.writeText(buildGraphLink(location.href, encoded));
+    this.linkToCopy.set(undefined);
+    const series = Array.from(this.shownSeries(), ([label, points]) => ({ ...this.lineOf.get(label)!, points }));
+    const fitting = encodeGraphSnapshotToFit({ title: this.title(), savedAt: Date.now(), series }, MAX_LINK_PAYLOAD);
+    const copied = writeClipboard(fitting.then(({ encoded }) => buildGraphLink(location.href, encoded)));
+    let fit: Awaited<typeof fitting>;
+    try {
+      fit = await fitting;
+    } catch {
+      this.toastService.add({
+        severity: 'error',
+        summary: 'Too many lines',
+        detail: "They don't fit in a link, even cut to a few points each. Hide some and copy again."
+      });
+      return;
+    }
+    const { encoded, maxPointsPerSeries } = fit;
     const size = `${encoded.length.toLocaleString()} characters`;
+    const detail = maxPointsPerSeries === undefined ? size : `${size}, at most ${maxPointsPerSeries} points per line`;
+    if (await copied) {
+      this.toastService.add({ severity: 'success', summary: 'Link copied', detail });
+      return;
+    }
+    this.linkToCopy.set(buildGraphLink(location.href, encoded));
+    this.focusAfterRender(
+      () => this.linkField()?.nativeElement,
+      (field) => (field as HTMLInputElement).select()
+    );
     this.toastService.add({
-      severity: 'success',
-      summary: 'Link copied',
-      detail: maxPointsPerSeries === undefined ? size : `${size}, at most ${maxPointsPerSeries} points per line`
+      severity: 'warn',
+      summary: "Couldn't copy the link",
+      detail: `Copy it from the field. ${detail}`
     });
+  };
+
+  /** Hides the link field, back to the Copy Link button. */
+  closeLinkField = () => {
+    this.linkToCopy.set(undefined);
+    this.focusAfterRender(() =>
+      Array.from(this.host.nativeElement.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Copy Link')
+    );
   };
 
   /** The series shown, leaving out those hidden from the legend. */

@@ -36,13 +36,8 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
-import {
-  decodeGraphSnapshot,
-  GraphSnapshot,
-  readGraphFragment,
-  saveGraph,
-  snapshotToGraphInfo
-} from 'src/utils/graph-link.utils';
+import { decodeGraphSnapshot, GraphSnapshot, readGraphFragment, snapshotToGraphInfo } from 'src/utils/graph-link.utils';
+import { SavedGraphService } from 'src/services/saved-graph.service';
 
 @Component({
   selector: 'graph-page',
@@ -75,6 +70,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  private savedGraphService = inject(SavedGraphService);
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -250,14 +246,21 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
-    this.openGraphLink();
+
+    // Also on a link pasted into a tab already on this page, which changes only the fragment
+    this.route.fragment.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((fragment) => this.openGraphLink(fragment));
   }
 
   /** Shows the graph a link carries in its fragment, keeps it in local storage, and takes the payload off the URL. */
-  private async openGraphLink() {
-    const encoded = readGraphFragment(location.hash);
+  private async openGraphLink(fragment: string | null) {
+    const encoded = readGraphFragment(fragment ?? '');
     if (encoded === undefined) return;
-    history.replaceState(history.state, '', location.pathname + location.search);
+    this.router.navigate([], {
+      relativeTo: this.route,
+      fragment: undefined,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true
+    });
     let snapshot: GraphSnapshot;
     try {
       snapshot = await decodeGraphSnapshot(encoded);
@@ -267,7 +270,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     }
     this.showSavedGraph(snapshot);
     try {
-      saveGraph(snapshot, encoded);
+      this.savedGraphService.save(snapshot, encoded);
     } catch {
       this.toastService.add({
         severity: 'warn',

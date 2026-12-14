@@ -5,9 +5,8 @@ import {
   encodeGraphSnapshot,
   encodeGraphSnapshotToFit,
   GraphSnapshot,
-  loadSavedGraphs,
   readGraphFragment,
-  saveGraph
+  snapshotToGraphInfo
 } from './graph-link.utils';
 
 const snapshot: GraphSnapshot = {
@@ -15,20 +14,29 @@ const snapshot: GraphSnapshot = {
   savedAt: 1765700000000,
   series: [
     {
-      label: 'DTI/RPM/ERPM 0',
+      topic: 'DTI/RPM/ERPM',
+      index: 0,
       points: [
         { x: 1765700000000, y: 0 },
         { x: 1765700000025, y: 1520.5 },
         { x: 1765700000050, y: -3.1234 }
       ]
     },
-    { label: 'BMS/Pack/SoC 0', points: [{ x: 1765700000700, y: 87.2 }] }
+    { topic: 'BMS/Pack/SoC', index: 0, points: [{ x: 1765700000700, y: 87.2 }] }
   ]
 };
 
-describe('graph link utils', () => {
-  afterEach(() => localStorage.clear());
+/** Deflates any JSON into a link payload, as encodeGraphSnapshot does, to forge links of the wrong shape. */
+async function encodeJson(value: unknown): Promise<string> {
+  const stream = new Response(JSON.stringify(value)).body!.pipeThrough(new CompressionStream('deflate-raw'));
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
+  return btoa(String.fromCharCode(...bytes))
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+}
 
+describe('graph link utils', () => {
   it('round-trips a snapshot through its encoding', async () => {
     const encoded = await encodeGraphSnapshot(snapshot);
 
@@ -41,8 +49,30 @@ describe('graph link utils', () => {
     expect(encoded).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
-  it('rejects a payload that is not a snapshot', async () => {
+  it('rejects a payload that does not decompress', async () => {
     await expect(decodeGraphSnapshot('not-a-graph')).rejects.toThrow();
+  });
+
+  it('rejects a payload that decompresses to JSON that is not a snapshot', async () => {
+    const line = ['BMS/Pack/SoC', 0, 0, [25], [1, 2]];
+    const wrong = [
+      { v: 2, title: '', savedAt: 0, series: [] },
+      { v: 1, title: '', savedAt: 0, series: 'none' },
+      { v: 1, title: 7, savedAt: 0, series: [] },
+      { v: 1, title: '', savedAt: 0, series: [['BMS/Pack/SoC', 0, 0, [25], ['high']]] },
+      // One delta fewer than values, or the times don't line up
+      { v: 1, title: '', savedAt: 0, series: [['BMS/Pack/SoC', 0, 0, [], [1, 2]]] },
+      // A line index far past any DataType's values would make a huge sparse array
+      { v: 1, title: '', savedAt: 0, series: [['BMS/Pack/SoC', 1e9, 0, [25], [1, 2]]] },
+      ['not', 'an', 'object']
+    ];
+
+    expect(await decodeGraphSnapshot(await encodeJson({ v: 1, title: '', savedAt: 0, series: [line] }))).toBeDefined();
+    for (const value of wrong) {
+      await expect(decodeGraphSnapshot(await encodeJson(value)), JSON.stringify(value)).rejects.toThrow(
+        'Not an Argos graph link'
+      );
+    }
   });
 
   it('puts the payload in the fragment, where the server never sees it', () => {
@@ -50,6 +80,7 @@ describe('graph link utils', () => {
 
     expect(link).toBe('https://argos.example/graph#graph=abc');
     expect(readGraphFragment(new URL(link).hash)).toBe('abc');
+    expect(readGraphFragment('graph=abc')).toBe('abc');
     expect(readGraphFragment('#other=1')).toBeUndefined();
   });
 
@@ -69,7 +100,9 @@ describe('graph link utils', () => {
   it('keeps full resolution when the link fits, and downsamples when it does not', async () => {
     const big: GraphSnapshot = {
       ...snapshot,
-      series: [{ label: 'noise 0', points: Array.from({ length: 5000 }, (_, i) => ({ x: i * 25, y: Math.sin(i) * i })) }]
+      series: [
+        { topic: 'noise', index: 0, points: Array.from({ length: 5000 }, (_, i) => ({ x: i * 25, y: Math.sin(i) * i })) }
+      ]
     };
 
     const fits = await encodeGraphSnapshotToFit(snapshot, 10_000);
@@ -79,24 +112,60 @@ describe('graph link utils', () => {
     expect(fits.encoded.length).toBeLessThanOrEqual(10_000);
     expect(squeezed.maxPointsPerSeries).toBeDefined();
     expect(squeezed.encoded.length).toBeLessThanOrEqual(10_000);
+    // Close to the most that fits, not a cap halved past it
+    expect(squeezed.maxPointsPerSeries).toBeGreaterThan(5000 * (10_000 / (await encodeGraphSnapshot(big)).length) * 0.5);
     const decoded = await decodeGraphSnapshot(squeezed.encoded);
     expect(decoded.series[0].points.length).toBeLessThanOrEqual(squeezed.maxPointsPerSeries!);
   });
 
-  it('keeps opened graphs in local storage, still compressed', () => {
-    saveGraph(snapshot, 'abc');
-    saveGraph({ ...snapshot, title: 'Run #13' }, 'def');
+  it('refuses, rather than return a link over the limit, when even a few points per line do not fit', async () => {
+    const many: GraphSnapshot = {
+      ...snapshot,
+      series: Array.from({ length: 200 }, (_, i) => ({
+        topic: `topic/${i}`,
+        index: 0,
+        points: Array.from({ length: 100 }, (_, j) => ({ x: j * 25, y: Math.sin(i * j) * j }))
+      }))
+    };
 
-    expect(loadSavedGraphs()).toEqual([
-      { title: 'Run #12', savedAt: snapshot.savedAt, encoded: 'abc' },
-      { title: 'Run #13', savedAt: snapshot.savedAt, encoded: 'def' }
-    ]);
+    await expect(encodeGraphSnapshotToFit(many, 1_000)).rejects.toThrow();
   });
 
-  it('does not store the same graph twice', () => {
-    saveGraph(snapshot, 'abc');
-    saveGraph(snapshot, 'abc');
+  describe('snapshotToGraphInfo', () => {
+    it("groups the lines by topic, each at its value's index", () => {
+      const graph = snapshotToGraphInfo({
+        ...snapshot,
+        series: [
+          { topic: 'VCU/IMU/Accel', index: 0, points: [{ x: 0, y: 0.1 }] },
+          { topic: 'BMS/Pack/SoC', index: 0, points: [{ x: 700, y: 87 }] },
+          { topic: 'VCU/IMU/Accel', index: 1, points: [{ x: 0, y: -0.2 }] }
+        ]
+      });
 
-    expect(loadSavedGraphs()).toHaveLength(1);
+      expect(graph).toEqual([
+        { label: 'VCU/IMU/Accel', data: [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]] },
+        { label: 'BMS/Pack/SoC', data: [[{ x: 700, y: 87 }]] }
+      ]);
+    });
+
+    it('leaves a gap for a line that was hidden, so the next keeps its index', () => {
+      const [graph] = snapshotToGraphInfo({
+        ...snapshot,
+        series: [{ topic: 'VCU/IMU/Accel', index: 1, points: [{ x: 0, y: -0.2 }] }]
+      });
+
+      expect(graph.data).toHaveLength(2);
+      expect(0 in graph.data).toBe(false);
+      expect(graph.data[1]).toEqual([{ x: 0, y: -0.2 }]);
+    });
+
+    it('keeps a topic name that has spaces whole', () => {
+      const [graph] = snapshotToGraphInfo({
+        ...snapshot,
+        series: [{ topic: 'Lap 2 speed', index: 0, points: [{ x: 0, y: 1 }] }]
+      });
+
+      expect(graph.label).toBe('Lap 2 speed');
+    });
   });
 });

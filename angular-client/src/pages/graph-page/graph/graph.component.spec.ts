@@ -3,10 +3,11 @@ import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
-import CustomGraphComponent from './graph.component';
+import CustomGraphComponent, { MAX_LINK_PAYLOAD } from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
-import { decodeGraphSnapshot, readGraphFragment } from 'src/utils/graph-link.utils';
+import { decodeGraphSnapshot, GraphSnapshot, readGraphFragment, snapshotToGraphInfo } from 'src/utils/graph-link.utils';
+import { ToastService } from 'src/ui/toast/toast.service';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -388,36 +389,139 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:graph');
   });
 
-  it('copies a link carrying the series shown, which decodes back to them', async () => {
-    const c = await render({
-      title: 'Run #12',
-      valuesSubject: [
-        topic('V', [
-          { x: 0, y: 1 },
-          { x: 25, y: 2 }
-        ]),
-        topic('I', [{ x: 0, y: 2 }])
-      ]
-    });
-    c.setDatasetVisibility(1, false);
-    c.update('none');
-    const writeText = vi.fn().mockResolvedValue(undefined);
-    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+  describe('Copy Link', () => {
+    /** A clipboard that keeps the text written, through a ClipboardItem holding its promised blob, as browsers do. */
+    function stubClipboard(): string[] {
+      const written: string[] = [];
+      vi.stubGlobal(
+        'ClipboardItem',
+        class {
+          constructor(readonly items: Record<string, Promise<Blob>>) {}
+        }
+      );
+      const write = async ([item]: { items: Record<string, Promise<Blob>> }[]) => {
+        written.push(await (await item.items['text/plain']).text());
+      };
+      vi.stubGlobal('navigator', { ...navigator, clipboard: { write } });
+      return written;
+    }
 
-    await fixture.componentInstance.copyLink();
+    const decodeLink = async (link: string): Promise<GraphSnapshot> =>
+      decodeGraphSnapshot(readGraphFragment(new URL(link).hash)!);
 
-    const link = new URL(writeText.mock.calls[0][0]);
-    const snapshot = await decodeGraphSnapshot(readGraphFragment(link.hash)!);
-    expect(snapshot.title).toBe('Run #12');
-    expect(snapshot.series).toEqual([
-      {
-        label: 'V 0',
-        points: [
-          { x: 0, y: 1 },
-          { x: 25, y: 2 }
+    const linkField = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[readonly]');
+
+    it('copies a link carrying the lines shown, which decodes back to them', async () => {
+      const c = await render({
+        title: 'Run #12',
+        valuesSubject: [
+          topic('V', [
+            { x: 0, y: 1 },
+            { x: 25, y: 2 }
+          ]),
+          topic('I', [{ x: 0, y: 2 }])
         ]
-      }
-    ]);
+      });
+      c.setDatasetVisibility(1, false);
+      c.update('none');
+      const written = stubClipboard();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      await fixture.componentInstance.copyLink();
+
+      const snapshot = await decodeLink(written[0]);
+      expect(snapshot.title).toBe('Run #12');
+      expect(snapshot.series).toEqual([
+        {
+          topic: 'V',
+          index: 0,
+          points: [
+            { x: 0, y: 1 },
+            { x: 25, y: 2 }
+          ]
+        }
+      ]);
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'success', summary: 'Link copied' }));
+    });
+
+    it("keeps a topic's line 1 as line 1 when its line 0 is hidden, through the link and back", async () => {
+      const c = await render({
+        valuesSubject: [
+          {
+            label: 'VCU/IMU/Accel',
+            updates: new BehaviorSubject<GraphData[][]>([[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]])
+          }
+        ]
+      });
+      c.setDatasetVisibility(0, false);
+      c.update('none');
+      const written = stubClipboard();
+
+      await fixture.componentInstance.copyLink();
+      const graph = snapshotToGraphInfo(await decodeLink(written[0]));
+      fixture.destroy();
+      const redrawn = await render({
+        valuesSubject: graph.map(({ label, data }) => ({ label, updates: new BehaviorSubject(data) }))
+      });
+
+      expect(redrawn.data.datasets.map((d) => [d.label, d.data])).toEqual([['VCU/IMU/Accel 1', [{ x: 0, y: -0.2 }]]]);
+    });
+
+    it('downsamples a graph too long for a link, and says how far', async () => {
+      // Irregular times and values, which compress poorly
+      const points = Array.from({ length: 20_000 }, (_, i) => ({ x: i * 25 + (i % 7), y: Math.sin(i) * i }));
+      await render({ valuesSubject: [topic('noise', points)] });
+      const written = stubClipboard();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      await fixture.componentInstance.copyLink();
+
+      const { hash } = new URL(written[0]);
+      expect(readGraphFragment(hash)!.length).toBeLessThanOrEqual(MAX_LINK_PAYLOAD);
+      const [line] = (await decodeLink(written[0])).series;
+      expect(toast).toHaveBeenCalledWith(
+        expect.objectContaining({ severity: 'success', detail: expect.stringMatching(/at most \d+ points per line/) })
+      );
+      const cap = Number(/at most (\d+)/.exec(toast.mock.calls[0][0].detail!)![1]);
+      expect(line.points.length).toBeLessThanOrEqual(cap);
+      expect(cap).toBeLessThan(points.length);
+    });
+
+    it('shows the link in a field, selected to copy by hand, where the page has no clipboard (plain HTTP)', async () => {
+      await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])] });
+      vi.stubGlobal('navigator', { ...navigator, clipboard: undefined });
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      await fixture.componentInstance.copyLink();
+      await settle();
+
+      const field = linkField()!;
+      expect((await decodeLink(field.value)).series).toEqual([{ topic: 'V', index: 0, points: [{ x: 0, y: 1 }] }]);
+      expect(document.activeElement).toBe(field);
+      expect([field.selectionStart, field.selectionEnd]).toEqual([0, field.value.length]);
+      expect(toast).not.toHaveBeenCalledWith(expect.objectContaining({ severity: 'success' }));
+
+      const buttons = (fixture.nativeElement as HTMLElement).querySelectorAll('button');
+      Array.from(buttons)
+        .find((button) => button.textContent?.trim() === 'Done')!
+        .click();
+      await settle();
+      expect(linkField()).toBeNull();
+    });
+
+    it('shows the link in a field when the browser refuses the clipboard', async () => {
+      await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])] });
+      stubClipboard();
+      vi.stubGlobal('navigator', {
+        ...navigator,
+        clipboard: { write: () => Promise.reject(new DOMException('denied', 'NotAllowedError')) }
+      });
+
+      await fixture.componentInstance.copyLink();
+      await settle();
+
+      expect(linkField()?.value).toContain('#graph=');
+    });
   });
 
   // The message overlays the chart box, after the canvas

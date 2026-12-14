@@ -11,7 +11,8 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
-import { encodeGraphSnapshot, GraphSnapshot, loadSavedGraphs } from 'src/utils/graph-link.utils';
+import { encodeGraphSnapshot, GraphSnapshot } from 'src/utils/graph-link.utils';
+import { SavedGraphService } from 'src/services/saved-graph.service';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
@@ -27,6 +28,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
   let dataTypesData: BehaviorSubject<DataType[] | null>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let fragment: BehaviorSubject<string | null>;
   let viewport: ReturnType<typeof fakeViewport>;
 
   beforeEach(async () => {
@@ -57,8 +59,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     };
 
     queryParamMap = new BehaviorSubject<ParamMap>(convertToParamMap({}));
+    fragment = new BehaviorSubject<string | null>(null);
     const routeMock = {
       queryParamMap: queryParamMap.asObservable(),
+      fragment: fragment.asObservable(),
       snapshot: {
         get queryParamMap() {
           return queryParamMap.value;
@@ -153,24 +157,27 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       title: 'Run #12',
       savedAt: 1765700000000,
       series: [
-        { label: 'VCU/IMU/Accelerometer 0', points: [{ x: 0, y: 0.1 }] },
-        { label: 'VCU/IMU/Accelerometer 1', points: [{ x: 0, y: -0.2 }] },
-        { label: 'BMS/Pack/SoC 0', points: [{ x: 700, y: 87 }] }
+        { topic: 'VCU/IMU/Accelerometer', index: 0, points: [{ x: 0, y: 0.1 }] },
+        { topic: 'VCU/IMU/Accelerometer', index: 1, points: [{ x: 0, y: -0.2 }] },
+        { topic: 'BMS/Pack/SoC', index: 0, points: [{ x: 700, y: 87 }] }
       ]
     };
-
-    afterEach(() => {
-      localStorage.clear();
-      history.replaceState(null, '', '/');
+    const savedGraphs = () => TestBed.inject(SavedGraphService).list();
+    const clearedFragment = expect.objectContaining({
+      fragment: undefined,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true
     });
+
+    afterEach(() => localStorage.clear());
 
     /** Opens the page from a graph link, with no data types: the database was wiped. */
     async function openLink(encoded: string) {
-      history.replaceState(null, '', `/graph#graph=${encoded}`);
+      fragment.next(`graph=${encoded}`);
       fixture = TestBed.createComponent(GraphPageComponent);
       fixture.detectChanges();
       dataTypesData.next([]);
-      await vi.waitFor(() => expect(location.hash).toBe(''));
+      await vi.waitFor(() => expect(routerNavigate).toHaveBeenCalledWith([], clearedFragment));
       await fixture.whenStable();
     }
 
@@ -186,7 +193,18 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       ]);
       expect(page.realTime).toBe(false);
       expect(page.rightHeader).toBe('Saved: Run #12');
-      expect(loadSavedGraphs()).toEqual([{ title: 'Run #12', savedAt: snapshot.savedAt, encoded }]);
+      expect(savedGraphs()).toEqual([{ title: 'Run #12', savedAt: snapshot.savedAt, encoded }]);
+    });
+
+    it('opens a link pasted into a tab already on the page, where only the fragment changes', async () => {
+      mountAndLoadDataTypes();
+      await fixture.whenStable();
+      expect(routerNavigate).not.toHaveBeenCalledWith([], clearedFragment);
+
+      fragment.next(`graph=${await encodeGraphSnapshot(snapshot)}`);
+
+      await vi.waitFor(() => expect(fixture.componentInstance.rightHeader).toBe('Saved: Run #12'));
+      expect(routerNavigate).toHaveBeenCalledWith([], clearedFragment);
     });
 
     it('still redraws the graph when local storage is full, and warns that it was not kept', async () => {
@@ -207,7 +225,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await openLink('not-a-graph');
 
       await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
-      expect(loadSavedGraphs()).toEqual([]);
+      expect(savedGraphs()).toEqual([]);
     });
   });
 
@@ -342,6 +360,7 @@ describe('GraphPageComponent — mobile nav toggle', () => {
     };
     const routeMock = {
       queryParamMap: new BehaviorSubject<ParamMap>(convertToParamMap({})).asObservable(),
+      fragment: new BehaviorSubject<string | null>(null).asObservable(),
       snapshot: { queryParamMap: convertToParamMap({}) }
     };
 

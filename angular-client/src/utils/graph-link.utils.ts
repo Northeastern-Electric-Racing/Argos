@@ -1,26 +1,38 @@
 import type { GraphData, GraphInfo } from './types.utils';
 
-/** A graph's series as drawn, enough to redraw it with no database behind it. */
+/** One line of a graph: one of a topic's values over time, as drawn. */
+export interface GraphLine {
+  topic: string;
+  /** Which of the topic's values the line plots: 0 for a single-value DataType. */
+  index: number;
+  points: GraphData[];
+}
+
+/** A graph's lines as drawn, enough to redraw it with no database behind it. */
 export interface GraphSnapshot {
   title: string;
   savedAt: number;
-  /** Labelled as the graph labels them: the topic, a space, the value's index. */
-  series: { label: string; points: GraphData[] }[];
+  series: GraphLine[];
 }
 
 /**
- * The wire format, version 1: one [label, first time, time deltas, values] per series. Deltas keep repeated sample
- * periods (25, 25, 25...) as the same few bytes, which is what deflate compresses well.
+ * The wire format, version 1: one [topic, value index, first time, time deltas, values] per line. Deltas keep repeated
+ * sample periods (25, 25, 25...) as the same few bytes, which is what deflate compresses well.
  */
 interface WireSnapshot {
   v: 1;
   title: string;
   savedAt: number;
-  series: [label: string, start: number, deltas: number[], values: number[]][];
+  series: WireLine[];
 }
 
+type WireLine = [topic: string, index: number, start: number, deltas: number[], values: number[]];
+
 const FRAGMENT_KEY = 'graph=';
-const STORAGE_KEY = 'argos.savedGraphs';
+/** More values than any DataType carries; a larger index in a link would make a huge sparse array. */
+const MAX_LINE_INDEX = 255;
+/** downsample keeps a line's ends and one stretch's extremes however low the cap. */
+const MIN_POINTS_PER_SERIES = 4;
 
 /** Compresses a snapshot into URL-safe base64 (deflate, base64url, no padding). */
 export async function encodeGraphSnapshot(snapshot: GraphSnapshot): Promise<string> {
@@ -28,35 +40,63 @@ export async function encodeGraphSnapshot(snapshot: GraphSnapshot): Promise<stri
     v: 1,
     title: snapshot.title,
     savedAt: snapshot.savedAt,
-    series: snapshot.series.map(({ label, points }) => [
-      label,
+    series: snapshot.series.map(({ topic, index, points }) => [
+      topic,
+      index,
       points[0]?.x ?? 0,
       points.slice(1).map((point, i) => point.x - points[i].x),
       points.map((point) => point.y)
     ])
   };
-  const bytes = await pipe(new TextEncoder().encode(JSON.stringify(wire)), new CompressionStream('deflate-raw'));
-  return toBase64Url(bytes);
+  // A Response's body rather than a Blob's stream(), which jsdom lacks
+  const compressed = new Response(JSON.stringify(wire)).body!.pipeThrough(new CompressionStream('deflate-raw'));
+  return toBase64Url(new Uint8Array(await new Response(compressed).arrayBuffer()));
 }
 
 /** Reverses encodeGraphSnapshot; throws on anything that isn't a version-1 snapshot. */
 export async function decodeGraphSnapshot(encoded: string): Promise<GraphSnapshot> {
-  const bytes = await pipe(fromBase64Url(encoded), new DecompressionStream('deflate-raw'));
-  const wire = JSON.parse(new TextDecoder().decode(bytes)) as WireSnapshot;
-  if (wire?.v !== 1 || !Array.isArray(wire.series)) throw new Error('Not an Argos graph link');
+  const json = new Response(fromBase64Url(encoded)).body!.pipeThrough(new DecompressionStream('deflate-raw'));
+  const wire: unknown = await new Response(json).json();
+  if (!isWireSnapshot(wire)) throw new Error('Not an Argos graph link');
   return {
     title: wire.title,
     savedAt: wire.savedAt,
-    series: wire.series.map(([label, start, deltas, values]) => {
+    series: wire.series.map(([topic, index, start, deltas, values]) => {
       let x = start;
-      return { label, points: values.map((y, i) => ({ x: (x += i === 0 ? 0 : deltas[i - 1]), y })) };
+      return { topic, index, points: values.map((y, i) => ({ x: (x += i === 0 ? 0 : deltas[i - 1]), y })) };
     })
   };
 }
 
+function isWireSnapshot(value: unknown): value is WireSnapshot {
+  if (typeof value !== 'object' || value === null) return false;
+  const { v, title, savedAt, series } = value as Record<string, unknown>;
+  return (
+    v === 1 && typeof title === 'string' && Number.isFinite(savedAt) && Array.isArray(series) && series.every(isWireLine)
+  );
+}
+
+function isWireLine(value: unknown): value is WireLine {
+  if (!Array.isArray(value) || value.length !== 5) return false;
+  const [topic, index, start, deltas, values] = value;
+  return (
+    typeof topic === 'string' &&
+    Number.isInteger(index) &&
+    index >= 0 &&
+    index <= MAX_LINE_INDEX &&
+    Number.isFinite(start) &&
+    isNumbers(deltas) &&
+    isNumbers(values) &&
+    deltas.length === Math.max(values.length - 1, 0)
+  );
+}
+
+const isNumbers = (value: unknown): value is number[] => Array.isArray(value) && value.every(Number.isFinite);
+
 /**
- * Encodes at full resolution if that fits in maxLength characters, else downsamples every series to the most points
- * that fit. maxPointsPerSeries is undefined at full resolution.
+ * Encodes at full resolution if that fits in maxLength characters, else downsamples every line to a cap estimated
+ * from how far over it is, lowered 10% at a time until it fits. maxPointsPerSeries is undefined at full resolution.
+ * Throws if even a few points per line don't fit (too many lines).
  */
 export async function encodeGraphSnapshotToFit(
   snapshot: GraphSnapshot,
@@ -65,24 +105,20 @@ export async function encodeGraphSnapshotToFit(
   const full = await encodeGraphSnapshot(snapshot);
   if (full.length <= maxLength) return { encoded: full };
 
-  const at = (cap: number) =>
-    encodeGraphSnapshot({ ...snapshot, series: snapshot.series.map((s) => ({ ...s, points: downsample(s.points, cap) })) });
-  // Halve until it fits, then search between the fitting cap and the one before it
-  let high = Math.max(...snapshot.series.map((s) => s.points.length));
-  let low = Math.floor(high / 2);
-  let best = await at(low);
-  while (best.length > maxLength && low > 4) {
-    high = low;
-    low = Math.floor(low / 2);
-    best = await at(low);
+  const points = Math.max(...snapshot.series.map((s) => s.points.length));
+  // Compressed size grows about linearly with the points kept; 0.9 leaves room for the estimate being off
+  let cap = Math.floor(((points * maxLength) / full.length) * 0.9);
+  for (;;) {
+    cap = Math.max(cap, MIN_POINTS_PER_SERIES);
+    const capped = cap;
+    const encoded = await encodeGraphSnapshot({
+      ...snapshot,
+      series: snapshot.series.map((s) => ({ ...s, points: downsample(s.points, capped) }))
+    });
+    if (encoded.length <= maxLength) return { encoded, maxPointsPerSeries: cap };
+    if (cap === MIN_POINTS_PER_SERIES) throw new Error('Too many lines to fit in a link');
+    cap = Math.floor(cap * 0.9);
   }
-  while (high - low > Math.max(8, low / 20)) {
-    const mid = Math.floor((low + high) / 2);
-    const encoded = await at(mid);
-    if (encoded.length <= maxLength) [low, best] = [mid, encoded];
-    else high = mid;
-  }
-  return { encoded: best, maxPointsPerSeries: low };
 }
 
 /**
@@ -110,14 +146,15 @@ export function downsample(points: GraphData[], maxPoints: number): GraphData[] 
   return kept;
 }
 
-/** A snapshot's series back as the graph takes them: one entry per topic, with its values' lines in index order. */
+/**
+ * A snapshot's lines back as the graph takes them: one entry per topic, with its values' lines at their indexes. A
+ * line hidden when the link was copied leaves a gap, so the lines after it keep their labels.
+ */
 export function snapshotToGraphInfo(snapshot: GraphSnapshot): GraphInfo[] {
   const topics = new Map<string, GraphData[][]>();
-  for (const { label, points } of snapshot.series) {
-    const split = label.lastIndexOf(' ');
-    const topic = label.slice(0, split);
+  for (const { topic, index, points } of snapshot.series) {
     const lines = topics.get(topic) ?? [];
-    lines[Number(label.slice(split + 1))] = points;
+    lines[index] = points;
     topics.set(topic, lines);
   }
   return Array.from(topics, ([label, data]) => ({ label, data }));
@@ -129,50 +166,10 @@ export function buildGraphLink(pageUrl: string, encoded: string): string {
   return `${url.origin}${url.pathname}#${FRAGMENT_KEY}${encoded}`;
 }
 
-/** The payload of a graph link's fragment (location.hash), or undefined if it isn't one. */
+/** The payload of a graph link's fragment (with or without its #), or undefined if it isn't one. */
 export function readGraphFragment(hash: string): string | undefined {
   const fragment = hash.replace(/^#/, '');
   return fragment.startsWith(FRAGMENT_KEY) ? fragment.slice(FRAGMENT_KEY.length) : undefined;
-}
-
-/** A graph kept in local storage: its link's payload, still compressed, so a long Run takes kilobytes, not megabytes. */
-export interface SavedGraph {
-  title: string;
-  savedAt: number;
-  encoded: string;
-}
-
-/**
- * Keeps a graph in local storage, so it stays after its link is closed; a graph already kept isn't added again.
- * Throws if local storage is full.
- */
-export function saveGraph(snapshot: GraphSnapshot, encoded: string): void {
-  const saved = loadSavedGraphs();
-  if (saved.some((graph) => graph.title === snapshot.title && graph.savedAt === snapshot.savedAt)) return;
-  const graph: SavedGraph = { title: snapshot.title, savedAt: snapshot.savedAt, encoded };
-  localStorage.setItem(STORAGE_KEY, JSON.stringify([...saved, graph]));
-}
-
-export function loadSavedGraphs(): SavedGraph[] {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
-    return Array.isArray(saved) ? saved : [];
-  } catch {
-    return [];
-  }
-}
-
-async function pipe(
-  bytes: Uint8Array<ArrayBuffer>,
-  transform: CompressionStream | DecompressionStream
-): Promise<Uint8Array> {
-  const source = new ReadableStream<BufferSource>({
-    start(controller) {
-      controller.enqueue(bytes);
-      controller.close();
-    }
-  });
-  return new Uint8Array(await new Response(source.pipeThrough(transform)).arrayBuffer());
 }
 
 function toBase64Url(bytes: Uint8Array): string {

@@ -11,6 +11,14 @@
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
     <argos-button label="Copy Link" size="sm" variant="tonal" [onClick]="copyLink" [disabled]="!hasData()" />
   </div>
+  @if (linkToCopy(); as link) {
+    <!-- Where the clipboard failed (plain HTTP has none): the link, selected, to copy by hand -->
+    <div class="flex flex-none items-center gap-1.5 pb-1">
+      <label uiLabel for="graph-link-to-copy">Link</label>
+      <input #linkField uiInput="sm" id="graph-link-to-copy" class="min-w-0 flex-auto" readonly [value]="link" />
+      <argos-button label="Done" size="sm" variant="tonal" [onClick]="closeLinkField" />
+    </div>
+  }
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
     <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items -->
