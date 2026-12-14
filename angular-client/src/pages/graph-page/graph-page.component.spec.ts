@@ -11,6 +11,7 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
+import { encodeGraphSnapshot, GraphSnapshot, loadSavedGraphs } from 'src/utils/graph-link.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
@@ -145,6 +146,69 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     expect(topicService.getSelectedDataTypes().value).toEqual([]);
     const lastNav = routerNavigate.mock.lastCall!;
     expect(lastNav[1].queryParams.topics).toBeNull();
+  });
+
+  describe('graph link', () => {
+    const snapshot: GraphSnapshot = {
+      title: 'Run #12',
+      savedAt: 1765700000000,
+      series: [
+        { label: 'VCU/IMU/Accelerometer 0', points: [{ x: 0, y: 0.1 }] },
+        { label: 'VCU/IMU/Accelerometer 1', points: [{ x: 0, y: -0.2 }] },
+        { label: 'BMS/Pack/SoC 0', points: [{ x: 700, y: 87 }] }
+      ]
+    };
+
+    afterEach(() => {
+      localStorage.clear();
+      history.replaceState(null, '', '/');
+    });
+
+    /** Opens the page from a graph link, with no data types: the database was wiped. */
+    async function openLink(encoded: string) {
+      history.replaceState(null, '', `/graph#graph=${encoded}`);
+      fixture = TestBed.createComponent(GraphPageComponent);
+      fixture.detectChanges();
+      dataTypesData.next([]);
+      await vi.waitFor(() => expect(location.hash).toBe(''));
+      await fixture.whenStable();
+    }
+
+    it('redraws the linked graph and keeps it in local storage, with the database wiped', async () => {
+      const encoded = await encodeGraphSnapshot(snapshot);
+      await openLink(encoded);
+
+      const page = fixture.componentInstance;
+      await vi.waitFor(() => expect(page.selectedDataTypeValuesSubject).toHaveLength(2));
+      expect(page.selectedDataTypeValuesSubject.map(({ label, updates }) => [label, updates.value])).toEqual([
+        ['VCU/IMU/Accelerometer', [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]]],
+        ['BMS/Pack/SoC', [[{ x: 700, y: 87 }]]]
+      ]);
+      expect(page.realTime).toBe(false);
+      expect(page.rightHeader).toBe('Saved: Run #12');
+      expect(loadSavedGraphs()).toEqual([{ title: 'Run #12', savedAt: snapshot.savedAt, encoded }]);
+    });
+
+    it('still redraws the graph when local storage is full, and warns that it was not kept', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      vi.spyOn(window.Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError');
+      });
+
+      await openLink(await encodeGraphSnapshot(snapshot));
+
+      await vi.waitFor(() => expect(fixture.componentInstance.selectedDataTypeValuesSubject).toHaveLength(2));
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'warn' }));
+    });
+
+    it('says so when the link is broken', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      await openLink('not-a-graph');
+
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
+      expect(loadSavedGraphs()).toEqual([]);
+    });
   });
 
   describe('range input', () => {

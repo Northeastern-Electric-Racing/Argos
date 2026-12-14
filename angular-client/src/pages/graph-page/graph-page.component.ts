@@ -36,6 +36,13 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import {
+  decodeGraphSnapshot,
+  GraphSnapshot,
+  readGraphFragment,
+  saveGraph,
+  snapshotToGraphInfo
+} from 'src/utils/graph-link.utils';
 
 @Component({
   selector: 'graph-page',
@@ -105,6 +112,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  /** The graph opened from a link, shown until a run, a range or real time is picked. */
+  savedGraph?: GraphSnapshot;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -241,6 +250,46 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
+    this.openGraphLink();
+  }
+
+  /** Shows the graph a link carries in its fragment, keeps it in local storage, and takes the payload off the URL. */
+  private async openGraphLink() {
+    const encoded = readGraphFragment(location.hash);
+    if (encoded === undefined) return;
+    history.replaceState(history.state, '', location.pathname + location.search);
+    let snapshot: GraphSnapshot;
+    try {
+      snapshot = await decodeGraphSnapshot(encoded);
+    } catch {
+      this.toastService.add({ severity: 'error', summary: 'Error', detail: 'This graph link is broken or incomplete.' });
+      return;
+    }
+    this.showSavedGraph(snapshot);
+    try {
+      saveGraph(snapshot, encoded);
+    } catch {
+      this.toastService.add({
+        severity: 'warn',
+        summary: 'Not kept',
+        detail: "Local storage is full; this graph wasn't saved."
+      });
+    }
+  }
+
+  private showSavedGraph(snapshot: GraphSnapshot) {
+    this.clearDataType();
+    this.isPaused = false;
+    this.run = undefined;
+    this.realTime = false;
+    this.clearHistoricalRangeState();
+    this.savedGraph = snapshot;
+    this.rightHeader = `Saved: ${snapshot.title || 'graph'}`;
+    this.selectedDataTypeValuesSubject = snapshotToGraphInfo(snapshot).map(({ label, data }) => ({
+      label,
+      updates: new BehaviorSubject(data)
+    }));
+    this.cdr.detectChanges();
   }
 
   // All memory in use should be discarded here.
@@ -298,6 +347,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -318,6 +368,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -376,6 +427,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   onSetRealtime = () => {
     // Clear existing state first
     this.clearDataType();
+    this.savedGraph = undefined;
 
     this.run = undefined;
     this.realTime = true;
@@ -561,6 +613,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
+    // A saved graph's data is all in its link; picking topics doesn't query for more
+    if (this.savedGraph) return;
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 

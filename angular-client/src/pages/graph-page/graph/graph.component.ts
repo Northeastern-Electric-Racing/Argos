@@ -29,6 +29,8 @@ import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
+import { buildGraphLink, encodeGraphSnapshotToFit } from 'src/utils/graph-link.utils';
+import { ToastService } from 'src/ui/toast/toast.service';
 import {
   buildBaseOptions,
   buildCsv,
@@ -41,6 +43,12 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+
+/**
+ * The longest graph link copied, in characters. Slack truncates a message at 40,000; this leaves room for the rest of
+ * the URL and a line of text.
+ */
+export const MAX_LINK_PAYLOAD = 32_000;
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -72,6 +80,7 @@ function download(href: string, extension: string): void {
 })
 export default class CustomGraphComponent implements OnDestroy {
   private destroyRef = inject(DestroyRef);
+  private toastService = inject(ToastService);
   /** Emits when the topics change, ending the subscriptions made for the previous ones. */
   private valuesChange$ = new Subject<void>();
   private chartDirective = viewChild<BaseChartDirective<'line', GraphData[]>>(BaseChartDirective);
@@ -88,6 +97,8 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** What a copied link calls the graph, such as the Run it shows. */
+  title = input<string>('');
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -300,16 +311,39 @@ export default class CustomGraphComponent implements OnDestroy {
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
   saveCsv = () => {
-    const { chart } = this;
-    // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
-    const shown = new Map(
-      Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
-    );
-    const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
+    const url = URL.createObjectURL(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }));
     download(url, 'csv');
     // Released once the click has handed the file to the browser's download
     setTimeout(() => URL.revokeObjectURL(url));
   };
+
+  /**
+   * Copies a link that carries the series shown, so it redraws with no database behind it. Downsampled, keeping each
+   * stretch's extremes, when full resolution would make the link too long to paste.
+   */
+  copyLink = async () => {
+    const series = Array.from(this.shownSeries(), ([label, points]) => ({ label, points }));
+    const { encoded, maxPointsPerSeries } = await encodeGraphSnapshotToFit(
+      { title: this.title(), savedAt: Date.now(), series },
+      MAX_LINK_PAYLOAD
+    );
+    await navigator.clipboard.writeText(buildGraphLink(location.href, encoded));
+    const size = `${encoded.length.toLocaleString()} characters`;
+    this.toastService.add({
+      severity: 'success',
+      summary: 'Link copied',
+      detail: maxPointsPerSeries === undefined ? size : `${size}, at most ${maxPointsPerSeries} points per line`
+    });
+  };
+
+  /** The series shown, leaving out those hidden from the legend. */
+  private shownSeries(): Map<string, GraphData[]> {
+    const { chart } = this;
+    // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
+    return new Map(
+      Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
+    );
+  }
 
   /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
   savePng = () => {

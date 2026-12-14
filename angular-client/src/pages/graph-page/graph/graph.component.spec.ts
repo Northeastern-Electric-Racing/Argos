@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { decodeGraphSnapshot, readGraphFragment } from 'src/utils/graph-link.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -385,6 +386,38 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect((await blobs[0].text()).split('\r\n')[0]).toBe('time,V,T');
     await new Promise((resolve) => setTimeout(resolve));
     expect(URL.revokeObjectURL).toHaveBeenCalledWith('blob:graph');
+  });
+
+  it('copies a link carrying the series shown, which decodes back to them', async () => {
+    const c = await render({
+      title: 'Run #12',
+      valuesSubject: [
+        topic('V', [
+          { x: 0, y: 1 },
+          { x: 25, y: 2 }
+        ]),
+        topic('I', [{ x: 0, y: 2 }])
+      ]
+    });
+    c.setDatasetVisibility(1, false);
+    c.update('none');
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } });
+
+    await fixture.componentInstance.copyLink();
+
+    const link = new URL(writeText.mock.calls[0][0]);
+    const snapshot = await decodeGraphSnapshot(readGraphFragment(link.hash)!);
+    expect(snapshot.title).toBe('Run #12');
+    expect(snapshot.series).toEqual([
+      {
+        label: 'V 0',
+        points: [
+          { x: 0, y: 1 },
+          { x: 25, y: 2 }
+        ]
+      }
+    ]);
   });
 
   // The message overlays the chart box, after the canvas
