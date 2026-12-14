@@ -28,6 +28,7 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { readSavedGraph, SavedGraph } from './graph/graph-image.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -41,7 +42,13 @@ import { FormsModule, NgModel } from '@angular/forms';
   selector: 'graph-page',
   templateUrl: './graph-page.component.html',
   // 60px is the app nav bar.
-  host: { class: 'block h-[calc(100vh-60px)]' },
+  // A saved graph PNG pasted anywhere, or dropped on the page, reopens it (openImage)
+  host: {
+    class: 'block h-[calc(100vh-60px)]',
+    '(document:paste)': 'openImage($event, $event.clipboardData?.files)',
+    '(dragover)': '$event.preventDefault()',
+    '(drop)': 'openImage($event, $event.dataTransfer?.files)'
+  },
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [
     LoadingPageComponent,
@@ -112,6 +119,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   customLastXMinutes = signal<number | undefined>(undefined);
   customDateRange = signal<{ startMs: number; endMs: number } | undefined>(undefined);
   showMultiYaxis = false;
+  /** The x window a reopened saved graph was saved with; undefined for any other graph. */
+  savedView?: { min: number; max: number };
   toggleMultiYaxis = () => {
     this.showMultiYaxis = !this.showMultiYaxis;
   };
@@ -372,6 +381,54 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     return `${startStr} → ${endStr}`;
   }
 
+  /** Reopens the graph saved in a pasted or dropped PNG (see CustomGraphComponent.savePng). */
+  protected async openImage(event: Event, files?: FileList | null) {
+    const image = Array.from(files ?? []).find((file) => file.type.startsWith('image/'));
+    // Leaves other pastes alone, such as text into a field
+    if (!image) return;
+    event.preventDefault();
+    const saved = await readSavedGraph(new Uint8Array(await image.arrayBuffer()));
+    if (saved) {
+      this.openSavedGraph(saved);
+      // Changed after the event's own change detection, once the file was read
+      this.cdr.markForCheck();
+    } else {
+      this.toastService.add({
+        severity: 'error',
+        summary: 'No graph in this image',
+        detail: 'Only a PNG saved from an Argos graph can be reopened, and only if it was not re-encoded when shared.'
+      });
+    }
+  }
+
+  private openSavedGraph(saved: SavedGraph) {
+    this.clearDataType();
+    this.run = undefined;
+    this.realTime = false;
+    this.isPaused = false;
+    this.clearHistoricalRangeState();
+    this.showMultiYaxis = saved.multipleYAxes;
+    this.yAxisMin = saved.yMin;
+    this.yAxisMax = saved.yMax;
+    this.graphConfig = { ...this.graphConfig, yMin: saved.yMin, yMax: saved.yMax };
+    this.savedView = saved.view;
+    this.rightHeader = saved.title.startsWith('Saved: ') ? saved.title : 'Saved: ' + saved.title;
+
+    // Series are labelled "<topic> <value index>" (CustomGraphComponent.graphInfoCallback); regroup them by topic
+    const topics = new Map<string, GraphData[][]>();
+    for (const { label, points } of saved.series) {
+      const [, topic, index] = /^(.*) (\d+)$/.exec(label) ?? [label, label, '0'];
+      const values = topics.get(topic) ?? [];
+      values[+index] = points;
+      topics.set(topic, values);
+    }
+    this.selectedDataTypeValuesSubject = Array.from(topics, ([label, values]) => ({
+      label,
+      // A value hidden from the legend when saved is not in the image
+      updates: new BehaviorSubject<GraphData[][]>(Array.from(values, (points) => points ?? []))
+    }));
+  }
+
   // get real time ready
   onSetRealtime = () => {
     // Clear existing state first
@@ -598,6 +655,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.selectedDataTypeValuesIsLoading = false;
     this.selectedDataTypeValuesIsError = false;
     this.selectedDataTypeValuesError = undefined;
+    this.savedView = undefined;
     this.clearGraph++;
   };
 }

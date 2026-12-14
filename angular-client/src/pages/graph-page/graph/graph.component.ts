@@ -41,6 +41,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { embedSavedGraph } from './graph-image.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -88,6 +89,10 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** The page's heading, saved with a PNG so the reopened graph can show where it came from. */
+  title = input<string>('');
+  /** The x window to show in historical mode in place of all data (a reopened saved graph's), until zoomed. */
+  view = input<{ min: number; max: number } | undefined>(undefined);
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -217,8 +222,9 @@ export default class CustomGraphComponent implements OnDestroy {
       const max = Math.max(...series.map((points) => points.at(-1)!.x));
       const min = Math.min(...series.map((points) => points[0].x));
       const range = Math.max(this.liveRangeMs() ?? max - min, MIN_X_RANGE_MS);
-      x.min = hasData ? max - range : undefined;
-      x.max = hasData ? max : undefined;
+      const view = this.realTime() ? undefined : this.view();
+      x.min = hasData ? view?.min ?? max - range : undefined;
+      x.max = hasData ? view?.max ?? max : undefined;
     }
 
     chart.update('none');
@@ -298,21 +304,28 @@ export default class CustomGraphComponent implements OnDestroy {
     this.chart?.zoom({ x: factor }, 'none');
   }
 
-  /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
-  saveCsv = () => {
+  /** The series shown (not hidden from the legend), at full resolution, not the decimated points drawn. */
+  private shownSeries(): Map<string, GraphData[]> {
     const { chart } = this;
     // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
-    const shown = new Map(
+    return new Map(
       Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
     );
-    const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
+  }
+
+  /** Downloads the series shown as CSV. */
+  saveCsv = () => {
+    const url = URL.createObjectURL(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }));
     download(url, 'csv');
     // Released once the click has handed the file to the browser's download
     setTimeout(() => URL.revokeObjectURL(url));
   };
 
-  /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
-  savePng = () => {
+  /**
+   * Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). The PNG also
+   * carries the series shown and the view (embedSavedGraph), so dropping it back on the graph page reopens it.
+   */
+  savePng = async () => {
     const { chart } = this;
     if (!chart) return;
     const image = document.createElement('canvas');
@@ -322,7 +335,19 @@ export default class CustomGraphComponent implements OnDestroy {
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
     context.drawImage(chart.canvas, 0, 0);
-    download(image.toDataURL('image/png'), 'png');
+    const png = Uint8Array.from(atob(image.toDataURL('image/png').split(',')[1]), (c) => c.charCodeAt(0));
+    const { yMin, yMax } = this.graphConfig();
+    const saved = await embedSavedGraph(png, {
+      title: this.title(),
+      multipleYAxes: this.showMultipleYAxes(),
+      yMin,
+      yMax,
+      view: { min: chart.scales['x'].min, max: chart.scales['x'].max },
+      series: Array.from(this.shownSeries(), ([label, points]) => ({ label, points }))
+    });
+    const url = URL.createObjectURL(new Blob([saved as BlobPart], { type: 'image/png' }));
+    download(url, 'png');
+    setTimeout(() => URL.revokeObjectURL(url));
   };
 
   resetRange() {

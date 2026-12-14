@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { readSavedGraph } from './graph-image.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -348,16 +349,72 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(c.scales['x'].max - c.scales['x'].min).toBe(40_000);
   });
 
-  it('saves the chart as a PNG from the toolbar', async () => {
-    await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])] });
+  it('saves the chart as a PNG that carries the series shown and the view, for reopening', async () => {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 1000, y: 1 },
+          { x: 3000, y: 2 }
+        ]),
+        topic('I', [{ x: 2000, y: 5 }])
+      ],
+      title: 'Run #12',
+      showMultipleYAxes: true,
+      graphConfig: { ...BASE_CONFIG, yMax: 450 }
+    });
+    c.setDatasetVisibility(1, false);
+    c.update('none');
+    // A real (1 x 1) PNG in place of the canvas mock's placeholder data URL
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue(
+      'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='
+    );
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = (blob: Blob) => (blobs.push(blob), 'blob:graph');
+        static override revokeObjectURL = vi.fn();
+      }
+    );
     const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
 
-    toolbarButton('Save PNG').click();
+    await fixture.componentInstance.savePng();
 
     expect(download).toHaveBeenCalledTimes(1);
     const saved = download.mock.contexts.at(-1) as unknown as HTMLAnchorElement;
     expect(saved.download).toMatch(/\.png$/);
-    expect(saved.href).toMatch(/^data:image\/png/);
+    expect(blobs[0].type).toBe('image/png');
+    expect(await readSavedGraph(new Uint8Array(await blobs[0].arrayBuffer()))).toEqual({
+      title: 'Run #12',
+      multipleYAxes: true,
+      yMin: null,
+      yMax: 450,
+      view: { min: 1000, max: 3000 },
+      series: [
+        {
+          label: 'V 0',
+          points: [
+            { x: 1000, y: 1 },
+            { x: 3000, y: 2 }
+          ]
+        }
+      ]
+    });
+  });
+
+  it('opens on the given view in historical mode, and zooms from there', async () => {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 1000, y: 1 },
+          { x: 9000, y: 2 }
+        ])
+      ],
+      view: { min: 2000, max: 5000 }
+    });
+
+    expect(c.scales['x'].min).toBe(2000);
+    expect(c.scales['x'].max).toBe(5000);
   });
 
   it('downloads the series shown as CSV from the toolbar, leaving out those hidden from the legend', async () => {

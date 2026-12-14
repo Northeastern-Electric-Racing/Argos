@@ -12,6 +12,7 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import { embedSavedGraph, SavedGraph } from './graph/graph-image.utils';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -192,6 +193,94 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('saved graph images', () => {
+    const PNG = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0)
+    );
+    const SAVED: SavedGraph = {
+      title: 'Run #12',
+      multipleYAxes: true,
+      yMin: 0,
+      yMax: 450,
+      view: { min: 1000, max: 2000 },
+      series: [
+        { label: 'BMS/Pack/Voltage 0', points: [{ x: 1000, y: 400 }] },
+        { label: 'BMS/Pack/Voltage 1', points: [{ x: 1500, y: 3.9 }] },
+        { label: 'MPU/State/Speed 0', points: [{ x: 1200, y: 30 }] }
+      ]
+    };
+    const pngFile = async (graph?: SavedGraph) =>
+      new File([(graph ? await embedSavedGraph(PNG, graph) : PNG) as BlobPart], 'graph.png', { type: 'image/png' });
+    /** Fires the event with these files on it, as a paste's clipboardData or a drop's dataTransfer. */
+    async function fire(type: 'paste' | 'drop', target: EventTarget, files: File[]) {
+      const event = new Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(event, type === 'paste' ? 'clipboardData' : 'dataTransfer', { value: { files } });
+      target.dispatchEvent(event);
+      // Reading the file is async
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      fixture.detectChanges();
+      return event;
+    }
+    const shownTopics = () =>
+      fixture.componentInstance.selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+
+    it('reopens a pasted saved graph as it was saved', async () => {
+      await mountLoaded();
+
+      await fire('paste', document, [await pngFile(SAVED)]);
+
+      const page = fixture.componentInstance;
+      expect(shownTopics()).toEqual([
+        { label: 'BMS/Pack/Voltage', data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
+        { label: 'MPU/State/Speed', data: [[{ x: 1200, y: 30 }]] }
+      ]);
+      expect(page.realTime).toBe(false);
+      expect(page.rightHeader).toBe('Saved: Run #12');
+      expect(page.showMultiYaxis).toBe(true);
+      expect(page.graphConfig).toEqual(expect.objectContaining({ yMin: 0, yMax: 450 }));
+      expect(page.savedView).toEqual({ min: 1000, max: 2000 });
+    });
+
+    it('reopens a saved graph dropped on the page, instead of the browser opening the file', async () => {
+      await mountLoaded();
+
+      const drop = await fire('drop', fixture.nativeElement, [await pngFile(SAVED)]);
+
+      expect(drop.defaultPrevented).toBe(true);
+      expect(shownTopics().map((t) => t.label)).toEqual(['BMS/Pack/Voltage', 'MPU/State/Speed']);
+    });
+
+    it('says so when the image has no graph in it, and leaves the graph alone', async () => {
+      await mountLoaded();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      await fire('paste', document, [await pngFile()]);
+
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', summary: 'No graph in this image' }));
+      expect(fixture.componentInstance.realTime).toBe(true);
+    });
+
+    it('ignores a paste without an image, such as text into a field', async () => {
+      await mountLoaded();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      const paste = await fire('paste', document, []);
+
+      expect(paste.defaultPrevented).toBe(false);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('drops the saved view when the graph goes back to real time', async () => {
+      await mountLoaded();
+      await fire('paste', document, [await pngFile(SAVED)]);
+
+      fixture.componentInstance.onSetRealtime();
+
+      expect(fixture.componentInstance.savedView).toBeUndefined();
     });
   });
 
