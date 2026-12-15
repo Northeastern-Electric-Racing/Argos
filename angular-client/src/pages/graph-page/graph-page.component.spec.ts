@@ -202,8 +202,22 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       multipleYAxes: true,
       yMin: -1,
       yMax: 9,
-      series: [{ topic: 'Old/Topic', index: 0, points: [{ x: 1000, y: 4 }] }]
+      // A topic's values interleaved with another's, and one topic the server doesn't know
+      series: [
+        { topic: dataTypeC.name, index: 0, points: [{ x: 1000, y: 400 }] },
+        { topic: 'Old/Topic', index: 0, points: [{ x: 1000, y: 4 }] },
+        { topic: dataTypeC.name, index: 1, points: [{ x: 1500, y: 3.9 }] }
+      ]
     });
+    const fileTopics = [
+      { label: dataTypeC.name, data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
+      { label: 'Old/Topic', data: [[{ x: 1000, y: 4 }]] }
+    ];
+
+    const page = () => fixture.componentInstance;
+    const shownTopics = () =>
+      page().selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+    const selectedTopics = () => topicService.getSelectedDataTypes().value.map((dt) => dt.name);
 
     async function open(name: string, text: string) {
       await mountLoaded();
@@ -211,28 +225,80 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       Object.defineProperty(input, 'files', { value: [new File([text], name)], configurable: true });
       input.dispatchEvent(new Event('change'));
     }
+    /** Opens the saved JSON and waits until the page shows it. */
+    async function openSaved() {
+      await open('run-3.json', savedJson);
+      await vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #3'));
+    }
 
     it('draws the file in place of the selected topics, in the view it was saved with', async () => {
-      await open('run-3.json', savedJson);
+      await openSaved();
 
-      const page = fixture.componentInstance;
-      await vi.waitFor(() => expect(page.rightHeader).toBe('Saved: Run #3'));
-      expect(page.realTime).toBe(false);
-      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual(['Old/Topic']);
-      expect(page.selectedDataTypeValuesSubject[0].updates.value).toEqual([[{ x: 1000, y: 4 }]]);
-      expect([page.showMultiYaxis, page.graphConfig.yMin, page.graphConfig.yMax]).toEqual([true, -1, 9]);
+      expect(page().realTime).toBe(false);
+      expect(shownTopics()).toEqual(fileTopics);
+      expect([page().showMultiYaxis, page().graphConfig.yMin, page().graphConfig.yMax]).toEqual([true, -1, 9]);
     });
 
-    it('keeps the saved graph when the topic selection changes, until Realtime is chosen', async () => {
-      await open('run-3.json', savedJson);
-      const page = fixture.componentInstance;
-      await vi.waitFor(() => expect(page.rightHeader).toBe('Saved: Run #3'));
-
+    it("selects the file's topics in place of those selected before, in the sidebar and the URL", async () => {
       topicService.setSelectedDataTypes([dataTypeA]);
-      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual(['Old/Topic']);
 
-      page.onSetRealtime();
-      expect(page.selectedDataTypeValuesSubject.map((topic) => topic.label)).toEqual([dataTypeA.name]);
+      await openSaved();
+
+      expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeC, { name: 'Old/Topic', unit: '' }]);
+      expect(routerNavigate.mock.lastCall![1].queryParams.topics).toBe(`${dataTypeC.name},Old/Topic`);
+    });
+
+    it('draws a file whose topics are those already selected', async () => {
+      topicService.setSelectedDataTypes([dataTypeC, { name: 'Old/Topic', unit: '' }]);
+
+      await openSaved();
+
+      expect(shownTopics()).toEqual(fileTopics);
+    });
+
+    it("removes a deselected topic's line and keeps the rest, still drawn from the file", async () => {
+      await openSaved();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      topicService.removeDataType(dataTypeC);
+
+      expect(shownTopics()).toEqual([fileTopics[1]]);
+      expect(page().rightHeader).toBe('Saved: Run #3');
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('adds a selected topic the file lacks as an empty line', async () => {
+      await openSaved();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      topicService.addDataType(dataTypeA);
+
+      expect(shownTopics()).toEqual([...fileTopics, { label: dataTypeA.name, data: [] }]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('leaves the saved graph for Realtime, then shows the selected topics live', async () => {
+      await openSaved();
+
+      page().onSetRealtime();
+
+      expect(page().savedGraph).toBeUndefined();
+      expect(selectedTopics()).toEqual([dataTypeC.name, 'Old/Topic']);
+      expect(shownTopics()).toEqual([
+        { label: dataTypeC.name, data: [] },
+        { label: 'Old/Topic', data: [] }
+      ]);
+    });
+
+    it('leaves the saved graph for a Run, then queries the selected topics', async () => {
+      await openSaved();
+      const query = vi.spyOn(TestBed.inject(APIService), 'query');
+
+      page().onRunSelected({ id: 7 } as Run);
+
+      expect(page().savedGraph).toBeUndefined();
+      expect(query).toHaveBeenCalledTimes(2);
+      expect(shownTopics().map(({ label }) => label)).toEqual([dataTypeC.name, 'Old/Topic']);
     });
 
     it('says why a file cannot be opened', async () => {

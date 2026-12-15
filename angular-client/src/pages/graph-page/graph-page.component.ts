@@ -109,8 +109,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
-  /** Set while the graph shows a saved graph opened from a file: what it showed when saved, e.g. "Run #12". */
-  savedGraphSource?: string;
+  /** The saved graph opened from a file, whose data the selected topics show; undefined in other modes. */
+  savedGraph?: SavedGraph;
   private savedGraphInput = viewChild<ElementRef<HTMLInputElement>>('savedGraphInput');
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
@@ -311,7 +311,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     this.run = run;
     this.realTime = false;
-    this.savedGraphSource = undefined;
+    this.savedGraph = undefined;
     this.clearHistoricalRangeState();
     this.selectedDataTypeValuesSubject = [];
     this.selectedDataTypeValuesIsLoading = false;
@@ -328,7 +328,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.isPaused = false;
     this.run = undefined;
     this.realTime = false;
-    this.savedGraphSource = undefined;
+    this.savedGraph = undefined;
     this.selectedDataTypeValuesIsLoading = false;
     this.selectedDataTypeValuesIsError = false;
     this.selectedDataTypeValuesError = undefined;
@@ -388,7 +388,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     this.run = undefined;
     this.realTime = true;
-    this.savedGraphSource = undefined;
+    this.savedGraph = undefined;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
     // making the reset explicit here keeps the invariant local to the transition itself.
@@ -571,11 +571,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
-    if (this.savedGraphSource !== undefined) {
-      // A saved graph stays on screen until a run, range or Realtime is chosen
-      this.selectedDataTypes = dataTypes;
-      return;
-    }
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 
@@ -588,6 +583,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
+    } else if (this.savedGraph !== undefined) {
+      // A topic the saved graph doesn't have stays empty
+      const saved = toGraphInfo(this.savedGraph.series);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const topic = saved.find((info) => info.label === label);
+        if (topic) updates.next(topic.updates.value);
+      }
     } else {
       this.toastService.add({
         severity: 'error',
@@ -614,18 +616,22 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   /** Draws a saved graph from its own data, in the view it was saved with, in place of the selected topics. */
   private showSavedGraph(graph: SavedGraph) {
-    this.clearDataType();
     this.clearHistoricalRangeState();
     this.run = undefined;
     this.realTime = false;
     this.isPaused = false;
-    this.savedGraphSource = graph.source;
+    this.savedGraph = graph;
     this.rightHeader = `Saved: ${graph.source}`;
     this.showMultiYaxis = graph.multipleYAxes;
     this.yAxisMin = graph.yMin;
     this.yAxisMax = graph.yMax;
     this.onGraphConfigChange();
-    this.selectedDataTypeValuesSubject = toGraphInfo(graph.series);
+
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the saved graph
+    const topics = new Set(graph.series.map(({ topic }) => topic));
+    this.topicSelectionService.setSelectedDataTypes(
+      Array.from(topics, (topic) => this.dataTypes.find((dt) => dt.name === topic) ?? { name: topic, unit: '' })
+    );
   }
 
   clearGraph = 0;

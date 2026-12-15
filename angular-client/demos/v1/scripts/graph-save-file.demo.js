@@ -194,6 +194,20 @@ module.exports = {
       },
     },
     {
+      name: 'Its topics are selected',
+      caption:
+        "The sidebar (and the URL) now hold the file's topics. Deselect one and its line leaves the graph; " +
+        'the rest stay, still drawn from the file, and the query count does not move.',
+      run: async (h) => {
+        await h.click(h.page.getByRole('switch', { name: 'Show only selected topics' }));
+        await h.dwell(1500);
+        await h.click(tree(h).getByRole('treeitem', { name: /^BMS\/Segment_Temp\/1( |$)/ }));
+        await h.wait(1000); // the chart redraws
+        await h.park(700, 30);
+        await h.dwell(2500);
+      },
+    },
+    {
       name: 'Save CSV',
       caption:
         'Save CSV still exports a table that opens in a spreadsheet, one row per timestamp. ' +
