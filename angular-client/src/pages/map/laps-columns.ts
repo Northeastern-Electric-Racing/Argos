@@ -1,9 +1,9 @@
 /**
- * The laps table's columns: which there are, their order, titles and widths. The table draws them, the Topics menu
- * shows and hides the optional ones, and the sidebar starts as wide as the default ones need.
+ * The laps table's columns: which there are, their order, titles and widths. The table draws them and reorders the
+ * optional ones, the Topics menu shows and hides those, and the sidebar starts as wide as the default ones need.
  */
 
-/** The columns after # and Time, which can be hidden, in the order the table and Topics list them */
+/** The columns after # and Time, which can be hidden and reordered, in the order they start in and Topics lists them */
 export const OPTIONAL_COLUMNS = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'] as const;
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 export const isOptional = (column: string): column is OptionalColumn =>
@@ -11,13 +11,21 @@ export const isOptional = (column: string): column is OptionalColumn =>
 /** Every column, each of which sorts the table */
 export type LapColumn = 'number' | 'time' | OptionalColumn;
 
-/** An optional column, shown or not */
+/** An optional column, shown or not, in a list of them all in their order: a hidden one keeps its place */
 export type ColumnChoice = { id: OptionalColumn; shown: boolean };
 /** Until they're changed: with # and Time, the two shown are all that fits without scrolling */
 export const DEFAULT_COLUMNS: ColumnChoice[] = OPTIONAL_COLUMNS.map((id) => ({
   id,
   shown: id === 'energy' || id === 'delta'
 }));
+/** `columns` with `moved` in `target`'s place, and those between moved up to fill its own */
+export const withMoved = (columns: ColumnChoice[], moved: OptionalColumn, target: OptionalColumn) => {
+  const [from, to] = [moved, target].map((column) => columns.findIndex(({ id }) => id === column));
+  const order = columns.filter((_, index) => index !== from);
+  order.splice(to, 0, columns[from]);
+  return order;
+};
+
 /**
  * Each column's title and width, and its name where Topics has room to say more than the title. The # fits a three-digit
  * lap and the live dot, so it never widens under Time, which is pinned over it. The rest fit their longest value

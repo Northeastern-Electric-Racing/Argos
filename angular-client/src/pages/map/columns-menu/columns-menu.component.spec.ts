@@ -98,6 +98,19 @@ describe('ColumnsMenuComponent', () => {
     expect(page.shownColumns()).toEqual(['delta', 'whPerKm', 'maxPackTemp']);
   });
 
+  it('keeps its order when a column moves in the table, and shows the column there again once hidden', async () => {
+    const { page, read, choose } = await setup();
+    page.moveColumn('delta', 'energy');
+
+    expect((await read()).map(([name]) => name)).toEqual(names);
+
+    await choose('Δ best');
+    expect(page.shownColumns()).toEqual(['energy']);
+
+    await choose('Δ best');
+    expect(page.shownColumns()).toEqual(['delta', 'energy']);
+  });
+
   it('stays open as columns are ticked, even as the page loses focus, until a click outside', async () => {
     const { fixture, open, panel, choose } = await setup();
 
@@ -117,9 +130,10 @@ describe('ColumnsMenuComponent', () => {
     expect(open()).toBe(false);
   });
 
-  it('goes back to Energy and Δ best on Reset to default, and closes', async () => {
+  it('goes back to Energy and Δ best, in that order, on Reset to default, and closes', async () => {
     const { page, open, choose } = await setup();
     await choose('SoC at end');
+    page.moveColumn('delta', 'energy');
     await choose('Δ best');
 
     await choose('Reset to default');

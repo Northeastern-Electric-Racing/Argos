@@ -38,6 +38,7 @@ export default class ColumnsMenuComponent {
   private host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private focusAfterRender = injectFocusAfterRender();
   private popover = viewChild(UiPopoverComponent);
+  /** Always in the same order, whatever the table's is, so a column is where it was last time */
   protected columns = computed(() =>
     OPTIONAL_COLUMNS.map((id) => ({
       id,
@@ -61,13 +62,13 @@ export default class ColumnsMenuComponent {
     });
   }
 
-  /** Shows or hides a column */
+  /** Shows or hides a column, which keeps its place in the table */
   protected toggle(column: OptionalColumn) {
     this.page.columns.update((columns) => columns.map(({ id, shown }) => ({ id, shown: id === column ? !shown : shown })));
     this.unsortHidden();
   }
 
-  /** Goes back to the default columns */
+  /** Goes back to the default columns, in their order in the table too */
   protected reset() {
     this.page.columns.set(DEFAULT_COLUMNS);
     this.unsortHidden();
