@@ -111,7 +111,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
-  // The saved graph on screen, shown from its own data rather than queried, so topic selection leaves it alone
+  // The saved graph on screen, whose data the selected topics show rather than a query; undefined in other modes
   openedGraph?: SavedGraph;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
@@ -307,6 +307,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.openedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -325,11 +326,17 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.processDataTypeSelection(currentSelection);
   };
 
-  /** The graph on screen to save, or null in real time (its values arrive a point at a time) or with nothing shown */
+  /**
+   * The graph on screen to save, or null in real time (its values arrive a point at a time) or with nothing shown. A
+   * reopened graph keeps its source, and the units of topics this server doesn't have (as its selection holds them).
+   */
   savedGraphSnapshot(): SavedGraphFormat | null {
-    if (this.openedGraph) return this.openedGraph.graph;
     if (this.realTime) return null;
-    const graph = snapshotGraph(this.rightHeader, this.dataTypes, this.selectedDataTypeValuesSubject);
+    const graph = snapshotGraph(
+      this.openedGraph?.graph.source ?? this.rightHeader,
+      [...this.dataTypes, ...this.selectedDataTypes],
+      this.selectedDataTypeValuesSubject
+    );
     return graph.series.length > 0 ? graph : null;
   }
 
@@ -357,7 +364,10 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearHistoricalRangeState();
     this.openedGraph = saved;
     this.rightHeader = `Saved: ${saved.name}`;
-    this.selectedDataTypeValuesSubject = toGraphValues(saved.graph);
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the saved graph
+    this.topicSelectionService.setSelectedDataTypes(
+      saved.graph.series.map(({ topic, unit }) => this.dataTypes.find((dt) => dt.name === topic) ?? { name: topic, unit })
+    );
   };
 
   // Clear Graph: a saved graph has no Run or live feed behind it, so clearing one goes back to an empty real-time graph
@@ -365,6 +375,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     const wasSaved = this.openedGraph !== undefined;
     this.clearDataType();
     if (!wasSaved) return;
+    this.openedGraph = undefined;
     this.realTime = true;
     this.isPaused = false;
     this.rightHeader = 'Real Time';
@@ -372,6 +383,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.openedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -432,6 +444,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
+    this.openedGraph = undefined;
     this.realTime = true;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
@@ -615,10 +628,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
-    if (this.openedGraph) {
-      this.selectedDataTypes = dataTypes;
-      return;
-    }
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 
@@ -629,6 +638,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     if (this.realTime) {
       this.processRealTimeDataTypeSelection(dataTypes);
+    } else if (this.openedGraph !== undefined) {
+      // Ahead of the fault check, since the fault page always has a fault. A topic the saved graph lacks stays empty.
+      const saved = toGraphValues(this.openedGraph.graph);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const values = saved.find((s) => s.label === label)?.updates.value;
+        if (values) updates.next(values);
+      }
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
     } else {
@@ -645,7 +661,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   clearDataType: () => void = () => {
     // End the subscriptions made for the previous data types
     this.dataTypeChange$.next();
-    this.openedGraph = undefined;
 
     // Clear and complete existing subjects to prevent memory leaks
     this.selectedDataTypeValuesSubject.forEach((item) => {

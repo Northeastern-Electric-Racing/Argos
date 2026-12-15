@@ -217,13 +217,90 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       expect(fixture.componentInstance.rightHeader).toBe('Saved: Accel');
     });
 
-    it('keeps showing the saved graph when the topic selection changes', () => {
+    const pack: SavedGraph = {
+      id: 5,
+      name: 'Pack',
+      savedAt: 2,
+      graph: {
+        version: 1,
+        source: 'Run #3',
+        series: [
+          { topic: dataTypeB.name, unit: 'mph', lines: [[[1000, 12.5]]] },
+          { topic: 'Old/Topic', unit: 'kW', lines: [[[1000, 40]], [[1500, 41]]] }
+        ]
+      }
+    };
+    const selectedTopics = () => topicService.getSelectedDataTypes().value.map((dt) => dt.name);
+
+    it('selects the topics of the saved graph in place of those selected before, in the sidebar and the URL', () => {
+      topicService.setSelectedDataTypes([dataTypeA]);
+      mountAndLoadDataTypes();
+
+      fixture.componentInstance.onSavedGraphOpened(pack);
+
+      expect(selectedTopics()).toEqual([dataTypeB.name, 'Old/Topic']);
+      expect(routerNavigate.mock.lastCall![1].queryParams.topics).toBe(`${dataTypeB.name},Old/Topic`);
+      expect(shown()).toEqual([
+        [dataTypeB.name, [[{ x: 1000, y: 12.5 }]]],
+        ['Old/Topic', [[{ x: 1000, y: 40 }], [{ x: 1500, y: 41 }]]]
+      ]);
+    });
+
+    it('removes the line of a topic deselected in the sidebar, keeping the rest of the saved graph', () => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      page.onSavedGraphOpened(pack);
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      topicService.removeDataType(dataTypeB);
+
+      expect(shown()).toEqual([['Old/Topic', [[{ x: 1000, y: 40 }], [{ x: 1500, y: 41 }]]]]);
+      expect(page.rightHeader).toBe('Saved: Pack');
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('adds an empty line for a selected topic the saved graph lacks', () => {
       mountAndLoadDataTypes();
       fixture.componentInstance.onSavedGraphOpened(accel);
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
 
-      topicService.setSelectedDataTypes([dataTypeA]);
+      topicService.addDataType(dataTypeA);
+
+      expect(shown()).toEqual([
+        [dataTypeB.name, [[{ x: 1000, y: 12.5 }]]],
+        [dataTypeA.name, []]
+      ]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it('draws a saved graph whose topics are already the ones selected', () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      page.onRunSelected({ id: 3 } as Run);
+      page.onClearGraph();
+
+      page.onSavedGraphOpened(accel);
 
       expect(shown()).toEqual([[dataTypeB.name, [[{ x: 1000, y: 12.5 }]]]]);
+    });
+
+    it.each([
+      ['a Run', (page: GraphPageComponent) => page.onRunSelected({ id: 3 } as Run), 'Run #3', 1],
+      ['a range', (page: GraphPageComponent) => page.onSelectPreset(5), 'Historical', 1],
+      ['Real Time', (page: GraphPageComponent) => page.onSetRealtime(), 'Real Time', 0]
+    ])('leaves the saved graph for %s, graphing its selected topics from there', (_, pick, header, queries) => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      page.onSavedGraphOpened(accel);
+      const query = vi.spyOn(TestBed.inject(APIService), 'query');
+
+      pick(page);
+
+      expect(page.openedGraph).toBeUndefined();
+      expect(page.rightHeader).toBe(header);
+      expect(shown()).toEqual([[dataTypeB.name, []]]);
+      expect(query).toHaveBeenCalledTimes(queries);
     });
 
     it('goes back to an empty real-time graph when Clear Graph clears a saved graph', () => {
@@ -258,6 +335,16 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       ];
 
       expect(page.savedGraphSnapshot()).toEqual(accel.graph);
+    });
+
+    it('saves what a reopened graph shows, from its own source and units', () => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      page.onSavedGraphOpened(pack);
+
+      topicService.removeDataType(dataTypeB);
+
+      expect(page.savedGraphSnapshot()).toEqual({ ...pack.graph, series: [pack.graph.series[1]] });
     });
 
     it('gives Saved Graphs the graph on screen as it is when it saves, not as it was when it opened', () => {

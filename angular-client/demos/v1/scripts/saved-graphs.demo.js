@@ -170,6 +170,20 @@ module.exports = {
       },
     },
     {
+      name: 'Its topics are selected',
+      caption:
+        "The sidebar (and the URL) now hold the saved graph's topics. Deselect one and its line leaves the graph; the rest stay, still drawn from the saved data.",
+      run: async (h) => {
+        await h.click(h.page.getByRole('switch', { name: 'Show only selected topics' }));
+        await h.dwell(1500);
+        await topic(h, /^BMS\/Cells\/Temp_Avg_Value/);
+        await h.page.locator('graph canvas').first().waitFor();
+        await h.wait(1000); // the chart redraws
+        await h.park(800, 120);
+        await h.dwell(2500);
+      },
+    },
+    {
       name: 'Export it',
       caption:
         "Export downloads it as a JSON file to keep or share. A whole Run's graph comes to about 1 MB; time-range graphs aren't downsampled, so a million points is about 22 MB, under the 64 MB upload limit.",
