@@ -43,6 +43,52 @@ describe('GraphSidebarDesktopComponent', () => {
     expect(component.selectedNodes()?.map((n) => n.data?.dataType.name)).toEqual(['MPU/State/Speed']);
   });
 
+  describe('with the tree rendered', () => {
+    const selectedTopics = () => (component.selectedNodes() ?? []).map((n) => n.data?.dataType.name);
+    const row = async (text: RegExp) =>
+      (await (await TestbedHarnessEnvironment.loader(fixture).getHarness(TreeHarness)).getItems({ text }))[0];
+
+    beforeEach(async () => {
+      Element.prototype.scrollIntoView ??= () => undefined;
+      fixture.componentRef.setInput('dataTypes', [soc, speed]);
+      fixture.autoDetectChanges();
+      await fixture.whenStable();
+    });
+
+    it('highlights topics selected and removed outside the tree, as by a reopened graph or the URL', async () => {
+      topicService.setSelectedDataTypes([soc]);
+      await fixture.whenStable();
+      expect(selectedTopics()).toEqual([soc.name]);
+      expect(await (await row(/SoC/)).isSelected()).toBe(true);
+
+      topicService.addDataTypes([speed]);
+      await fixture.whenStable();
+      expect(selectedTopics()).toEqual([soc.name, speed.name]);
+      expect(await (await row(/Speed/)).isSelected()).toBe(true);
+
+      topicService.setSelectedDataTypes([speed]);
+      await fixture.whenStable();
+      expect(selectedTopics()).toEqual([speed.name]);
+      expect(await (await row(/SoC/)).isSelected()).toBe(false);
+      expect(await (await row(/Speed/)).isSelected()).toBe(true);
+    });
+
+    it('selects and unselects a clicked row once, leaving a branch the user collapsed collapsed', async () => {
+      const changes: DataType[][] = [];
+      topicService.getSelectedDataTypes().subscribe((dts) => changes.push(dts));
+      for (const text of [/BMS/, /Pack/, /SoC/, /BMS/, /MPU/, /State/, /Speed/]) await (await row(text)).click();
+
+      expect(changes).toEqual([[], [soc], [soc, speed]]);
+      expect(selectedTopics()).toEqual([soc.name, speed.name]);
+      expect(await (await row(/BMS/)).isExpanded()).toBe(false);
+
+      await (await row(/Speed/)).click();
+      expect(changes.at(-1)).toEqual([soc]);
+      expect(changes.length).toBe(4);
+      expect(selectedTopics()).toEqual([soc.name]);
+    });
+  });
+
   it('collapses the tree on Clear Topics, even when the selection was already empty', async () => {
     Element.prototype.scrollIntoView ??= () => undefined;
     fixture.autoDetectChanges();
