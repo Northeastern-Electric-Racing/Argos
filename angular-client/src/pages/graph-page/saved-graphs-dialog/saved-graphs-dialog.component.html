@@ -17,18 +17,13 @@
             uiInput
             class="min-w-0 flex-auto"
             id="saved-graph-name"
-            [attr.aria-describedby]="snapshot ? null : 'saved-graph-name-hint'"
+            [attr.aria-describedby]="nothingToSave() ? 'saved-graph-name-hint' : null"
             [ngModel]="newName()"
             (ngModelChange)="newName.set($event)"
             placeholder="Graph name…"
             (keyup.enter)="onSave()"
           />
-          <button
-            uiButton
-            type="button"
-            (click)="onSave()"
-            [disabled]="!snapshot || newName().trim().length === 0 || saving()"
-          >
+          <button uiButton type="button" (click)="onSave()" [disabled]="newName().trim().length === 0 || saving()">
             Save
           </button>
         </div>
@@ -36,7 +31,7 @@
 
       <button uiButton variant="neutral" type="button" (click)="onUploadClick()" [disabled]="saving()">Upload JSON</button>
     </div>
-    @if (!snapshot) {
+    @if (nothingToSave()) {
       <small id="saved-graph-name-hint" [class]="field.hint">Load a Run or time range to save its graph</small>
     }
   </section>

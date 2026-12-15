@@ -14,8 +14,8 @@ import { downloadAsFile, readTextFile } from 'src/utils/file.utils';
 import { parseSavedGraphFile, SavedGraph, SavedGraphFormat, SavedGraphSummary } from 'src/utils/saved-graph.utils';
 
 interface SavedGraphsDialogData {
-  /** The graph on screen, or null when there is none to save (live, or nothing loaded) */
-  snapshot: SavedGraphFormat | null;
+  /** Snapshots the graph on screen, or null when there is none to save (live, or nothing loaded) */
+  snapshot: () => SavedGraphFormat | null;
 }
 
 /**
@@ -32,7 +32,8 @@ export class SavedGraphsDialogComponent implements OnInit {
   private ref = inject(DialogRef);
   private toast = inject(ToastService);
   private confirm = inject(ConfirmService);
-  protected readonly snapshot = inject<SavedGraphsDialogData>(DIALOG_DATA).snapshot;
+  // Taken on Save, not on open: the graph can still be loading (or reloading) when the dialog opens
+  private readonly snapshot = inject<SavedGraphsDialogData>(DIALOG_DATA).snapshot;
   protected readonly field = fieldClasses;
   protected readonly table = {
     table: cx(tableClass(), tw('table-fixed')),
@@ -45,6 +46,7 @@ export class SavedGraphsDialogComponent implements OnInit {
   graphs = signal<SavedGraphSummary[]>([]);
   newName = signal('');
   saving = signal(false);
+  nothingToSave = signal(false);
   // Counts the list requests, so one answering after a later one can't replace its newer list
   private listRequests = 0;
   private fileInput = viewChild<ElementRef<HTMLInputElement>>('fileInput');
@@ -61,8 +63,10 @@ export class SavedGraphsDialogComponent implements OnInit {
 
   async onSave(): Promise<void> {
     const name = this.newName().trim();
-    const { snapshot } = this;
-    if (!snapshot || name.length === 0) return;
+    if (name.length === 0 || this.saving()) return;
+    const snapshot = this.snapshot();
+    this.nothingToSave.set(snapshot === null);
+    if (!snapshot) return;
     if (await this.save(() => saveGraph(name, snapshot))) {
       this.toast.add({ severity: 'success', summary: 'Graph Saved', detail: name });
       this.newName.set('');

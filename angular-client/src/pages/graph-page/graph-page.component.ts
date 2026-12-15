@@ -338,7 +338,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       header: 'Saved Graphs',
       width: '640px',
       draggable: true,
-      data: { snapshot: this.savedGraphSnapshot() }
+      data: { snapshot: () => this.savedGraphSnapshot() }
     });
     // eslint-disable-next-line rxjs-angular-x/prefer-takeuntil -- one-shot dialog result; take(1) ends it, and tying it to destroy could drop the result
     this.savedGraphsDialogRef?.closed.pipe(take(1)).subscribe((saved) => {

@@ -1,16 +1,18 @@
 import { ToastService } from 'src/ui/toast/toast.service';
 import type { Mock } from 'vitest';
+import { DialogRef } from '@angular/cdk/dialog';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
 import { ActivatedRoute, ParamMap, Router, convertToParamMap } from '@angular/router';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, Subject } from 'rxjs';
 import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
-import { SavedGraph } from 'src/utils/saved-graph.utils';
+import { SavedGraph, SavedGraphFormat } from 'src/utils/saved-graph.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
@@ -256,6 +258,23 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       ];
 
       expect(page.savedGraphSnapshot()).toEqual(accel.graph);
+    });
+
+    it('gives Saved Graphs the graph on screen as it is when it saves, not as it was when it opened', () => {
+      mountAndLoadDataTypes();
+      const page = fixture.componentInstance;
+      const open = vi
+        .spyOn(TestBed.inject(UiDialogService), 'open')
+        .mockReturnValue({ closed: new Subject(), close: vi.fn() } as unknown as DialogRef);
+      page.onRunSelected({ id: 3 } as Run);
+
+      page.openSavedGraphsDialog();
+      page.selectedDataTypeValuesSubject = [
+        { label: dataTypeB.name, updates: new BehaviorSubject([[{ x: 1000, y: 12.5 }]]) }
+      ];
+
+      const { snapshot } = open.mock.calls[0][1]!.data as { snapshot: () => SavedGraphFormat | null };
+      expect(snapshot()).toEqual(accel.graph);
     });
   });
 

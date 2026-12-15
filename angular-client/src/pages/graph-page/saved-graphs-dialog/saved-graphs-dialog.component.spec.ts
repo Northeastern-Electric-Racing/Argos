@@ -34,7 +34,7 @@ describe('SavedGraphsDialogComponent', () => {
   let toast: Mock;
   let confirm: Mock;
 
-  const create = async (snapshot: SavedGraphFormat | null) => {
+  const create = async (snapshot: () => SavedGraphFormat | null = () => null) => {
     close = vi.fn();
     toast = vi.fn();
     confirm = vi.fn();
@@ -86,14 +86,14 @@ describe('SavedGraphsDialogComponent', () => {
   };
 
   it('lists the graphs saved on the server', async () => {
-    await create(null);
+    await create();
     const rows = [...el().querySelectorAll('tbody tr')].map((r) => r.textContent);
     expect(rows.length).toBe(1);
     expect(rows[0]).toContain('Accel');
   });
 
   it('saves the shown graph to the server under the typed name', async () => {
-    await create(graph);
+    await create(() => graph);
     const name = el().querySelector<HTMLInputElement>('#saved-graph-name')!;
     name.value = 'Accel after';
     name.dispatchEvent(new Event('input'));
@@ -105,20 +105,39 @@ describe('SavedGraphsDialogComponent', () => {
     expect(JSON.parse(saveCalls()[0][1].body)).toEqual({ name: 'Accel after', graph });
   });
 
-  it('cannot save when there is no graph to save', async () => {
-    await create(null);
-    expect(buttons('Save')[0].disabled).toBe(true);
+  it('saves the graph on screen when Save is pressed, not when the dialog opened', async () => {
+    let shown: SavedGraphFormat | null = null;
+    await create(() => shown);
+    shown = graph;
+    await typeName('Accel after');
+
+    buttons('Save')[0].click();
+    await settle(fixture);
+
+    expect(JSON.parse(saveCalls()[0][1].body)).toEqual({ name: 'Accel after', graph });
+  });
+
+  it('says to load a graph when Save finds none to save', async () => {
+    await create();
+    await typeName('Accel after');
+    expect(el().textContent).not.toContain('Load a Run or time range');
+
+    buttons('Save')[0].click();
+    await settle(fixture);
+
+    expect(saveCalls()).toEqual([]);
+    expect(el().textContent).toContain('Load a Run or time range to save its graph');
   });
 
   it('closes with the loaded graph on Open', async () => {
-    await create(null);
+    await create();
     buttons('Open')[0].click();
     await settle(fixture);
     expect(close).toHaveBeenCalledWith(accel);
   });
 
   it('uploads an exported file to the server as a new saved graph', async () => {
-    await create(null);
+    await create();
     const file = new File([JSON.stringify(accel)], 'accel.json', { type: 'application/json' });
     const input = el().querySelector<HTMLInputElement>('input[type=file]')!;
     Object.defineProperty(input, 'files', { value: [file] });
@@ -129,7 +148,7 @@ describe('SavedGraphsDialogComponent', () => {
   });
 
   it('refuses a file that is not a saved graph', async () => {
-    await create(null);
+    await create();
     const file = new File(['{"name":"Pack","topicNames":["a"]}'], 'pack.json');
     const input = el().querySelector<HTMLInputElement>('input[type=file]')!;
     Object.defineProperty(input, 'files', { value: [file] });
@@ -141,7 +160,7 @@ describe('SavedGraphsDialogComponent', () => {
   });
 
   it('deletes a graph once confirmed, then lists what is left', async () => {
-    await create(null);
+    await create();
     buttons('Delete')[0].click();
     expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/delete/'))).toBe(false);
 
@@ -156,7 +175,7 @@ describe('SavedGraphsDialogComponent', () => {
   });
 
   it('keeps the list and the typed name when the save fails', async () => {
-    await create(graph);
+    await create(() => graph);
     answer('/graphs/add', () => Promise.resolve(new Response('The argos database is unavailable', { status: 503 })));
     await typeName('Accel after');
 
@@ -171,7 +190,7 @@ describe('SavedGraphsDialogComponent', () => {
   });
 
   it('saves once when Save is pressed again while saving', async () => {
-    await create(graph);
+    await create(() => graph);
     const saving = later();
     answer('/graphs/add', () => saving.response);
     await typeName('Accel after');
@@ -189,7 +208,7 @@ describe('SavedGraphsDialogComponent', () => {
   it('shows the latest list when an earlier one answers after it', async () => {
     const first = later();
     let lists = 0;
-    await create(graph);
+    await create(() => graph);
     // the dialog's first list is answered already; start over with one that answers late
     answer('/graphs', () =>
       ++lists === 1 ? first.response : json([{ id: 5, name: 'Accel after', savedAt: accel.savedAt }, summary(accel)])
