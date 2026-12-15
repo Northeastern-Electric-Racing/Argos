@@ -33,38 +33,34 @@ import { StatDisplayComponent } from '../../../../components/stat-display/stat-d
 export class BmsAtAGlanceComponent {
   private storage = inject(Storage);
 
-  /** A topic's latest value, parsed; undefined until one arrives. */
-  private live = <T = number>(topic: string, parse: (raw: string) => T = parseFloat as (raw: string) => T) =>
-    this.storage.watch(() => topic, parse);
-  private int = (raw: string) => parseInt(raw);
   private chip = (raw: string) => getChipFromTopicValue(parseInt(raw));
 
-  private segmentVoltages = allSegments.map((seg) => this.live(segmentInfo(seg).totalVoltageKey));
+  private segmentVoltages = allSegments.map((seg) => this.storage.watch(() => segmentInfo(seg).totalVoltageKey, parseFloat));
   /** The sum of every segment's voltage, once each has sent one. */
   protected packVoltage = computed(() => {
     const voltages = this.segmentVoltages.map((voltage) => voltage());
     return voltages.every((voltage) => voltage !== undefined) ? voltages.reduce((sum, v) => sum + v, 0) : undefined;
   });
-  protected packTemp = this.live(topics.packTemp(), this.int);
+  protected packTemp = this.storage.watch(() => topics.packTemp(), parseInt);
   // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
-  protected chargeState = this.live(topics.stateOfCharge());
+  protected chargeState = this.storage.watch(() => topics.stateOfCharge(), parseFloat);
   protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
-  protected ccl = this.live(topics.accCCL(), this.int);
-  protected dcl = this.live(topics.accDCL(), this.int);
+  protected ccl = this.storage.watch(() => topics.accCCL(), parseInt);
+  protected dcl = this.storage.watch(() => topics.accDCL(), parseInt);
 
-  protected highVoltsValue = this.live(topics.highVoltsValue());
-  private highVoltsChip = this.live(topics.highVoltsChip(), this.chip);
-  private highVoltsCell = this.live(topics.highVoltsCell(), this.int);
+  protected highVoltsValue = this.storage.watch(() => topics.highVoltsValue(), parseFloat);
+  private highVoltsChip = this.storage.watch(() => topics.highVoltsChip(), this.chip);
+  private highVoltsCell = this.storage.watch(() => topics.highVoltsCell(), parseInt);
   protected highVoltsLabel = computed(() => getCellChipLabel(this.highVoltsCell(), this.highVoltsChip()));
 
-  protected lowVoltsValue = this.live(topics.lowVoltsValue());
-  private lowVoltsChip = this.live(topics.lowVoltsChip(), this.chip);
-  private lowVoltsCell = this.live(topics.lowVoltsCell(), this.int);
+  protected lowVoltsValue = this.storage.watch(() => topics.lowVoltsValue(), parseFloat);
+  private lowVoltsChip = this.storage.watch(() => topics.lowVoltsChip(), this.chip);
+  private lowVoltsCell = this.storage.watch(() => topics.lowVoltsCell(), parseInt);
   protected lowVoltsLabel = computed(() => getCellChipLabel(this.lowVoltsCell(), this.lowVoltsChip()));
 
-  protected highTempValue = this.live(topics.highTempValue());
-  private highTempChip = this.live(topics.highTempChip(), this.chip);
-  private highTempCell = this.live(topics.highTempCell(), this.int);
+  protected highTempValue = this.storage.watch(() => topics.highTempValue(), parseFloat);
+  private highTempChip = this.storage.watch(() => topics.highTempChip(), this.chip);
+  private highTempCell = this.storage.watch(() => topics.highTempCell(), parseInt);
   protected highTempLabel = computed(() => getCellChipLabel(this.highTempCell(), this.highTempChip()));
 
   protected enableWidgets = signal(window.innerWidth >= 1000);
