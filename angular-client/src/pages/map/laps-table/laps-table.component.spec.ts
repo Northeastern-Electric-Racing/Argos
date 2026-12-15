@@ -1,10 +1,10 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { LiveLap, TimedLap } from 'src/utils/types.utils';
 import { OptionalColumn } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
-import { lap as completedLap, liveLap, pending, placed, showing } from '../map.testing';
+import { lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
 import LapsTableComponent from './laps-table.component';
 
 const lap = (startMs: number, durationMs: number, energyWh: number | null = 14.23): TimedLap =>
@@ -26,20 +26,17 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
     fixture.detectChanges();
   };
   send(laps, live);
-  /** Each row's cells' text, top to bottom */
+  /** Each row's cells' text, top to bottom, as a screen reader reads it: without its icons */
   const rows = () =>
-    [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) =>
-      [...row.cells].map((cell) => cell.textContent?.trim())
-    );
+    [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) => [...row.cells].map(textOf));
   const liveRow = () => fixture.nativeElement.querySelector('tbody tr') as HTMLTableRowElement;
   /** The browser's clock moves on `ms` */
   const wait = (ms: number) => {
     vi.advanceTimersByTime(ms);
     fixture.detectChanges();
   };
-  /** The column titles */
-  const titles = () =>
-    [...fixture.nativeElement.querySelectorAll('th')].map((title: HTMLElement) => title.textContent?.trim());
+  /** The column titles, as a screen reader reads them */
+  const titles = (): (string | undefined)[] => [...fixture.nativeElement.querySelectorAll('th')].map(textOf);
   return { storage, page, fixture, send, rows, liveRow, wait, titles };
 };
 
@@ -95,6 +92,102 @@ describe('LapsTableComponent', () => {
     const { fixture } = setup([]);
 
     expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
+  });
+
+  describe('sorting by a column title', () => {
+    // laps 1 to 4: 41.0 s, 40.0 s with an energy gap, 40.5 s and 39.5 s, using 180, —, 170 and 175 Wh
+    const laps = [lap(0, 41_000, 180), lap(41_000, 40_000, null), lap(81_000, 40_500, 170), lap(121_500, 39_500, 175)];
+
+    /** Clicks the title of `column` */
+    const sortBy = (fixture: ComponentFixture<LapsTableComponent>, column: string) => {
+      const titles = [...fixture.nativeElement.querySelectorAll('th button')] as HTMLButtonElement[];
+      titles.find((title) => title.textContent?.includes(column))!.click();
+      fixture.detectChanges();
+    };
+    /** The sorted column's title and the way it's sorted, as a screen reader hears it */
+    const sorted = (fixture: ComponentFixture<LapsTableComponent>) =>
+      [...fixture.nativeElement.querySelectorAll('th[aria-sort]')].map((title: HTMLElement) => [
+        title.querySelector('button')?.firstChild?.textContent?.trim(),
+        title.getAttribute('aria-sort'),
+        title.querySelector('button ui-icon')?.textContent?.trim()
+      ]);
+
+    it('sorts ascending, then descending, then back to newest first', () => {
+      const { fixture, rows } = setup(laps);
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['4', '2', '3', '1']);
+      expect(sorted(fixture)).toEqual([['Time', 'ascending', 'arrow_upward']]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['1', '3', '2', '4']);
+      expect(sorted(fixture)).toEqual([['Time', 'descending', 'arrow_downward']]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['4', '3', '2', '1']);
+      expect(sorted(fixture)).toEqual([]);
+    });
+
+    it('starts another column at ascending', () => {
+      const { fixture, rows } = setup(laps);
+      sortBy(fixture, 'Time');
+
+      sortBy(fixture, '#');
+
+      expect(rows().map((row) => row[0])).toEqual(['1', '2', '3', '4']);
+      expect(sorted(fixture)).toEqual([['#', 'ascending', 'arrow_upward']]);
+    });
+
+    it('sorts Δ best as Time', () => {
+      const { fixture, rows } = setup(laps);
+
+      sortBy(fixture, 'Δ best');
+
+      expect(rows().map((row) => row[0])).toEqual(['4', '2', '3', '1']);
+      expect(sorted(fixture)).toEqual([['Δ best', 'ascending', 'arrow_upward']]);
+    });
+
+    it("sorts a data gap's — last both ways", () => {
+      const { fixture, rows } = setup(laps);
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'Energy');
+
+      expect(numbers()).toEqual(['3', '4', '1', '2']);
+
+      sortBy(fixture, 'Energy');
+
+      expect(numbers()).toEqual(['1', '4', '3', '2']);
+    });
+
+    it('sorts by a column the menu adds, its — last both ways', () => {
+      const socEnds = [59, null, 62, 57];
+      const { page, fixture, rows } = setup(laps.map((lap, index) => ({ ...lap, socEndPct: socEnds[index] })));
+      page.columns.set(showing('socEnd'));
+      fixture.detectChanges();
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'SoC');
+
+      expect(numbers()).toEqual(['4', '1', '3', '2']);
+      expect(sorted(fixture)).toEqual([['SoC', 'ascending', 'arrow_upward']]);
+
+      sortBy(fixture, 'SoC');
+
+      expect(numbers()).toEqual(['3', '1', '4', '2']);
+    });
+
+    it('keeps the live lap on top', () => {
+      const { fixture, rows } = setup(laps, liveLap(161_000, 170_000));
+
+      sortBy(fixture, 'Time');
+
+      expect(rows().map((row) => row[0])).toEqual(['5', '4', '2', '3', '1']);
+    });
   });
 
   describe('the live lap', () => {

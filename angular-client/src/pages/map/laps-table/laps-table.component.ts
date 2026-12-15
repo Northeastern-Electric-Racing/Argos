@@ -2,6 +2,8 @@ import { ChangeDetectionStrategy, Component, ElementRef, afterRenderEffect, comp
 import { toSignal } from '@angular/core/rxjs-interop';
 import { interval, map } from 'rxjs';
 import Storage from 'src/services/storage.service';
+import { UiIconComponent } from 'src/ui/icon/icon.component';
+import { cellButtonClass } from 'src/ui/recipes/cell-button';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
 import { topics } from 'src/utils/topic.utils';
@@ -57,6 +59,18 @@ const lapCells = (lap: Measured, noSoc = "No state of charge within 5 s of the l
   };
 };
 
+// What each column sorts by, given a lap and its number; null is a "—". Δ best orders as Time does
+const sortKeys: Record<LapColumn, (lap: TimedLap, number: number) => number | null> = {
+  number: (_, number) => number,
+  time: (lap) => lap.durationMs,
+  energy: (lap) => lap.energyWh,
+  delta: (lap) => lap.durationMs,
+  whPerKm: (lap) => whPerKm(lap.energyWh, lap.distanceM),
+  avgKw: (lap) => avgKw(lap.energyWh, lap.durationMs),
+  socEnd: (lap) => lap.socEndPct,
+  maxPackTemp: (lap) => lap.maxPackTempC
+};
+
 const header = tw(
   'border-b border-solid border-border py-2 pl-1.5 text-xs font-bold tracking-[0.04em] whitespace-nowrap uppercase'
 );
@@ -78,13 +92,14 @@ const cell = cx(cellBase, tw('text-right'));
 
 /**
  * The laps table, in the Laps tab: the lap being driven on top, then the run's completed laps on the selected track,
- * newest first. Each has its number, its time, and the columns the Topics menu shows. scylla times the laps; the live
- * lap's running time ticks here.
+ * newest first. Each has its number, its time, and the columns the Topics menu shows; a title's click sorts by its
+ * column. scylla times the laps; the live lap's running time ticks here.
  */
 @Component({
   selector: 'map-laps-table',
   templateUrl: './laps-table.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [UiIconComponent],
   // As wide as the table, and at least as the body, so a table wider than the body keeps its gap from the body's right
   // edge when scrolled across
   host: { class: 'block w-max min-w-full' }
@@ -131,10 +146,13 @@ export default class LapsTableComponent {
     );
   });
 
-  /** The completed laps, newest first */
+  /**
+   * The completed laps, newest first or sorted by a column. A row moves whole, so its gap goes with it; a "—" sorts
+   * last either way, as it has no value to place it by.
+   */
   private completed = computed(() => {
     const laps = this.page.laps();
-    return lapTable(laps).map(
+    const completed = lapTable(laps).map(
       ({ number, time, deltaToBest, isBest }): LapRow => ({
         startMs: laps[number - 1].startMs,
         number,
@@ -145,6 +163,16 @@ export default class LapsTableComponent {
         cells: lapCells(laps[number - 1])
       })
     );
+    const sort = this.page.lapSort();
+    if (sort) {
+      const key = (row: LapRow) => sortKeys[sort.column](laps[row.number - 1], row.number);
+      const sign = sort.direction === 'ascending' ? 1 : -1;
+      completed.sort((a, b) => {
+        const [x, y] = [key(a), key(b)];
+        return x === null || y === null ? Number(x === null) - Number(y === null) : sign * (x - y);
+      });
+    }
+    return completed;
   });
   /** The live row, on top of the completed ones */
   protected rows = computed(() => {
@@ -153,17 +181,25 @@ export default class LapsTableComponent {
   });
 
   /**
-   * The columns: # and Time, then those the Topics menu shows, each with its header's classes. The last has no width,
-   * so it takes what's left: the default columns fill the sidebar, and the table only outgrows it, to scroll, once more
-   * columns than fit are shown.
+   * The columns: # and Time, then those the Topics menu shows, each with its header's classes and how the laps are
+   * sorted by it, if they are. The last has no width, so it takes what's left: the default columns fill the sidebar,
+   * and the table only outgrows it, to scroll, once more columns than fit are shown.
    */
   protected columns = computed(() => {
+    const sort = this.page.lapSort();
     const ids: LapColumn[] = ['number', 'time', ...this.page.shownColumns()];
     return ids.map((id, index) => ({
       id,
       title: COLUMNS[id].title,
       px: index < ids.length - 1 ? COLUMNS[id].px : null,
-      class: cx(header, isOptional(id) ? tw('text-right') : pinned[id])
+      pinned: !isOptional(id),
+      sort: sort?.column === id ? sort.direction : null,
+      // The sorted column's title is brighter
+      class: cx(
+        header,
+        isOptional(id) ? tw('text-right') : pinned[id],
+        sort?.column === id ? tw('text-fg') : tw('text-fg-muted')
+      )
     }));
   });
 
@@ -185,13 +221,31 @@ export default class LapsTableComponent {
     });
   }
 
+  /** A title's click sorts by its column ascending, then descending, then newest first again, as Grafana's tables do */
+  protected sortBy(column: LapColumn) {
+    const sort = this.page.lapSort();
+    this.page.lapSort.set(
+      sort?.column !== column
+        ? { column, direction: 'ascending' }
+        : sort.direction === 'ascending'
+          ? { column, direction: 'descending' }
+          : null
+    );
+  }
+
   // Titles a step smaller than the rows, and faint rules between them, so the numbers lead
   protected readonly classes = {
     // Separate borders, as a collapsed one doesn't move with a pinned cell
     table: tw('w-full border-separate border-spacing-0 text-ctrl-sm text-fg tabular-nums'),
     // The titles stay put while the laps scroll under them, over the pinned cells too: at the laps body's top edge, 6px
     // up from its padding, which a sticky offset counts from.
-    head: tw('sticky -top-1.5 z-2 bg-panel text-fg-muted'),
+    head: tw('sticky -top-1.5 z-2 bg-panel'),
+    // A title is a button that underlines on hover. A button resets its case and spacing, so it takes the title's back.
+    // At least 24px wide, as the # alone is too narrow to hit
+    sortButton: cx(cellButtonClass, tw('min-w-6 tracking-[inherit] uppercase')),
+    // A title taking focus scrolls clear of the pinned columns, 6px more than PINS_PX
+    scrolledSortButton: cx(cellButtonClass, tw('scroll-ml-46 tracking-[inherit] uppercase')),
+    arrow: tw('ml-0.75 size-3 align-[-1px] text-xs text-fg-muted'),
     // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at
     // 4.5:1
     cell: cx(cell, tw('in-data-stale:text-fg-muted')),

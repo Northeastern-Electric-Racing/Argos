@@ -64,10 +64,18 @@ export default class ColumnsMenuComponent {
   /** Shows or hides a column */
   protected toggle(column: OptionalColumn) {
     this.page.columns.update((columns) => columns.map(({ id, shown }) => ({ id, shown: id === column ? !shown : shown })));
+    this.unsortHidden();
   }
 
   /** Goes back to the default columns */
   protected reset() {
     this.page.columns.set(DEFAULT_COLUMNS);
+    this.unsortHidden();
+  }
+
+  /** Laps sorted by a hidden column would be in an order the table no longer explains: they go back to newest first */
+  private unsortHidden() {
+    const sorted = this.page.lapSort()?.column;
+    if (this.page.columns().some(({ id, shown }) => id === sorted && !shown)) this.page.lapSort.set(null);
   }
 }

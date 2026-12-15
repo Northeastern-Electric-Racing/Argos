@@ -3,8 +3,23 @@
     <thead [class]="classes.head">
       <tr>
         @for (column of columns(); track column.id) {
-          <th scope="col" [class]="column.class" [style.width.px]="column.px" [attr.data-column]="column.id">
-            {{ column.title }}
+          <th
+            scope="col"
+            [class]="column.class"
+            [style.width.px]="column.px"
+            [attr.aria-sort]="column.sort"
+            [attr.data-column]="column.id"
+          >
+            <button
+              type="button"
+              [class]="column.pinned ? classes.sortButton : classes.scrolledSortButton"
+              (click)="sortBy(column.id)"
+            >
+              {{ column.title }}
+              @if (column.sort) {
+                <ui-icon [name]="column.sort === 'ascending' ? 'arrow_upward' : 'arrow_downward'" [class]="classes.arrow" />
+              }
+            </button>
           </th>
         }
       </tr>

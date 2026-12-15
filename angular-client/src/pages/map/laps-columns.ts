@@ -8,6 +8,7 @@ export const OPTIONAL_COLUMNS = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd'
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 export const isOptional = (column: string): column is OptionalColumn =>
   (OPTIONAL_COLUMNS as readonly string[]).includes(column);
+/** Every column, each of which sorts the table */
 export type LapColumn = 'number' | 'time' | OptionalColumn;
 
 /** An optional column, shown or not */
@@ -20,7 +21,7 @@ export const DEFAULT_COLUMNS: ColumnChoice[] = OPTIONAL_COLUMNS.map((id) => ({
 /**
  * Each column's title and width, and its name where Topics has room to say more than the title. The # fits a three-digit
  * lap and the live dot, so it never widens under Time, which is pinned over it. The rest fit their longest value
- * ("+00:00.55") or their title, after a gap.
+ * ("+00:00.55") or their title with a sort arrow, after a gap.
  */
 export const COLUMNS: Record<LapColumn, { title: string; px: number; name?: string }> = {
   number: { title: '#', px: 76 },
