@@ -2,7 +2,9 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, ParamMap, Router, convertToParamMap } from '@angular/router';
+import { provideLocationMocks } from '@angular/common/testing';
+import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { BehaviorSubject } from 'rxjs';
 import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
@@ -227,6 +229,80 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
       expect(savedGraphs()).toEqual([]);
     });
+
+    describe('its topics', () => {
+      const page = () => fixture.componentInstance;
+      const shownLines = () => page().selectedDataTypeValuesSubject.map(({ label, updates }) => [label, updates.value]);
+      const selectedTopics = () => topicService.getSelectedDataTypes().value;
+      // Not among the data types the page loads, so selected by name alone
+      const accelerometer: DataType = { name: 'VCU/IMU/Accelerometer', unit: '' };
+
+      /** Opens the link in a tab already on the page, with the data types loaded. */
+      async function openOnPage() {
+        mountAndLoadDataTypes();
+        await fixture.whenStable();
+        fragment.next(`graph=${await encodeGraphSnapshot(snapshot)}`);
+        await vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #12'));
+      }
+
+      it('selects them in place of those selected before, in the sidebar and the URL', async () => {
+        topicService.setSelectedDataTypes([dataTypeB]);
+
+        await openOnPage();
+
+        expect(selectedTopics()).toEqual([accelerometer, dataTypeA]);
+        expect(routerNavigate.mock.lastCall![1].queryParams.topics).toBe('VCU/IMU/Accelerometer,BMS/Pack/SoC');
+        expect(shownLines()).toEqual([
+          ['VCU/IMU/Accelerometer', [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]]],
+          ['BMS/Pack/SoC', [[{ x: 700, y: 87 }]]]
+        ]);
+      });
+
+      it('still draws the link when its topics are the ones already selected', async () => {
+        topicService.setSelectedDataTypes([accelerometer, dataTypeA]);
+
+        await openOnPage();
+
+        expect(shownLines()).toEqual([
+          ['VCU/IMU/Accelerometer', [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]]],
+          ['BMS/Pack/SoC', [[{ x: 700, y: 87 }]]]
+        ]);
+      });
+
+      it("removes a deselected topic's line and keeps the rest; a topic the link lacks gets an empty line", async () => {
+        await openOnPage();
+        const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+        topicService.removeDataType(accelerometer);
+        expect(shownLines()).toEqual([['BMS/Pack/SoC', [[{ x: 700, y: 87 }]]]]);
+
+        topicService.addDataType(dataTypeB);
+        expect(shownLines()).toEqual([
+          ['BMS/Pack/SoC', [[{ x: 700, y: 87 }]]],
+          ['MPU/State/Speed', []]
+        ]);
+        expect(page().rightHeader).toBe('Saved: Run #12');
+        expect(toast).not.toHaveBeenCalled();
+      });
+
+      it.each([
+        ['a Run', (p: GraphPageComponent) => p.onRunSelected({ id: 3 } as Run), 2],
+        ['a range', (p: GraphPageComponent) => p.onSelectPreset(5), 2],
+        ['Real Time', (p: GraphPageComponent) => p.onSetRealtime(), 0]
+      ])('leaves the saved graph for %s, which takes up its topics', async (_, pick, queries) => {
+        await openOnPage();
+        const query = vi.spyOn(TestBed.inject(APIService), 'query');
+
+        pick(page());
+
+        expect(page().savedGraph).toBeUndefined();
+        expect(shownLines()).toEqual([
+          ['VCU/IMU/Accelerometer', []],
+          ['BMS/Pack/SoC', []]
+        ]);
+        expect(query).toHaveBeenCalledTimes(queries);
+      });
+    });
   });
 
   describe('range input', () => {
@@ -342,6 +418,67 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       expect(selected()).toEqual([both]);
       expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeA, dataTypeB]);
     });
+  });
+});
+
+// With the real Router: opening a link navigates twice, once to take #graph= off the URL and once to put its topics in
+describe('GraphPageComponent — graph link URL', () => {
+  let dataTypes: BehaviorSubject<DataType[] | null>;
+
+  beforeEach(() => {
+    dataTypes = new BehaviorSubject<DataType[] | null>(null);
+    let queryCalls = 0;
+    const apiServiceMock: Pick<APIService, 'query'> = {
+      // The first query is the data types; the rest (runs) never answer
+      query: <T>() =>
+        ({
+          isLoading: new BehaviorSubject<boolean>(true),
+          data: ++queryCalls === 1 ? dataTypes : new BehaviorSubject(null),
+          isError: new BehaviorSubject<boolean>(false),
+          error: new BehaviorSubject<Error | null>(null)
+        }) as unknown as QueryResponse<T>
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        TopicSelectionService,
+        FaultService,
+        Storage,
+        ToastService,
+        { provide: APIService, useValue: apiServiceMock },
+        provideRouter([{ path: 'graph', component: GraphPageComponent }]),
+        provideLocationMocks()
+      ]
+    });
+  });
+
+  afterEach(() => localStorage.clear());
+
+  it.each([
+    ['in a fresh tab, where the data types load after the link is read', false],
+    ['in a tab already on the page', true]
+  ])("ends on the link's topics and no #graph=, %s", async (_, loadedFirst) => {
+    const encoded = await encodeGraphSnapshot({
+      title: 'Run #12',
+      savedAt: 1765700000000,
+      series: [
+        { topic: 'BMS/Pack/SoC', index: 0, points: [{ x: 700, y: 87 }] },
+        { topic: 'MPU/State/Speed', index: 0, points: [{ x: 700, y: 30 }] }
+      ]
+    });
+    const loaded = [
+      { name: 'BMS/Pack/SoC', unit: '%' },
+      { name: 'MPU/State/Speed', unit: 'mph' }
+    ];
+    const harness = await RouterTestingHarness.create('/graph');
+    if (loadedFirst) dataTypes.next(loaded);
+
+    await harness.navigateByUrl(`/graph#graph=${encoded}`);
+    await vi.waitFor(() => expect(TestBed.inject(TopicSelectionService).getSelectionCount()).toBe(2));
+    dataTypes.next(loaded);
+
+    await vi.waitFor(() =>
+      expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/graph?topics=BMS/Pack/SoC,MPU/State/Speed')
+    );
   });
 });
 

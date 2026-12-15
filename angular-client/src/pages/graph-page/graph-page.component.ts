@@ -281,17 +281,19 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   }
 
   private showSavedGraph(snapshot: GraphSnapshot) {
-    this.clearDataType();
     this.isPaused = false;
     this.run = undefined;
     this.realTime = false;
     this.clearHistoricalRangeState();
     this.savedGraph = snapshot;
     this.rightHeader = `Saved: ${snapshot.title || 'graph'}`;
-    this.selectedDataTypeValuesSubject = snapshotToGraphInfo(snapshot).map(({ label, data }) => ({
-      label,
-      updates: new BehaviorSubject(data)
-    }));
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the link. In a fresh
+    // tab the data types may not have loaded yet, so a topic not found is selected by name.
+    this.topicSelectionService.setSelectedDataTypes(
+      snapshotToGraphInfo(snapshot).map(
+        ({ label }) => this.dataTypes.find((dt) => dt.name === label) ?? { name: label, unit: '' }
+      )
+    );
     this.cdr.detectChanges();
   }
 
@@ -616,8 +618,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
    * @param dataTypes The new array of selected data types
    */
   private processDataTypeSelection = (dataTypes: DataType[]) => {
-    // A saved graph's data is all in its link; picking topics doesn't query for more
-    if (this.savedGraph) return;
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
 
@@ -630,6 +630,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
+    } else if (this.savedGraph !== undefined) {
+      // A saved graph's data is all in its link, so a topic the link lacks stays empty
+      const saved = snapshotToGraphInfo(this.savedGraph);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const data = saved.find((info) => info.label === label)?.data;
+        if (data) updates.next(data);
+      }
     } else {
       this.toastService.add({
         severity: 'error',

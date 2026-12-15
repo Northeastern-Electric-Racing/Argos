@@ -119,6 +119,22 @@ module.exports = {
       },
     },
     {
+      name: 'Its topics are selected',
+      caption:
+        "The sidebar (and the URL) now hold the link's topics. Deselect one and its line leaves the graph; the rest " +
+        'stay, still drawn from the link.',
+      run: async (h) => {
+        await h.page.waitForURL((url) => !url.hash && url.search.includes('Temp_Avg_Value'));
+        await h.click(h.page.getByRole('switch', { name: 'Show only selected topics' }));
+        await h.dwell(1500);
+        await h.click(treeItem(h, /^BMS\/Cells\/Temp_Avg_Value /));
+        await h.page.waitForURL((url) => !url.search.includes('Temp_Avg_Value'));
+        await h.wait(1000); // the chart redraws
+        await h.park(600, 130); // off the chart, so no tooltip
+        await h.dwell(2500);
+      },
+    },
+    {
       name: 'Zoom in',
       caption:
         'The saved graph zooms like any other. The spike found a 20-minute, 10-topic Run is ~156k characters at full ' +
