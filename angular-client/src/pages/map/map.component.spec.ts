@@ -728,6 +728,16 @@ describe('MapComponent map', () => {
     expect(fitBounds).not.toHaveBeenCalled();
   });
 
+  it('comes back with the sort it was left with', () => {
+    const { fixture, page } = selected([placed]);
+    page.lapSort.set({ column: 'time', direction: 'ascending' });
+    fixture.detectChanges();
+    fixture.destroy();
+    const back = TestBed.createComponent(MapComponent).debugElement.injector.get(MapPageService);
+
+    expect(back.lapSort()).toEqual({ column: 'time', direction: 'ascending' });
+  });
+
   it("leaves the map where it is as a track is selected once there's a trace", () => {
     const view = selected([track(7), { ...placed, id: 8 }]);
     const fitBounds = loadMap(view);

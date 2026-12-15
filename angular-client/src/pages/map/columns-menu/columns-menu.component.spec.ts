@@ -128,6 +128,26 @@ describe('ColumnsMenuComponent', () => {
     expect(open()).toBe(false);
   });
 
+  it('puts the laps back in their default order when the column they are sorted by is hidden', async () => {
+    const { page, choose } = await setup();
+    page.lapSort.set({ column: 'time', direction: 'ascending' });
+
+    await choose('Energy');
+
+    expect(page.lapSort()).toEqual({ column: 'time', direction: 'ascending' });
+
+    page.lapSort.set({ column: 'delta', direction: 'descending' });
+    await choose('Δ best');
+
+    expect(page.lapSort()).toBeNull();
+
+    await choose('SoC at end');
+    page.lapSort.set({ column: 'socEnd', direction: 'ascending' });
+    await choose('SoC at end');
+
+    expect(page.lapSort()).toBeNull();
+  });
+
   it('moves focus to the open tab when it hides with focus on it or in its popover, not to the page', async () => {
     const { fixture, storage, trigger, read } = await setup();
     const focused = () => document.activeElement?.getAttribute('aria-label');

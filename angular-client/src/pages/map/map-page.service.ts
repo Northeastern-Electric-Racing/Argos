@@ -20,7 +20,7 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
-import { DEFAULT_COLUMNS, SIDEBAR_PX, widthFor } from './laps-columns';
+import { DEFAULT_COLUMNS, LapColumn, SIDEBAR_PX, widthFor } from './laps-columns';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -52,14 +52,20 @@ type SidebarTab = 'track' | 'laps';
 /** A lap being driven, with when it began on the browser's clock, which its running time counts from */
 type ShownLiveLap = LiveLap & { startedAt: number };
 type ShownRunLaps = Omit<RunLaps, 'live'> & { live: Record<number, ShownLiveLap> };
+/** The laps table's order, by a column title; the directions are aria-sort's */
+type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 /**
- * The live laps' starts as the page was last left, for coming back to it: with GPS gone, a live lap's newest fix no
- * longer says how long it has run
+ * The sort and the live laps' starts as the page was last left, for coming back to it. In memory only: they're about
+ * one run's laps.
  */
-const LEFT = new InjectionToken<{ liveStarts?: Map<number, number> }>('LEFT', { providedIn: 'root', factory: () => ({}) });
+const LEFT = new InjectionToken<{
+  sort?: LapSort | null;
+  // With GPS gone, its newest fix no longer says how long the live lap has run
+  liveStarts?: Map<number, number>;
+}>('LEFT', { providedIn: 'root', factory: () => ({}) });
 
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
@@ -120,6 +126,8 @@ export class MapPageService {
     },
     { equal: sameJson }
   );
+  /** How the laps table sorts its completed laps; newest first while null */
+  lapSort = signal<LapSort | null>(this.left.sort ?? null);
   /** The laps table's columns after # and Time: the Topics menu shows and hides them */
   columns = signal(DEFAULT_COLUMNS);
   /** Those the table shows */
@@ -164,7 +172,10 @@ export class MapPageService {
   readonly gpsStale = computed(() => this.gpsStaleForMs() > GPS_STALE_MS);
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.left.liveStarts = this.liveStarts));
+    inject(DestroyRef).onDestroy(() => {
+      this.left.sort = this.lapSort();
+      this.left.liveStarts = this.liveStarts;
+    });
     // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
     // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
     // already.

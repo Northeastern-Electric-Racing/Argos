@@ -40,6 +40,13 @@ export const liveFix = (lat: number, timeMs: number) => ({
 export const showing = (...shown: OptionalColumn[]): ColumnChoice[] =>
   OPTIONAL_COLUMNS.map((id) => ({ id, shown: shown.includes(id) }));
 
+/** An element's text as a screen reader reads it, without its icons, whose text is their names */
+export const textOf = (element: Element) => {
+  const read = element.cloneNode(true) as Element;
+  read.querySelectorAll('ui-icon').forEach((icon) => icon.remove());
+  return read.textContent?.trim();
+};
+
 export const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
 export const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
 export const pending = new Promise<Response>(() => undefined);
