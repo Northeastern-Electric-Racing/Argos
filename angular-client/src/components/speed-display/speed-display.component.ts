@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
 import HalfGaugeComponent from '../half-gauge/half-gauge.component';
@@ -13,11 +13,10 @@ import HalfGaugeComponent from '../half-gauge/half-gauge.component';
 })
 export default class SpeedDisplayComponent {
   private storage = inject(Storage);
-  private readonly speedTopic = liveTopic(
-    this.storage,
+  private readonly speedTopic = this.storage.watch(
     () => topics.speed(),
     (raw) => parseInt(raw)
   );
   readonly graphTopics = graphTopicsOf([this.speedTopic]);
-  readonly speed = computed(() => this.speedTopic.value() ?? 0);
+  readonly speed = computed(() => this.speedTopic() ?? 0);
 }

@@ -8,7 +8,6 @@ import {
   segmentInfo
 } from 'src/utils/bms.utils';
 import { topics } from 'src/utils/topic.utils';
-import { liveTopic } from 'src/utils/topic-bindings';
 import { BatteryLevelIndicatorComponent } from '../../../../components/battery-level-indicator/battery-level-indicator.component';
 import { GlanceThermometerComponent } from '../../../../components/glance-thermometer/glance-thermometer.component';
 import { InfoPanelComponent } from '../../../../components/info-panel/info-panel.component';
@@ -35,8 +34,8 @@ export class BmsAtAGlanceComponent {
   private storage = inject(Storage);
 
   /** A topic's latest value, parsed; undefined until one arrives. */
-  private live = <T = number>(topic: string, parse?: (raw: string) => T) =>
-    liveTopic(this.storage, () => topic, parse).value;
+  private live = <T = number>(topic: string, parse: (raw: string) => T = parseFloat as (raw: string) => T) =>
+    this.storage.watch(() => topic, parse);
   private int = (raw: string) => parseInt(raw);
   private chip = (raw: string) => getChipFromTopicValue(parseInt(raw));
 

@@ -7,6 +7,17 @@ import { RunLaps, Track } from 'src/utils/types.utils';
 /** How often topics nothing reads any more leave the list the server sends this client. */
 export const TOPIC_SWEEP_MS = 2500;
 
+/**
+ * A topic's latest value as a signal, undefined until one arrives. It carries the topic it reads, so a widget's graph
+ * link can list the same topics it shows.
+ */
+export type WatchedTopic<T> = Signal<T | undefined> & {
+  /** The topic read now; undefined reads nothing. */
+  topic: Signal<string | undefined>;
+  /** False for a topic the graph page cannot show (mock or unstored): it gets no graph link. */
+  graphable?: boolean;
+};
+
 type Topic = {
   /** Fed by addValue. */
   values: Subject<DataValue>;
@@ -68,12 +79,22 @@ export default class Storage {
   };
 
   /**
-   * The latest value of a topic as a signal, undefined until one arrives. The topic may read signals, such as a
-   * component's inputs: the value follows it, and an undefined topic reads nothing. Call it in an injection context
-   * (a component's field or constructor); the topic stays on the server's list while that component lives, and an
-   * old topic leaves it at the next sweep once nothing reads it.
+   * The latest value of a topic as a signal, undefined until one arrives: the whole value, or its first field parsed
+   * with `parse`. The topic may read signals, such as a component's inputs: the value follows it, and an undefined
+   * topic reads nothing. Call it in an injection context (a component's field or constructor); the topic stays on the
+   * server's list while that component lives, and an old topic leaves it at the next sweep once nothing reads it.
    */
-  public watch = (topic: () => string | undefined): Signal<DataValue | undefined> => {
+  public watch(topic: () => string | undefined): WatchedTopic<DataValue>;
+  public watch<T>(
+    topic: () => string | undefined,
+    parse: (raw: string) => T,
+    options?: { graphable?: boolean }
+  ): WatchedTopic<T>;
+  public watch<T>(
+    topic: () => string | undefined,
+    parse?: (raw: string) => T,
+    options: { graphable?: boolean } = {}
+  ): WatchedTopic<DataValue | T> {
     const current = computed(topic);
     effect((onCleanup) => {
       const key = current();
@@ -81,14 +102,21 @@ export default class Storage {
       untracked(() => this.addReader(key));
       onCleanup(() => this.removeReader(key));
     });
-    return computed(() => {
+    const latest = computed(() => {
       const key = current();
       if (key === undefined) return undefined;
       // Make the topic's signal outside tracking, then track reading it
-      const latest = untracked(() => this.latestOf(key));
-      return latest();
+      const value = untracked(() => this.latestOf(key));
+      return value();
     });
-  };
+    const value: Signal<DataValue | T | undefined> = parse
+      ? computed(() => {
+          const raw = latest();
+          return raw === undefined ? undefined : parse(raw.values[0]);
+        })
+      : latest;
+    return Object.assign(value, { topic: current, graphable: options.graphable });
+  }
 
   /** Delivers a value to the topic's readers; a topic nothing reads drops it. */
   public addValue = (key: string, value: DataValue): void => {

@@ -3,7 +3,7 @@ import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { DataValue } from 'src/utils/socket.utils';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from './topic-bindings';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from './topic-bindings';
 
 const value = (v: string): DataValue => ({ values: [v], time: 0 }) as unknown as DataValue;
 const destroyRef = { onDestroy: () => () => undefined } as unknown as DestroyRef;
@@ -69,15 +69,15 @@ describe('topic bindings', () => {
   });
 });
 
-describe('liveTopic', () => {
+describe('Storage.watch with a parser', () => {
   let storage: Storage;
   let injector: EnvironmentInjector;
-  /** A widget's liveTopic, living until the test ends. */
+  /** A widget's watched topic, living until the test ends. */
   const live = <T = number>(
     topic: () => string | undefined,
-    parse?: (raw: string) => T,
+    parse: (raw: string) => T = parseFloat as (raw: string) => T,
     options?: { graphable?: boolean }
-  ) => runInInjectionContext(injector, () => liveTopic<T>(storage, topic, parse, options));
+  ) => runInInjectionContext(injector, () => storage.watch(topic, parse, options));
 
   beforeEach(() => {
     storage = TestBed.inject(Storage);
@@ -89,9 +89,9 @@ describe('liveTopic', () => {
   it('is undefined until a value arrives, then the latest parsed as a number', () => {
     const temp = live(() => 'pack/temp');
     TestBed.tick();
-    expect(temp.value()).toBeUndefined();
+    expect(temp()).toBeUndefined();
     storage.addValue('pack/temp', value('21.5'));
-    expect(temp.value()).toBe(21.5);
+    expect(temp()).toBe(21.5);
   });
 
   it('parses with the given function', () => {
@@ -101,7 +101,7 @@ describe('liveTopic', () => {
     );
     TestBed.tick();
     storage.addValue('fault', value('1'));
-    expect(faulted.value()).toBe(true);
+    expect(faulted()).toBe(true);
   });
 
   it('follows its topic, and its graph link follows too', () => {
@@ -113,7 +113,7 @@ describe('liveTopic', () => {
     segment.set(2);
     TestBed.tick();
     storage.addValue('seg/2', value('3.7'));
-    expect(voltage.value()).toBe(3.7);
+    expect(voltage()).toBe(3.7);
     expect(graphTopicsOf([voltage])).toEqual(['seg/2']);
   });
 

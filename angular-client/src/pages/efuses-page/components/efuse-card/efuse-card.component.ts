@@ -1,6 +1,6 @@
 import { Component, OnInit, input, computed, signal, viewChild, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { decimalPipe } from 'src/utils/pipes.utils';
 import { sendConfig } from 'src/api/car-command.api';
 import { EFUSE_TOPICS } from '../../efuses-page.topics';
@@ -146,34 +146,28 @@ export default class EfuseCardComponent implements OnInit {
 
   /** The topics the card shows the latest value of. */
   private readonly live = {
-    adcRaw: liveTopic(
-      this.storage,
+    adcRaw: this.storage.watch(
       () => this.resolvedAdcDataType(),
       (raw) => parseInt(raw)
     ),
-    voltage: liveTopic(
-      this.storage,
+    voltage: this.storage.watch(
       () => this.resolvedVoltageDataType(),
       (raw) => decimalPipe(raw, 2)
     ),
-    current: liveTopic(
-      this.storage,
+    current: this.storage.watch(
       () => this.resolvedCurrentDataType(),
       (raw) => decimalPipe(raw, 2)
     ),
-    isFaulted: liveTopic(
-      this.storage,
+    isFaulted: this.storage.watch(
       () => this.resolvedFaultedDataType(),
       (raw) => Number(raw) === 1
     ),
-    isEnabled: liveTopic(
-      this.storage,
+    isEnabled: this.storage.watch(
       () => this.resolvedEnabledDataType(),
       (raw) => Number(raw) === 1
     ),
     // The AUTO-mode telemetry value (Type 2 cards only)
-    autoValue: liveTopic(
-      this.storage,
+    autoValue: this.storage.watch(
       () => this.autoDataType(),
       (raw) => decimalPipe(raw, this.autoDecimals())
     )
@@ -222,12 +216,12 @@ export default class EfuseCardComponent implements OnInit {
   });
 
   // ── Data properties ──
-  readonly adcRaw = computed(() => this.live.adcRaw.value() ?? 0);
-  readonly voltage = computed(() => this.live.voltage.value() ?? 0);
-  readonly current = computed(() => this.live.current.value() ?? 0);
-  readonly isFaulted = computed(() => this.live.isFaulted.value() ?? false);
-  readonly isEnabled = computed(() => this.live.isEnabled.value() ?? false);
-  readonly autoValue = computed(() => this.live.autoValue.value() ?? 0);
+  readonly adcRaw = computed(() => this.live.adcRaw() ?? 0);
+  readonly voltage = computed(() => this.live.voltage() ?? 0);
+  readonly current = computed(() => this.live.current() ?? 0);
+  readonly isFaulted = computed(() => this.live.isFaulted() ?? false);
+  readonly isEnabled = computed(() => this.live.isEnabled() ?? false);
+  readonly autoValue = computed(() => this.live.autoValue() ?? 0);
   switchState = signal<EfuseSwitchState>('OFF');
   controlStateDisplay = signal<string>('Null');
 

@@ -1,6 +1,6 @@
 import { Component, OnInit, computed, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { decimalPipe } from 'src/utils/pipes.utils';
 import { GraphData } from 'src/utils/types.utils';
 import { topics } from 'src/utils/topic.utils';
@@ -35,20 +35,18 @@ export default class HighLowCellDisplayComponent implements OnInit {
   private storage = inject(Storage);
   /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
   private readonly live = {
-    lowCellVoltage: liveTopic(
-      this.storage,
+    lowCellVoltage: this.storage.watch(
       () => topics.lowVoltsValue(),
       (raw) => decimalPipe(raw, 3)
     ),
-    highCellVoltage: liveTopic(
-      this.storage,
+    highCellVoltage: this.storage.watch(
       () => topics.highVoltsValue(),
       (raw) => decimalPipe(raw, 3)
     )
   };
   readonly graphTopics = graphTopicsOf(Object.values(this.live));
-  readonly lowCellVoltage = computed(() => this.live.lowCellVoltage.value() ?? 0);
-  readonly highCellVoltage = computed(() => this.live.highCellVoltage.value() ?? 0);
+  readonly lowCellVoltage = computed(() => this.live.lowCellVoltage() ?? 0);
+  readonly highCellVoltage = computed(() => this.live.highCellVoltage() ?? 0);
   readonly delta = computed(() => decimalPipe((this.highCellVoltage() - this.lowCellVoltage()).toFixed(3), 3));
   /** The graph reads its arrays on its own timer, so they take every value, pushed in place. */
   private readonly graphPoints: TopicBinding[] = [

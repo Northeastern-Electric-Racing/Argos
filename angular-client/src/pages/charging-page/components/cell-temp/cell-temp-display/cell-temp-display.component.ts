@@ -1,6 +1,6 @@
 import { Component, OnInit, computed, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { GraphData } from 'src/utils/types.utils';
 import { topics } from 'src/utils/topic.utils';
@@ -35,12 +35,12 @@ export default class CellTempDisplayComponent implements OnInit {
   private storage = inject(Storage);
   /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
   private readonly live = {
-    maxTemp: liveTopic(this.storage, () => topics.highTempValue(), floatPipe),
-    avgTemp: liveTopic(this.storage, () => topics.tempAvgValue(), floatPipe)
+    maxTemp: this.storage.watch(() => topics.highTempValue(), floatPipe),
+    avgTemp: this.storage.watch(() => topics.tempAvgValue(), floatPipe)
   };
   readonly graphTopics = graphTopicsOf(Object.values(this.live));
-  readonly maxTemp = computed(() => this.live.maxTemp.value() ?? 0);
-  readonly avgTemp = computed(() => this.live.avgTemp.value() ?? 0);
+  readonly maxTemp = computed(() => this.live.maxTemp() ?? 0);
+  readonly avgTemp = computed(() => this.live.avgTemp() ?? 0);
   /** The graph reads its array on its own timer, so it takes every value, pushed in place. */
   private readonly graphPoints: TopicBinding[] = [
     {

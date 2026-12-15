@@ -1,5 +1,4 @@
 import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
-import { liveTopic } from 'src/utils/topic-bindings';
 import { EFUSE_TOPICS } from './efuses-page.topics';
 
 import EfuseCardComponent, { EfuseLockMode } from './components/efuse-card/efuse-card.component';
@@ -40,11 +39,10 @@ export default class EfusesPageComponent {
   // LV Battery chip data for the status bar. Warning is driven purely by the firmware
   // low-voltage fault flag (never a hardcoded voltage cutoff); this is the physical LV
   // battery (VCU/LV/voltage), distinct from the LV eFuse card (VCU/eFuses/LV/Voltage).
-  readonly voltage = liveTopic(this.storage, () => EFUSE_TOPICS.VCU.LV.Voltage).value;
-  private readonly lowVoltageFault = liveTopic(
-    this.storage,
+  readonly voltage = this.storage.watch(() => EFUSE_TOPICS.VCU.LV.Voltage, parseFloat);
+  private readonly lowVoltageFault = this.storage.watch(
     () => EFUSE_TOPICS.VCU.LV.LowVoltageFault,
     (raw) => Number(raw) === 1
-  ).value;
+  );
   readonly faulted = computed(() => this.lowVoltageFault() ?? false);
 }

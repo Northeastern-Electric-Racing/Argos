@@ -3,7 +3,7 @@ import HalfGaugeComponent from 'src/components/half-gauge/half-gauge.component';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import { GaugeStatComponent } from 'src/components/gauge-stat/gauge-stat.component';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import SessionsPanelComponent from './sessions-panel/sessions-panel.component';
 import TimerHeroComponent from './timer-hero/timer-hero.component';
@@ -40,13 +40,13 @@ export default class LapTimerPageComponent implements OnInit {
   } as const;
 
   /** Every topic the page shows, listed once: each gauge's value and graph link both come from these. */
-  private readonly speed = liveTopic(this.storage, () => topics.speed());
-  private readonly soc = liveTopic(this.storage, () => topics.stateOfCharge());
-  private readonly motorTemp = liveTopic(this.storage, () => topics.motorTemp());
+  private readonly speed = this.storage.watch(() => topics.speed(), parseFloat);
+  private readonly soc = this.storage.watch(() => topics.stateOfCharge(), parseFloat);
+  private readonly motorTemp = this.storage.watch(() => topics.motorTemp(), parseFloat);
 
-  readonly liveSpeed = computed(() => this.speed.value() || 0);
-  readonly liveSoc = computed(() => this.soc.value() || 0);
-  readonly liveMotorTemp = computed(() => this.motorTemp.value() || 0);
+  readonly liveSpeed = computed(() => this.speed() || 0);
+  readonly liveSoc = computed(() => this.soc() || 0);
+  readonly liveMotorTemp = computed(() => this.motorTemp() || 0);
 
   readonly speedGraphTopics = graphTopicsOf([this.speed]);
   readonly socGraphTopics = graphTopicsOf([this.soc]);

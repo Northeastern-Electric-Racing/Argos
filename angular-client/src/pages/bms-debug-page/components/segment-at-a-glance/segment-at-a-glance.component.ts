@@ -1,7 +1,7 @@
 import { Component, computed, inject, input, DestroyRef, ChangeDetectionStrategy, OnInit, signal } from '@angular/core';
 import { ConnectionDotConfig, ThermometerConfig } from 'src/components/info-value-dispaly/info-value-display.component';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { Chip, getCellVoltageStatusColor, Segment } from 'src/utils/bms.utils';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -34,10 +34,10 @@ export class SegmentAtAGlanceComponent implements OnInit {
   segmentNumber = input.required<Segment>();
   /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
   private readonly live = {
-    voltage: liveTopic(this.storage, () => topics.segmentVoltage(this.segmentNumber())),
-    temperature: liveTopic(this.storage, () => topics.segmentTemp(this.segmentNumber())),
-    alphaChipTemp: liveTopic(this.storage, () => topics.dieTemp(this.segmentNumber(), Chip.Alpha)),
-    betaChipTemp: liveTopic(this.storage, () => topics.dieTemp(this.segmentNumber(), Chip.Beta))
+    voltage: this.storage.watch(() => topics.segmentVoltage(this.segmentNumber()), parseFloat),
+    temperature: this.storage.watch(() => topics.segmentTemp(this.segmentNumber()), parseFloat),
+    alphaChipTemp: this.storage.watch(() => topics.dieTemp(this.segmentNumber(), Chip.Alpha), parseFloat),
+    betaChipTemp: this.storage.watch(() => topics.dieTemp(this.segmentNumber(), Chip.Beta), parseFloat)
   };
   /** A PEC error names one failing chip: even for alpha, odd for beta. Each light keeps the last of its kind. */
   private readonly crc: TopicBinding = {
@@ -54,10 +54,10 @@ export class SegmentAtAGlanceComponent implements OnInit {
     }
   };
   graphTopics = computed(() => graphTopicsOf([...Object.values(this.live), this.crc]));
-  readonly voltage = computed(() => this.live.voltage.value() ?? 0);
-  readonly temperature = computed(() => this.live.temperature.value() ?? 0);
-  readonly alphaChipTemp = computed(() => this.live.alphaChipTemp.value() ?? 0);
-  readonly betaChipTemp = computed(() => this.live.betaChipTemp.value() ?? 0);
+  readonly voltage = computed(() => this.live.voltage() ?? 0);
+  readonly temperature = computed(() => this.live.temperature() ?? 0);
+  readonly alphaChipTemp = computed(() => this.live.alphaChipTemp() ?? 0);
+  readonly betaChipTemp = computed(() => this.live.betaChipTemp() ?? 0);
   readonly alphaCrc = signal(0);
   readonly betaCrc = signal(0);
   private readonly thermometer = (currentValue: number): ThermometerConfig => ({

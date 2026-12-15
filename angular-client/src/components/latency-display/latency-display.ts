@@ -1,7 +1,6 @@
 import { Component, computed, inject, input, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
-import { liveTopic } from 'src/utils/topic-bindings';
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
 
 import { DividerComponent } from '../divider/divider';
@@ -20,18 +19,16 @@ export default class LatencyDisplayComponent {
   lowVal = input<number>(0);
   medVal = input<number>(50);
   highVal = input<number>(100);
-  private readonly latencyTopic = liveTopic(
-    this.storage,
+  private readonly latencyTopic = this.storage.watch(
     () => topics.latency(),
     (raw) => parseInt(raw)
   );
-  private readonly newLatencyTopic = liveTopic(
-    this.storage,
+  private readonly newLatencyTopic = this.storage.watch(
     () => topics.newLatency(),
     (raw) => parseInt(raw)
   );
-  readonly latency = computed(() => this.latencyTopic.value() ?? 0);
-  readonly newLatency = computed(() => this.newLatencyTopic.value() ?? 0);
+  readonly latency = computed(() => this.latencyTopic() ?? 0);
+  readonly newLatency = computed(() => this.newLatencyTopic() ?? 0);
 
   mapColor = (latency: number, medVal: number): string => {
     if (latency < (3 * medVal) / 4) {

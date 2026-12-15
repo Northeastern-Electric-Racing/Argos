@@ -6,7 +6,7 @@ import { InfoBackgroundComponent } from 'src/components/info-background/info-bac
 import SevenSegmentDisplayComponent from '../seven-segment-display/seven-segment-display.component';
 import { LockButtonComponent } from '../lock-button/lock-button.component';
 import IndicatorLightComponent from '../indicator-light/indicator-light.component';
-import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { legendClass, panelButtonClass, panelGroupClass } from '../../efuses.classes';
@@ -54,21 +54,21 @@ export default class RtdsDebugCardComponent {
   readonly echo = EFUSE_TOPICS.VCU.Echo;
   /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
   private readonly live = {
-    pinState: liveTopic(this.storage, () => this.rtdsTopics.Pin_State, numberOrNothing),
-    soundingState: liveTopic(this.storage, () => this.rtdsTopics.Sounding_State, numberOrNothing),
-    reverseState: liveTopic(this.storage, () => this.rtdsTopics.Reverse_State, numberOrNothing),
-    errorState: liveTopic(this.storage, () => this.rtdsTopics.Error_State, numberOrNothing),
-    shutdown: liveTopic(this.storage, () => this.echo.BMS_Shutdown, numberOrNothing)
+    pinState: this.storage.watch(() => this.rtdsTopics.Pin_State, numberOrNothing),
+    soundingState: this.storage.watch(() => this.rtdsTopics.Sounding_State, numberOrNothing),
+    reverseState: this.storage.watch(() => this.rtdsTopics.Reverse_State, numberOrNothing),
+    errorState: this.storage.watch(() => this.rtdsTopics.Error_State, numberOrNothing),
+    shutdown: this.storage.watch(() => this.echo.BMS_Shutdown, numberOrNothing)
   };
   readonly graphTopics = graphTopicsOf(Object.values(this.live));
 
   protected readonly displays = [
-    { label: 'Pin State', value: computed(() => this.live.pinState.value() ?? 0) },
-    { label: 'Sounding State', value: computed(() => this.live.soundingState.value() ?? 0) },
-    { label: 'Reverse State', value: computed(() => this.live.reverseState.value() ?? 0) },
-    { label: 'Error State', value: computed(() => this.live.errorState.value() ?? 0) }
+    { label: 'Pin State', value: computed(() => this.live.pinState() ?? 0) },
+    { label: 'Sounding State', value: computed(() => this.live.soundingState() ?? 0) },
+    { label: 'Reverse State', value: computed(() => this.live.reverseState() ?? 0) },
+    { label: 'Error State', value: computed(() => this.live.errorState() ?? 0) }
   ];
-  readonly shutdown = computed(() => (this.live.shutdown.value() ?? 0) !== 0);
+  readonly shutdown = computed(() => (this.live.shutdown() ?? 0) !== 0);
 
   isLocked = signal<boolean>(true);
 

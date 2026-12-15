@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -22,13 +22,12 @@ enum BMSMODE {
 })
 export default class BMSModeDisplayComponent {
   private storage = inject(Storage);
-  private readonly bmsModeTopic = liveTopic(
-    this.storage,
+  private readonly bmsModeTopic = this.storage.watch(
     () => topics.bmsMode(),
     (raw) => floatPipe(raw) as BMSMODE
   );
   readonly graphTopics = graphTopicsOf([this.bmsModeTopic]);
-  readonly bmsMode = computed(() => this.bmsModeTopic.value() ?? BMSMODE.READY);
+  readonly bmsMode = computed(() => this.bmsModeTopic() ?? BMSMODE.READY);
 
   private colorMap: { [key in BMSMODE]: string } = {
     [BMSMODE.DEFAULT]: 'grey',

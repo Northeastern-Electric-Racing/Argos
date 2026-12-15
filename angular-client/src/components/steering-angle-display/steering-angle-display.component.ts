@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
-import { liveTopic } from 'src/utils/topic-bindings';
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
 import TypographyComponent from '../typography/typography.component';
 
@@ -19,6 +18,6 @@ import TypographyComponent from '../typography/typography.component';
 })
 export class SteeringAngleDisplayComponent {
   private storage = inject(Storage);
-  private readonly steeringAngleTopic = liveTopic(this.storage, () => topics.steeringAngle(), floatPipe);
-  readonly steeringAngle = computed(() => this.steeringAngleTopic.value() ?? 0);
+  private readonly steeringAngleTopic = this.storage.watch(() => topics.steeringAngle(), floatPipe);
+  readonly steeringAngle = computed(() => this.steeringAngleTopic() ?? 0);
 }
