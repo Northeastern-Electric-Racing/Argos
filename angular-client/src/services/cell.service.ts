@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Signal, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { ALPHA_THERM_CELL_MAP, BETA_THERM_CELL_MAP, BMS_CONFIG } from 'src/utils/bms.config';
 import { allSegments, Chip, numToSegmentType, Segment } from 'src/utils/bms.utils';
@@ -62,6 +62,8 @@ export class CellService {
   private storageService = inject(Storage);
   private perSegmentAlphaCells: CellReading[][] = startingPerSegmentAlphaCells;
   private perSegmentBetaCells: CellReading[][] = startingPerSegmentBetaCells;
+  /** Per segment: counts each change to its readings, which are changed in place, so a view that shows them redraws. */
+  private revisions = allSegments.map(() => signal(0));
 
   /** Per segment: how many hold its cell topics, their subscriptions, and a pending teardown. */
   private segments = allSegments.map(() => ({
@@ -113,7 +115,13 @@ export class CellService {
       cell.temp = cell.voltage = cell.svolts = undefined;
       cell.balancing = cell.cvs = cell.ow = undefined;
     }
+    this.changed(segment);
   };
+
+  private changed = (segment: Segment) => this.revisions[segment].update((revision) => revision + 1);
+
+  /** Changes each time a reading of the segment changes: read it with the readings to redraw with them. */
+  revisionOf = (segment: Segment): Signal<number> => this.revisions[segment].asReadonly();
 
   private subscribeToAlphaCellInfo = (index: Segment, subscription: Subscription) => {
     const segmentAlphaCells = this.perSegmentAlphaCells[index];
@@ -123,6 +131,7 @@ export class CellService {
     allAlphaThermValues.forEach((therm, thermIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaTemp(segmentNumber, therm)).subscribe((data) => {
+          this.changed(index);
           const temp = parseFloat(data.values[0]);
           const cellIndices = ALPHA_THERM_CELL_MAP[thermIndex] ?? [];
           for (const cellIdx of cellIndices) {
@@ -138,6 +147,7 @@ export class CellService {
     allAlphaVoltValues.forEach((volt, voltIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaVolt(segmentNumber, volt)).subscribe((data) => {
+          this.changed(index);
           segmentAlphaCells[voltIndex].voltage = parseFloat(data.values[0]);
         })
       );
@@ -147,6 +157,7 @@ export class CellService {
     allAlphaSVoltValues.forEach((sVolt, sVoltIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaSVolt(segmentNumber, sVolt)).subscribe((data) => {
+          this.changed(index);
           segmentAlphaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
         })
       );
@@ -156,6 +167,7 @@ export class CellService {
     allAlphaBurnValues.forEach((burn, burnIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaBurning(segmentNumber, burn)).subscribe((data) => {
+          this.changed(index);
           segmentAlphaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
         })
       );
@@ -165,6 +177,7 @@ export class CellService {
     allAlphaCvsValues.forEach((cvs, cvsIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaCvs(segmentNumber, cvs)).subscribe((data) => {
+          this.changed(index);
           segmentAlphaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
         })
       );
@@ -174,6 +187,7 @@ export class CellService {
     allAlphaOwValues.forEach((ow, owIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaOw(segmentNumber, ow)).subscribe((data) => {
+          this.changed(index);
           segmentAlphaCells[owIndex].ow = parseInt(data.values[0]) === 1;
         })
       );
@@ -188,6 +202,7 @@ export class CellService {
     allBetaThermValues.map((therm, thermIndex) => {
       subscription.add(
         this.storageService.get(topics.betaTemp(segmentNumber, therm)).subscribe((data) => {
+          this.changed(index);
           const temp = parseFloat(data.values[0]);
           const cellIndices = BETA_THERM_CELL_MAP[thermIndex] ?? [];
           for (const cellIdx of cellIndices) {
@@ -203,6 +218,7 @@ export class CellService {
     allBetaVoltValues.map((volt, voltIndex) => {
       subscription.add(
         this.storageService.get(topics.betaVolt(segmentNumber, volt)).subscribe((data) => {
+          this.changed(index);
           segmentBetaCells[voltIndex].voltage = parseFloat(data.values[0]);
         })
       );
@@ -212,6 +228,7 @@ export class CellService {
     allBetaSVoltValues.map((sVolt, sVoltIndex) => {
       subscription.add(
         this.storageService.get(topics.betaSVolt(segmentNumber, sVolt)).subscribe((data) => {
+          this.changed(index);
           segmentBetaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
         })
       );
@@ -221,6 +238,7 @@ export class CellService {
     allBetaBurnValues.map((burn, burnIndex) => {
       subscription.add(
         this.storageService.get(topics.betaBurning(segmentNumber, burn)).subscribe((data) => {
+          this.changed(index);
           segmentBetaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
         })
       );
@@ -230,6 +248,7 @@ export class CellService {
     allBetaCvsValues.forEach((cvs, cvsIndex) => {
       subscription.add(
         this.storageService.get(topics.betaCvs(segmentNumber, cvs)).subscribe((data) => {
+          this.changed(index);
           segmentBetaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
         })
       );
@@ -239,6 +258,7 @@ export class CellService {
     allBetaOwValues.forEach((ow, owIndex) => {
       subscription.add(
         this.storageService.get(topics.betaOw(segmentNumber, ow)).subscribe((data) => {
+          this.changed(index);
           segmentBetaCells[owIndex].ow = parseInt(data.values[0]) === 1;
         })
       );
