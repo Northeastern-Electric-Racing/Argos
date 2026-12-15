@@ -1,5 +1,6 @@
-import { Component, OnInit, inject, input, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, inject, input, ChangeDetectionStrategy } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { filter } from 'rxjs';
 import Storage from 'src/services/storage.service';
 
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
@@ -12,21 +13,12 @@ import HStackComponent from 'src/components/hstack/hstack.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, TypographyComponent, HStackComponent]
 })
-export class CurrentRunDisplayComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export class CurrentRunDisplayComponent {
   private storage = inject(Storage);
-  currentRun: number = 0;
+  /** The latest run, kept through any update without one. */
+  readonly currentRun = toSignal(this.storage.getCurrentRunId().pipe(filter((runId) => !!runId)), {
+    initialValue: 0
+  });
   navBarStyle = input<boolean>(false);
   small = input<boolean>(false);
-
-  ngOnInit() {
-    this.storage
-      .getCurrentRunId()
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((runId) => {
-        if (runId) {
-          this.currentRun = runId;
-        }
-      });
-  }
 }

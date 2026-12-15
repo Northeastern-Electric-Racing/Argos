@@ -7,7 +7,7 @@
     />
     <typography
       [variant]="small() ? 'sidebar-label' : 'large-header'"
-      content="#{{ currentRun }}"
+      content="#{{ currentRun() }}"
       textClass="m-0 text-readout text-accent"
     />
   </hstack>
@@ -15,7 +15,7 @@
   <info-background>
     <div class="flex h-full flex-col items-center justify-center">
       <typography variant="header" content="Run" textClass="m-0" />
-      <typography variant="info-subtitle" content="#{{ currentRun }}" />
+      <typography variant="info-subtitle" content="#{{ currentRun() }}" />
     </div>
   </info-background>
 }
