@@ -1,21 +1,16 @@
-<info-background [title]="this.title" svgIcon="battery_charging_2" [graphTopics]="graphTopics()">
+<info-background [title]="title()" svgIcon="battery_charging_2" [graphTopics]="graphTopics()">
   <hstack alignItems="start" justifyContent="start">
     <vstack align="start">
       <hstack spacing="7vw" justifyContent="space-evenly">
         <div class="-mr-[4vw]"></div>
-        <info-value-display [value]="this.vRef" unit="V" subtitle="VRef" [precision]="2"></info-value-display>
-        <info-value-display [value]="this.vRes" unit="V" subtitle="VRes" [precision]="2"></info-value-display>
-        <info-value-display [value]="this.vAnalog" unit="V" subtitle="VAnalog" [precision]="2"></info-value-display>
+        <info-value-display [value]="vRef()" unit="V" subtitle="VRef" [precision]="2"></info-value-display>
+        <info-value-display [value]="vRes()" unit="V" subtitle="VRes" [precision]="2"></info-value-display>
+        <info-value-display [value]="vAnalog()" unit="V" subtitle="VAnalog" [precision]="2"></info-value-display>
       </hstack>
       <hstack spacing="7vw" justifyContent="space-evenly">
         <div class="-mr-[4vw]"></div>
-        <info-value-display [value]="this.vDigital" unit="V" subtitle="VDigital" [precision]="2"></info-value-display>
-        <info-value-display
-          [value]="this.boardTemp"
-          unit="C"
-          subtitle="Board Temperature"
-          [precision]="2"
-        ></info-value-display>
+        <info-value-display [value]="vDigital()" unit="V" subtitle="VDigital" [precision]="2"></info-value-display>
+        <info-value-display [value]="boardTemp()" unit="C" subtitle="Board Temperature" [precision]="2"></info-value-display>
       </hstack>
     </vstack>
   </hstack>

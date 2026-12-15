@@ -252,6 +252,27 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
       expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, 3.60 V');
     });
 
+    it('redraw once a view or a value arrives, with nothing else marking them', async () => {
+      // Angular schedules a redraw on a real timer
+      vi.useRealTimers();
+      fixture.autoDetectChanges();
+      heatMap.setCurrentView(SEGMENT, HeatMapView.Voltage);
+      push(storage, topics.alphaVolt(SEGMENT, CELL), '3.20');
+      push(storage, topics.alphaSVolt(SEGMENT, CELL), '3.40');
+      await fixture.whenStable();
+      expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, 3.20 V');
+
+      // A value alone
+      push(storage, topics.alphaVolt(SEGMENT, CELL), '3.70');
+      await fixture.whenStable();
+      expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, 3.70 V');
+
+      // A view alone
+      heatMap.setCurrentView(SEGMENT, HeatMapView.SVolts);
+      await fixture.whenStable();
+      expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, 3.40 V');
+    });
+
     it('name a tile with no reading by its dash and unit, as no data', () => {
       heatMap.setCurrentView(SEGMENT, HeatMapView.SVolts);
       render();

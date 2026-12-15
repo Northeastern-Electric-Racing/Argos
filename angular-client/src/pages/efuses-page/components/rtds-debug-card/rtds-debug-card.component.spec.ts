@@ -1,15 +1,15 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 import Storage from 'src/services/storage.service';
+import { DataValue } from 'src/utils/socket.utils';
 import RtdsDebugCardComponent from './rtds-debug-card.component';
 
 describe('RtdsDebugCardComponent', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
-  let get: ReturnType<typeof vi.fn>;
+  /** Delivers a value from the car, as the socket does. */
+  const publish = (key: string, value: string) =>
+    TestBed.inject(Storage).addValue(key, { values: [value], time: '0', unit: '' } as unknown as DataValue);
 
   beforeEach(() => {
-    get = vi.fn(() => new Subject());
-    TestBed.configureTestingModule({ providers: [{ provide: Storage, useValue: { get } }] });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
   });
   afterEach(() => vi.restoreAllMocks());
@@ -50,14 +50,26 @@ describe('RtdsDebugCardComponent', () => {
   });
 
   it('says whether shutdown is closed', async () => {
-    const { host } = await setup();
+    const { fixture, host } = await setup();
     expect(host.textContent).toContain('SHUTDOWN CLOSED, off');
+
+    publish(fixture.componentInstance.echo.BMS_Shutdown, '1');
+    await fixture.whenStable();
+    expect(host.textContent).toContain('SHUTDOWN CLOSED, on');
+  });
+
+  it('throws on a value that is not a number when it is read, rather than lighting shutdown', async () => {
+    const { fixture } = await setup();
+    publish(fixture.componentInstance.echo.BMS_Shutdown, 'garbage');
+    expect(() => fixture.componentInstance.shutdown()).toThrow('"garbage"');
+    // Leave before the redraw the value scheduled, which would read it and throw again outside the test
+    fixture.destroy();
   });
 
   it('opens on the graph exactly the topics it subscribes to', async () => {
     const { fixture } = await setup();
-    const subscribed = get.mock.calls.map(([topic]) => topic as string);
-    expect(subscribed.length).toBeGreaterThan(0);
-    expect([...fixture.componentInstance.graphTopics].sort()).toEqual([...subscribed].sort());
+    const read = TestBed.inject(Storage).getTopics();
+    expect(read.length).toBeGreaterThan(0);
+    expect([...fixture.componentInstance.graphTopics].sort()).toEqual([...read].sort());
   });
 });

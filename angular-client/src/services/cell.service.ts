@@ -1,4 +1,4 @@
-import { Injectable, inject } from '@angular/core';
+import { Injectable, Signal, inject, signal } from '@angular/core';
 import { Subscription } from 'rxjs';
 import { ALPHA_THERM_CELL_MAP, BETA_THERM_CELL_MAP, BMS_CONFIG } from 'src/utils/bms.config';
 import { allSegments, Chip, numToSegmentType, Segment } from 'src/utils/bms.utils';
@@ -62,6 +62,8 @@ export class CellService {
   private storageService = inject(Storage);
   private perSegmentAlphaCells: CellReading[][] = startingPerSegmentAlphaCells;
   private perSegmentBetaCells: CellReading[][] = startingPerSegmentBetaCells;
+  /** Per segment: counts each change to its readings, which are changed in place, so a view that shows them redraws. */
+  private revisions = allSegments.map(() => signal(0));
 
   /** Per segment: how many hold its cell topics, their subscriptions, and a pending teardown. */
   private segments = allSegments.map(() => ({
@@ -113,7 +115,13 @@ export class CellService {
       cell.temp = cell.voltage = cell.svolts = undefined;
       cell.balancing = cell.cvs = cell.ow = undefined;
     }
+    this.changed(segment);
   };
+
+  private changed = (segment: Segment) => this.revisions[segment].update((revision) => revision + 1);
+
+  /** Changes each time a reading of the segment changes: read it with the readings to redraw with them. */
+  revisionOf = (segment: Segment): Signal<number> => this.revisions[segment].asReadonly();
 
   private subscribeToAlphaCellInfo = (index: Segment, subscription: Subscription) => {
     const segmentAlphaCells = this.perSegmentAlphaCells[index];
@@ -130,6 +138,7 @@ export class CellService {
               segmentAlphaCells[cellIdx].temp = temp;
             }
           }
+          this.changed(index);
         })
       );
     });
@@ -139,6 +148,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.alphaVolt(segmentNumber, volt)).subscribe((data) => {
           segmentAlphaCells[voltIndex].voltage = parseFloat(data.values[0]);
+          this.changed(index);
         })
       );
     });
@@ -148,6 +158,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.alphaSVolt(segmentNumber, sVolt)).subscribe((data) => {
           segmentAlphaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
+          this.changed(index);
         })
       );
     });
@@ -157,6 +168,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.alphaBurning(segmentNumber, burn)).subscribe((data) => {
           segmentAlphaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });
@@ -166,6 +178,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.alphaCvs(segmentNumber, cvs)).subscribe((data) => {
           segmentAlphaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });
@@ -175,6 +188,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.alphaOw(segmentNumber, ow)).subscribe((data) => {
           segmentAlphaCells[owIndex].ow = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });
@@ -195,6 +209,7 @@ export class CellService {
               segmentBetaCells[cellIdx].temp = temp;
             }
           }
+          this.changed(index);
         })
       );
     });
@@ -204,6 +219,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.betaVolt(segmentNumber, volt)).subscribe((data) => {
           segmentBetaCells[voltIndex].voltage = parseFloat(data.values[0]);
+          this.changed(index);
         })
       );
     });
@@ -213,6 +229,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.betaSVolt(segmentNumber, sVolt)).subscribe((data) => {
           segmentBetaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
+          this.changed(index);
         })
       );
     });
@@ -222,6 +239,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.betaBurning(segmentNumber, burn)).subscribe((data) => {
           segmentBetaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });
@@ -231,6 +249,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.betaCvs(segmentNumber, cvs)).subscribe((data) => {
           segmentBetaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });
@@ -240,6 +259,7 @@ export class CellService {
       subscription.add(
         this.storageService.get(topics.betaOw(segmentNumber, ow)).subscribe((data) => {
           segmentBetaCells[owIndex].ow = parseInt(data.values[0]) === 1;
+          this.changed(index);
         })
       );
     });

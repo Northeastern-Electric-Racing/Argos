@@ -1,13 +1,12 @@
-import { Component, OnInit, inject, signal, viewChild, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, signal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { DataValue } from 'src/utils/socket.utils';
 import { EFUSE_TOPICS } from '../../efuses-page.topics';
 import { sendConfig } from 'src/api/car-command.api';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import SevenSegmentDisplayComponent from '../seven-segment-display/seven-segment-display.component';
 import { LockButtonComponent } from '../lock-button/lock-button.component';
 import IndicatorLightComponent from '../indicator-light/indicator-light.component';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { legendClass, panelButtonClass, panelGroupClass } from '../../efuses.classes';
@@ -27,6 +26,13 @@ const COMMANDS = [
   { value: 3, label: 'Stop Reverse', class: cx(commandClass, tw('bg-danger/10 text-danger')) }
 ] as const;
 
+/** A state's number. These topics only ever carry numbers, so anything else is a bug to surface, not to hide. */
+const toNumber = (raw: string): number => {
+  const value = Number(raw);
+  if (Number.isNaN(value)) throw new Error(`RTDS debug card: expected a number, got "${raw}"`);
+  return value;
+};
+
 /**
  * RTDS Debug: four one-shot commands behind a lock. A command sends only while unlocked, then the card locks
  * again and focus moves to the lock.
@@ -38,44 +44,34 @@ const COMMANDS = [
   host: { class: 'block' },
   imports: [InfoBackgroundComponent, SevenSegmentDisplayComponent, LockButtonComponent, IndicatorLightComponent]
 })
-export default class RtdsDebugCardComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export default class RtdsDebugCardComponent {
   private storage = inject(Storage);
   private focusAfterRender = injectFocusAfterRender();
   private lockButton = viewChild.required(LockButtonComponent);
 
   protected readonly groupClass = cx(panelGroupClass, tw('max-md:grid max-md:grid-cols-2'));
   protected readonly commands = COMMANDS;
-  protected readonly displays = [
-    { label: 'Pin State', value: () => this.pinState },
-    { label: 'Sounding State', value: () => this.soundingState },
-    { label: 'Reverse State', value: () => this.reverseState },
-    { label: 'Error State', value: () => this.errorState }
-  ];
-
   readonly rtdsTopics = EFUSE_TOPICS.VCU.RTDS;
   readonly echo = EFUSE_TOPICS.VCU.Echo;
-  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
-  private readonly bindings: TopicBinding[] = [
-    { topic: this.rtdsTopics.Pin_State, onValue: (value) => this.setState('pinState', value) },
-    { topic: this.rtdsTopics.Sounding_State, onValue: (value) => this.setState('soundingState', value) },
-    { topic: this.rtdsTopics.Reverse_State, onValue: (value) => this.setState('reverseState', value) },
-    { topic: this.rtdsTopics.Error_State, onValue: (value) => this.setState('errorState', value) },
-    { topic: this.echo.BMS_Shutdown, onValue: (value) => this.setShutdown(value) }
+  /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
+  private readonly live = {
+    pinState: this.storage.watch(() => this.rtdsTopics.Pin_State, toNumber),
+    soundingState: this.storage.watch(() => this.rtdsTopics.Sounding_State, toNumber),
+    reverseState: this.storage.watch(() => this.rtdsTopics.Reverse_State, toNumber),
+    errorState: this.storage.watch(() => this.rtdsTopics.Error_State, toNumber),
+    shutdown: this.storage.watch(() => this.echo.BMS_Shutdown, toNumber)
+  };
+  readonly graphTopics = graphTopicsOf(Object.values(this.live));
+
+  protected readonly displays = [
+    { label: 'Pin State', value: computed(() => this.live.pinState() ?? 0) },
+    { label: 'Sounding State', value: computed(() => this.live.soundingState() ?? 0) },
+    { label: 'Reverse State', value: computed(() => this.live.reverseState() ?? 0) },
+    { label: 'Error State', value: computed(() => this.live.errorState() ?? 0) }
   ];
-  readonly graphTopics = graphTopicsOf(this.bindings);
+  readonly shutdown = computed(() => (this.live.shutdown() ?? 0) !== 0);
 
   isLocked = signal<boolean>(true);
-
-  pinState = 0;
-  soundingState = 0;
-  reverseState = 0;
-  errorState = 0;
-  shutdown = false;
-
-  ngOnInit(): void {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
-  }
 
   onLockButtonClick(): void {
     if (this.isLocked()) {
@@ -103,15 +99,5 @@ export default class RtdsDebugCardComponent implements OnInit {
 
   private lockControls(): void {
     this.isLocked.set(true);
-  }
-
-  private setState(field: 'pinState' | 'soundingState' | 'reverseState' | 'errorState', value: DataValue): void {
-    const raw = Number(value.values[0]);
-    if (!Number.isNaN(raw)) this[field] = raw;
-  }
-
-  private setShutdown(value: DataValue): void {
-    const raw = Number(value.values[0]);
-    if (!Number.isNaN(raw)) this.shutdown = raw !== 0;
   }
 }

@@ -1,5 +1,4 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, DestroyRef } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
@@ -17,17 +16,8 @@ import TypographyComponent from '../typography/typography.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, TypographyComponent]
 })
-export class SteeringAngleDisplayComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export class SteeringAngleDisplayComponent {
   private storage = inject(Storage);
-  steeringAngle: number = 0;
-
-  ngOnInit() {
-    this.storage
-      .get(topics.steeringAngle())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        this.steeringAngle = floatPipe(value.values[0]);
-      });
-  }
+  private readonly steeringAngleTopic = this.storage.watch(() => topics.steeringAngle(), floatPipe);
+  readonly steeringAngle = computed(() => this.steeringAngleTopic() ?? 0);
 }

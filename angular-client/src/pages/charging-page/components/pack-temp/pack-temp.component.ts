@@ -1,6 +1,6 @@
-import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -14,22 +14,9 @@ import HStackComponent from 'src/components/hstack/hstack.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, TypographyComponent, ThermometerComponent, HStackComponent]
 })
-export default class PackTempComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export default class PackTempComponent {
   private storage = inject(Storage);
-  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
-  private readonly bindings: TopicBinding[] = [
-    {
-      topic: topics.packTemp(),
-      onValue: (value) => {
-        this.packTemp = floatPipe(value.values[0]);
-      }
-    }
-  ];
-  readonly graphTopics = graphTopicsOf(this.bindings);
-  packTemp: number = 0;
-
-  ngOnInit() {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
-  }
+  private readonly packTempTopic = this.storage.watch(() => topics.packTemp(), floatPipe);
+  readonly graphTopics = graphTopicsOf([this.packTempTopic]);
+  readonly packTemp = computed(() => this.packTempTopic() ?? 0);
 }

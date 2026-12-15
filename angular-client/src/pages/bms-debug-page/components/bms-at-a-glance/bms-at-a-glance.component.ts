@@ -1,6 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { combineLatest, map } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import {
   allSegments,
@@ -35,37 +33,34 @@ import { StatDisplayComponent } from '../../../../components/stat-display/stat-d
 export class BmsAtAGlanceComponent {
   private storage = inject(Storage);
 
-  protected packVoltage = toSignal(
-    combineLatest(allSegments.map((seg) => this.storage.get(segmentInfo(seg).totalVoltageKey))).pipe(
-      map((segments) => segments.reduce((sum, v) => sum + parseFloat(v.values[0]), 0))
-    )
-  );
-  protected packTemp = toSignal(this.storage.get(topics.packTemp()).pipe(map((v) => parseInt(v.values[0]))));
-  // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
-  protected chargeState = toSignal(this.storage.get(topics.stateOfCharge()).pipe(map((v) => parseFloat(v.values[0]))));
-  protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
-  protected ccl = toSignal(this.storage.get(topics.accCCL()).pipe(map((v) => parseInt(v.values[0]))));
-  protected dcl = toSignal(this.storage.get(topics.accDCL()).pipe(map((v) => parseInt(v.values[0]))));
+  private chip = (raw: string) => getChipFromTopicValue(parseInt(raw));
 
-  protected highVoltsValue = toSignal(this.storage.get(topics.highVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private highVoltsChip = toSignal(
-    this.storage.get(topics.highVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private highVoltsCell = toSignal(this.storage.get(topics.highVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  private segmentVoltages = allSegments.map((seg) => this.storage.watch(() => segmentInfo(seg).totalVoltageKey, parseFloat));
+  /** The sum of every segment's voltage, once each has sent one. */
+  protected packVoltage = computed(() => {
+    const voltages = this.segmentVoltages.map((voltage) => voltage());
+    return voltages.every((voltage) => voltage !== undefined) ? voltages.reduce((sum, v) => sum + v, 0) : undefined;
+  });
+  protected packTemp = this.storage.watch(() => topics.packTemp(), parseInt);
+  // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
+  protected chargeState = this.storage.watch(() => topics.stateOfCharge(), parseFloat);
+  protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
+  protected ccl = this.storage.watch(() => topics.accCCL(), parseInt);
+  protected dcl = this.storage.watch(() => topics.accDCL(), parseInt);
+
+  protected highVoltsValue = this.storage.watch(() => topics.highVoltsValue(), parseFloat);
+  private highVoltsChip = this.storage.watch(() => topics.highVoltsChip(), this.chip);
+  private highVoltsCell = this.storage.watch(() => topics.highVoltsCell(), parseInt);
   protected highVoltsLabel = computed(() => getCellChipLabel(this.highVoltsCell(), this.highVoltsChip()));
 
-  protected lowVoltsValue = toSignal(this.storage.get(topics.lowVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private lowVoltsChip = toSignal(
-    this.storage.get(topics.lowVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private lowVoltsCell = toSignal(this.storage.get(topics.lowVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  protected lowVoltsValue = this.storage.watch(() => topics.lowVoltsValue(), parseFloat);
+  private lowVoltsChip = this.storage.watch(() => topics.lowVoltsChip(), this.chip);
+  private lowVoltsCell = this.storage.watch(() => topics.lowVoltsCell(), parseInt);
   protected lowVoltsLabel = computed(() => getCellChipLabel(this.lowVoltsCell(), this.lowVoltsChip()));
 
-  protected highTempValue = toSignal(this.storage.get(topics.highTempValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private highTempChip = toSignal(
-    this.storage.get(topics.highTempChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private highTempCell = toSignal(this.storage.get(topics.highTempCell()).pipe(map((v) => parseInt(v.values[0]))));
+  protected highTempValue = this.storage.watch(() => topics.highTempValue(), parseFloat);
+  private highTempChip = this.storage.watch(() => topics.highTempChip(), this.chip);
+  private highTempCell = this.storage.watch(() => topics.highTempCell(), parseInt);
   protected highTempLabel = computed(() => getCellChipLabel(this.highTempCell(), this.highTempChip()));
 
   protected enableWidgets = signal(window.innerWidth >= 1000);

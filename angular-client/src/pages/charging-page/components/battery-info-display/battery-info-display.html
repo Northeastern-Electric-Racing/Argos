@@ -2,20 +2,20 @@
   @if (isMobile()) {
   <battery-info-mobile
     class="w-full"
-    [voltage]="voltage"
-    [chargeCurrentLimit]="chargeCurrentLimit"
-    [dischargeCurrentLimit]="dischargeCurrentLimit"
-    [packTemp]="packTemp"
-    [stateOfCharge]="stateOfCharge"
+    [voltage]="voltage()"
+    [chargeCurrentLimit]="chargeCurrentLimit()"
+    [dischargeCurrentLimit]="dischargeCurrentLimit()"
+    [packTemp]="packTemp()"
+    [stateOfCharge]="stateOfCharge()"
   />
   } @else {
   <battery-info-desktop
     class="w-full"
-    [voltage]="voltage"
-    [chargeCurrentLimit]="chargeCurrentLimit"
-    [dischargeCurrentLimit]="dischargeCurrentLimit"
-    [packTemp]="packTemp"
-    [stateOfCharge]="stateOfCharge"
+    [voltage]="voltage()"
+    [chargeCurrentLimit]="chargeCurrentLimit()"
+    [dischargeCurrentLimit]="dischargeCurrentLimit()"
+    [packTemp]="packTemp()"
+    [stateOfCharge]="stateOfCharge()"
   />
   }
 </info-background>
