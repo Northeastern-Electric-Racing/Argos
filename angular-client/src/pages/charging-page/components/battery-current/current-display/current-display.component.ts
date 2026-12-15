@@ -1,6 +1,6 @@
-import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../../components/info-background/info-background.component';
 import TypographyComponent from 'src/components/typography/typography.component';
@@ -11,22 +11,9 @@ import TypographyComponent from 'src/components/typography/typography.component'
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, TypographyComponent]
 })
-export default class CurrentDisplayComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export default class CurrentDisplayComponent {
   private storage = inject(Storage);
-  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
-  private readonly bindings: TopicBinding[] = [
-    {
-      topic: topics.current(),
-      onValue: (value) => {
-        this.amps = parseFloat(value.values[0]);
-      }
-    }
-  ];
-  readonly graphTopics = graphTopicsOf(this.bindings);
-  amps: number = 0;
-
-  ngOnInit() {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
-  }
+  private readonly currentTopic = liveTopic(this.storage, () => topics.current());
+  readonly graphTopics = graphTopicsOf([this.currentTopic]);
+  readonly amps = computed(() => this.currentTopic.value() ?? 0);
 }

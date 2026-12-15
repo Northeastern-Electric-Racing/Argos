@@ -1,8 +1,8 @@
 <info-background title="Pack Temp" svgIcon="device_thermostat" [graphTopics]="graphTopics">
   <hstack>
     <div class="flex h-18.5 w-7 items-center justify-center">
-      <thermometer [temperature]="packTemp" [min]="-15" [max]="30" />
+      <thermometer [temperature]="packTemp()" [min]="-15" [max]="30" />
     </div>
-    <typography variant="info-value" [content]="packTemp.toString() + '°'" textClass="text-display" />
+    <typography variant="info-value" [content]="packTemp().toString() + '°'" textClass="text-display" />
   </hstack>
 </info-background>

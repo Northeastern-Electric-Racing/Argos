@@ -1,6 +1,4 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { toSignal } from '@angular/core/rxjs-interop';
-import { combineLatest, map } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import {
   allSegments,
@@ -10,6 +8,7 @@ import {
   segmentInfo
 } from 'src/utils/bms.utils';
 import { topics } from 'src/utils/topic.utils';
+import { liveTopic } from 'src/utils/topic-bindings';
 import { BatteryLevelIndicatorComponent } from '../../../../components/battery-level-indicator/battery-level-indicator.component';
 import { GlanceThermometerComponent } from '../../../../components/glance-thermometer/glance-thermometer.component';
 import { InfoPanelComponent } from '../../../../components/info-panel/info-panel.component';
@@ -35,37 +34,38 @@ import { StatDisplayComponent } from '../../../../components/stat-display/stat-d
 export class BmsAtAGlanceComponent {
   private storage = inject(Storage);
 
-  protected packVoltage = toSignal(
-    combineLatest(allSegments.map((seg) => this.storage.get(segmentInfo(seg).totalVoltageKey))).pipe(
-      map((segments) => segments.reduce((sum, v) => sum + parseFloat(v.values[0]), 0))
-    )
-  );
-  protected packTemp = toSignal(this.storage.get(topics.packTemp()).pipe(map((v) => parseInt(v.values[0]))));
-  // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
-  protected chargeState = toSignal(this.storage.get(topics.stateOfCharge()).pipe(map((v) => parseFloat(v.values[0]))));
-  protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
-  protected ccl = toSignal(this.storage.get(topics.accCCL()).pipe(map((v) => parseInt(v.values[0]))));
-  protected dcl = toSignal(this.storage.get(topics.accDCL()).pipe(map((v) => parseInt(v.values[0]))));
+  /** A topic's latest value, parsed; undefined until one arrives. */
+  private live = <T = number>(topic: string, parse?: (raw: string) => T) =>
+    liveTopic(this.storage, () => topic, parse).value;
+  private int = (raw: string) => parseInt(raw);
+  private chip = (raw: string) => getChipFromTopicValue(parseInt(raw));
 
-  protected highVoltsValue = toSignal(this.storage.get(topics.highVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private highVoltsChip = toSignal(
-    this.storage.get(topics.highVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private highVoltsCell = toSignal(this.storage.get(topics.highVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  private segmentVoltages = allSegments.map((seg) => this.live(segmentInfo(seg).totalVoltageKey));
+  /** The sum of every segment's voltage, once each has sent one. */
+  protected packVoltage = computed(() => {
+    const voltages = this.segmentVoltages.map((voltage) => voltage());
+    return voltages.every((voltage) => voltage !== undefined) ? voltages.reduce((sum, v) => sum + v, 0) : undefined;
+  });
+  protected packTemp = this.live(topics.packTemp(), this.int);
+  // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
+  protected chargeState = this.live(topics.stateOfCharge());
+  protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
+  protected ccl = this.live(topics.accCCL(), this.int);
+  protected dcl = this.live(topics.accDCL(), this.int);
+
+  protected highVoltsValue = this.live(topics.highVoltsValue());
+  private highVoltsChip = this.live(topics.highVoltsChip(), this.chip);
+  private highVoltsCell = this.live(topics.highVoltsCell(), this.int);
   protected highVoltsLabel = computed(() => getCellChipLabel(this.highVoltsCell(), this.highVoltsChip()));
 
-  protected lowVoltsValue = toSignal(this.storage.get(topics.lowVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private lowVoltsChip = toSignal(
-    this.storage.get(topics.lowVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private lowVoltsCell = toSignal(this.storage.get(topics.lowVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  protected lowVoltsValue = this.live(topics.lowVoltsValue());
+  private lowVoltsChip = this.live(topics.lowVoltsChip(), this.chip);
+  private lowVoltsCell = this.live(topics.lowVoltsCell(), this.int);
   protected lowVoltsLabel = computed(() => getCellChipLabel(this.lowVoltsCell(), this.lowVoltsChip()));
 
-  protected highTempValue = toSignal(this.storage.get(topics.highTempValue()).pipe(map((v) => parseFloat(v.values[0]))));
-  private highTempChip = toSignal(
-    this.storage.get(topics.highTempChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
-  );
-  private highTempCell = toSignal(this.storage.get(topics.highTempCell()).pipe(map((v) => parseInt(v.values[0]))));
+  protected highTempValue = this.live(topics.highTempValue());
+  private highTempChip = this.live(topics.highTempChip(), this.chip);
+  private highTempCell = this.live(topics.highTempCell(), this.int);
   protected highTempLabel = computed(() => getCellChipLabel(this.highTempCell(), this.highTempChip()));
 
   protected enableWidgets = signal(window.innerWidth >= 1000);

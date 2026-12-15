@@ -12,7 +12,7 @@
         <!-- Main Current Value (Large) -->
         <div class="flex flex-col items-start gap-1.25">
           <seven-segment-display
-            [value]="current.toFixed(2)"
+            [value]="current().toFixed(2)"
             [digits]="3"
             [decimals]="2"
             [fontSize]="largeDisplayFontSize"
@@ -27,7 +27,7 @@
         <div class="flex flex-col items-start gap-2.5">
           <div class="flex flex-col items-start gap-1.25">
             <seven-segment-display
-              [value]="voltage.toFixed(2)"
+              [value]="voltage().toFixed(2)"
               [digits]="3"
               [decimals]="2"
               [fontSize]="smallDisplayFontSize"
@@ -43,7 +43,7 @@
 
           <div class="flex flex-col items-start gap-1.25">
             <seven-segment-display
-              [value]="adcRaw.toFixed(0).padStart(4, '0')"
+              [value]="adcRaw().toFixed(0).padStart(4, '0')"
               [digits]="4"
               [decimals]="0"
               [fontSize]="smallDisplayFontSize"
@@ -62,8 +62,8 @@
       <!-- Status Indicators + Switch (centered, stacked) -->
       <div class="flex flex-col items-center gap-7.5">
         <div class="flex items-center justify-center gap-3.75">
-          <indicator-light [label]="'FAULTED'" [active]="isFaulted" [color]="'red'" [fontSize]="14" />
-          <indicator-light [label]="'ENABLED'" [active]="isEnabled" [color]="'green'" [fontSize]="14" />
+          <indicator-light [label]="'FAULTED'" [active]="isFaulted()" [color]="'red'" [fontSize]="14" />
+          <indicator-light [label]="'ENABLED'" [active]="isEnabled()" [color]="'green'" [fontSize]="14" />
         </div>
 
         <!-- Switch + optional AUTO telemetry display -->
@@ -99,7 +99,11 @@
           @if (hasAutoMode()) {
             <div class="flex flex-col items-start gap-0.5">
               <seven-segment-display
-                [value]="autoValue.toFixed(autoDecimals()).padStart(autoDigits() + (autoDecimals() > 0 ? 1 : 0), '0')"
+                [value]="
+                  autoValue()
+                    .toFixed(autoDecimals())
+                    .padStart(autoDigits() + (autoDecimals() > 0 ? 1 : 0), '0')
+                "
                 [digits]="autoDigits()"
                 [decimals]="autoDecimals()"
                 [fontSize]="smallDisplayFontSize"

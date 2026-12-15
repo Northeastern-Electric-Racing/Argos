@@ -1,6 +1,6 @@
-import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, OnInit, computed, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { GraphData } from 'src/utils/types.utils';
 import { topics } from 'src/utils/topic.utils';
@@ -33,25 +33,21 @@ import HStackComponent from 'src/components/hstack/hstack.component';
 export default class CellTempDisplayComponent implements OnInit {
   private destroyRef = inject(DestroyRef);
   private storage = inject(Storage);
-  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
-  private readonly bindings: TopicBinding[] = [
+  /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
+  private readonly live = {
+    maxTemp: liveTopic(this.storage, () => topics.highTempValue(), floatPipe),
+    avgTemp: liveTopic(this.storage, () => topics.tempAvgValue(), floatPipe)
+  };
+  readonly graphTopics = graphTopicsOf(Object.values(this.live));
+  readonly maxTemp = computed(() => this.live.maxTemp.value() ?? 0);
+  readonly avgTemp = computed(() => this.live.avgTemp.value() ?? 0);
+  /** The graph reads its array on its own timer, so it takes every value, pushed in place. */
+  private readonly graphPoints: TopicBinding[] = [
     {
       topic: topics.highTempValue(),
-      onValue: (value) => {
-        this.maxTemp = floatPipe(value.values[0]);
-        this.cellTempData.push({ x: +value.time, y: this.maxTemp });
-      }
-    },
-    {
-      topic: topics.tempAvgValue(),
-      onValue: (value) => {
-        this.avgTemp = floatPipe(value.values[0]);
-      }
+      onValue: (value) => this.cellTempData.push({ x: +value.time, y: floatPipe(value.values[0]) })
     }
   ];
-  readonly graphTopics = graphTopicsOf(this.bindings);
-  avgTemp: number = 0;
-  maxTemp: number = 0;
   resetGraphButton = {
     onClick: () => {
       this.cellTempData = [];
@@ -68,6 +64,6 @@ export default class CellTempDisplayComponent implements OnInit {
   }
 
   ngOnInit() {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
+    subscribeToBindings(this.storage, this.destroyRef, this.graphPoints);
   }
 }

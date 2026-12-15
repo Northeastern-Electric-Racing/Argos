@@ -1,30 +1,17 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import { DataValue } from 'src/utils/socket.utils';
 import EfuseCardComponent, { EfuseLockMode } from './efuse-card.component';
 
-/** Storage at its boundary: one subject per topic, so a spec can publish Calypso's state. */
-class FakeStorage {
-  private subjects = new Map<string, Subject<DataValue>>();
-  requested: string[] = [];
-  get = (key: string): Subject<DataValue> => {
-    this.requested.push(key);
-    if (!this.subjects.has(key)) this.subjects.set(key, new Subject<DataValue>());
-    return this.subjects.get(key)!;
-  };
-  publish(key: string, value: string) {
-    this.get(key).next({ values: [value], time: '0', unit: '' } as unknown as DataValue);
-  }
-}
-
 describe('EfuseCardComponent', () => {
-  let storage: FakeStorage;
+  let storage: Storage;
   let fetchSpy: ReturnType<typeof vi.spyOn>;
+  /** Delivers a value from the car, as the socket does. */
+  const publish = (key: string, value: string) =>
+    storage.addValue(key, { values: [value], time: '0', unit: '' } as unknown as DataValue);
 
   beforeEach(() => {
-    storage = new FakeStorage();
-    TestBed.configureTestingModule({ providers: [{ provide: Storage, useValue: storage }] });
+    storage = TestBed.inject(Storage);
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
   });
   afterEach(() => vi.restoreAllMocks());
@@ -55,7 +42,7 @@ describe('EfuseCardComponent', () => {
 
   it("follows Calypso's state", async () => {
     const { fixture, pressed } = await setup(EfuseLockMode.Unlocked, 'Brake');
-    storage.publish('Calypso/Bidir/State/eFuses/Brake', '0');
+    publish('Calypso/Bidir/State/eFuses/Brake', '0');
     await fixture.whenStable();
     expect(pressed()).toEqual(['ON']);
   });
@@ -118,10 +105,11 @@ describe('EfuseCardComponent', () => {
   it('opens on the graph every topic it subscribes to except the Calypso command state', async () => {
     const { fixture } = await setup(EfuseLockMode.Unlocked, 'Brake');
     const graph = fixture.componentInstance.graphTopics();
+    const read = storage.getTopics();
 
     expect(graph.length).toBeGreaterThan(0);
-    expect(storage.requested.filter((topic) => !graph.includes(topic))).toHaveLength(1);
-    expect(graph.every((topic) => storage.requested.includes(topic))).toBe(true);
+    expect(read.filter((topic) => !graph.includes(topic))).toHaveLength(1);
+    expect(graph.every((topic) => read.includes(topic))).toBe(true);
   });
 
   it('adds the AUTO value to both the subscriptions and the graph link of a Type 2 card', async () => {
@@ -134,6 +122,6 @@ describe('EfuseCardComponent', () => {
     await fixture.whenStable();
 
     expect(fixture.componentInstance.graphTopics()).toContain('Some/Auto/Topic');
-    expect(storage.requested).toContain('Some/Auto/Topic');
+    expect(storage.getTopics()).toContain('Some/Auto/Topic');
   });
 });

@@ -1,15 +1,11 @@
 import { TestBed } from '@angular/core/testing';
-import { Subject } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import RtdsDebugCardComponent from './rtds-debug-card.component';
 
 describe('RtdsDebugCardComponent', () => {
   let fetchSpy: ReturnType<typeof vi.spyOn>;
-  let get: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
-    get = vi.fn(() => new Subject());
-    TestBed.configureTestingModule({ providers: [{ provide: Storage, useValue: { get } }] });
     fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 200 }));
   });
   afterEach(() => vi.restoreAllMocks());
@@ -56,8 +52,8 @@ describe('RtdsDebugCardComponent', () => {
 
   it('opens on the graph exactly the topics it subscribes to', async () => {
     const { fixture } = await setup();
-    const subscribed = get.mock.calls.map(([topic]) => topic as string);
-    expect(subscribed.length).toBeGreaterThan(0);
-    expect([...fixture.componentInstance.graphTopics].sort()).toEqual([...subscribed].sort());
+    const read = TestBed.inject(Storage).getTopics();
+    expect(read.length).toBeGreaterThan(0);
+    expect([...fixture.componentInstance.graphTopics].sort()).toEqual([...read].sort());
   });
 });

@@ -1,8 +1,9 @@
-import { DestroyRef } from '@angular/core';
+import { createEnvironmentInjector, DestroyRef, EnvironmentInjector, runInInjectionContext, signal } from '@angular/core';
+import { TestBed } from '@angular/core/testing';
 import { Subject } from 'rxjs';
 import { DataValue } from 'src/utils/socket.utils';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from './topic-bindings';
+import { graphTopicsOf, liveTopic, subscribeToBindings, TopicBinding } from './topic-bindings';
 
 const value = (v: string): DataValue => ({ values: [v], time: 0 }) as unknown as DataValue;
 const destroyRef = { onDestroy: () => () => undefined } as unknown as DestroyRef;
@@ -65,5 +66,64 @@ describe('topic bindings', () => {
     stop.next();
     streams.get('a')!.next(value('2'));
     expect(seen).toEqual(['1']);
+  });
+});
+
+describe('liveTopic', () => {
+  let storage: Storage;
+  let injector: EnvironmentInjector;
+  /** A widget's liveTopic, living until the test ends. */
+  const live = <T = number>(
+    topic: () => string | undefined,
+    parse?: (raw: string) => T,
+    options?: { graphable?: boolean }
+  ) => runInInjectionContext(injector, () => liveTopic<T>(storage, topic, parse, options));
+
+  beforeEach(() => {
+    storage = TestBed.inject(Storage);
+    injector = createEnvironmentInjector([], TestBed.inject(EnvironmentInjector));
+  });
+
+  afterEach(() => injector.destroy());
+
+  it('is undefined until a value arrives, then the latest parsed as a number', () => {
+    const temp = live(() => 'pack/temp');
+    TestBed.tick();
+    expect(temp.value()).toBeUndefined();
+    storage.addValue('pack/temp', value('21.5'));
+    expect(temp.value()).toBe(21.5);
+  });
+
+  it('parses with the given function', () => {
+    const faulted = live(
+      () => 'fault',
+      (raw) => raw === '1'
+    );
+    TestBed.tick();
+    storage.addValue('fault', value('1'));
+    expect(faulted.value()).toBe(true);
+  });
+
+  it('follows its topic, and its graph link follows too', () => {
+    const segment = signal(1);
+    const voltage = live(() => `seg/${segment()}`);
+    TestBed.tick();
+    expect(graphTopicsOf([voltage])).toEqual(['seg/1']);
+
+    segment.set(2);
+    TestBed.tick();
+    storage.addValue('seg/2', value('3.7'));
+    expect(voltage.value()).toBe(3.7);
+    expect(graphTopicsOf([voltage])).toEqual(['seg/2']);
+  });
+
+  it('leaves out of the graph link a live topic with no topic', () => {
+    expect(graphTopicsOf([live(() => undefined), live(() => 'real')])).toEqual(['real']);
+  });
+
+  it('leaves out of the graph link a live topic marked as not graphable', () => {
+    const shown = live(() => 'real');
+    const mock = live(() => 'mock', parseFloat, { graphable: false });
+    expect(graphTopicsOf([shown, mock])).toEqual(['real']);
   });
 });

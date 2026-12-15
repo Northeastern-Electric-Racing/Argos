@@ -1,6 +1,6 @@
-import { ChangeDetectionStrategy, Component, OnInit, inject, DestroyRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -20,20 +20,15 @@ enum BMSMODE {
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, TypographyComponent, VStackComponent]
 })
-export default class BMSModeDisplayComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export default class BMSModeDisplayComponent {
   private storage = inject(Storage);
-  /** Every topic the card shows, listed once: its subscriptions and its graph link both come from this list. */
-  private readonly bindings: TopicBinding[] = [
-    {
-      topic: topics.bmsMode(),
-      onValue: (value) => {
-        this.bmsMode = floatPipe(value.values[0]) as BMSMODE;
-      }
-    }
-  ];
-  readonly graphTopics = graphTopicsOf(this.bindings);
-  bmsMode: BMSMODE = 1;
+  private readonly bmsModeTopic = liveTopic(
+    this.storage,
+    () => topics.bmsMode(),
+    (raw) => floatPipe(raw) as BMSMODE
+  );
+  readonly graphTopics = graphTopicsOf([this.bmsModeTopic]);
+  readonly bmsMode = computed(() => this.bmsModeTopic.value() ?? BMSMODE.READY);
 
   private colorMap: { [key in BMSMODE]: string } = {
     [BMSMODE.DEFAULT]: 'grey',
@@ -42,15 +37,11 @@ export default class BMSModeDisplayComponent implements OnInit {
     [BMSMODE.FAULTED]: 'red'
   };
 
-  ngOnInit() {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings);
-  }
-
   getBMSModeString(): string {
-    return BMSMODE[this.bmsMode];
+    return BMSMODE[this.bmsMode()];
   }
 
   getStatusColor(): string {
-    return this.colorMap[this.bmsMode];
+    return this.colorMap[this.bmsMode()];
   }
 }

@@ -1,9 +1,9 @@
-import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal, DestroyRef } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, OnInit, signal } from '@angular/core';
 import HalfGaugeComponent from 'src/components/half-gauge/half-gauge.component';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import { GaugeStatComponent } from 'src/components/gauge-stat/gauge-stat.component';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf, liveTopic } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
 import SessionsPanelComponent from './sessions-panel/sessions-panel.component';
 import TimerHeroComponent from './timer-hero/timer-hero.component';
@@ -26,7 +26,6 @@ import { gridTileClass, tileGridClass } from 'src/ui/recipes/grid';
   ]
 })
 export default class LapTimerPageComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
   private storage = inject(Storage);
 
   protected readonly grid = tileGridClass();
@@ -40,27 +39,18 @@ export default class LapTimerPageComponent implements OnInit {
     laps: gridTileClass(6, 22)
   } as const;
 
-  readonly liveSpeed = signal(0);
-  readonly liveMotorTemp = signal(0);
-  readonly liveSoc = signal(0);
+  /** Every topic the page shows, listed once: each gauge's value and graph link both come from these. */
+  private readonly speed = liveTopic(this.storage, () => topics.speed());
+  private readonly soc = liveTopic(this.storage, () => topics.stateOfCharge());
+  private readonly motorTemp = liveTopic(this.storage, () => topics.motorTemp());
 
-  /** Every topic the page shows, listed once: its subscriptions and each gauge's graph link both come from these. */
-  private readonly speedBinding: TopicBinding = {
-    topic: topics.speed(),
-    onValue: (v) => this.liveSpeed.set(parseFloat(v.values[0]) || 0)
-  };
-  private readonly socBinding: TopicBinding = {
-    topic: topics.stateOfCharge(),
-    onValue: (v) => this.liveSoc.set(parseFloat(v.values[0]) || 0)
-  };
-  private readonly motorTempBinding: TopicBinding = {
-    topic: topics.motorTemp(),
-    onValue: (v) => this.liveMotorTemp.set(parseFloat(v.values[0]) || 0)
-  };
+  readonly liveSpeed = computed(() => this.speed.value() || 0);
+  readonly liveSoc = computed(() => this.soc.value() || 0);
+  readonly liveMotorTemp = computed(() => this.motorTemp.value() || 0);
 
-  readonly speedGraphTopics = graphTopicsOf([this.speedBinding]);
-  readonly socGraphTopics = graphTopicsOf([this.socBinding]);
-  readonly motorTempGraphTopics = graphTopicsOf([this.motorTempBinding]);
+  readonly speedGraphTopics = graphTopicsOf([this.speed]);
+  readonly socGraphTopics = graphTopicsOf([this.soc]);
+  readonly motorTempGraphTopics = graphTopicsOf([this.motorTemp]);
 
   readonly speedGaugeColor = signal('#1ae824');
 
@@ -82,7 +72,5 @@ export default class LapTimerPageComponent implements OnInit {
     const styles = getComputedStyle(document.documentElement);
     const high = styles.getPropertyValue('--color-battery-high').trim();
     if (high) this.speedGaugeColor.set(high);
-
-    subscribeToBindings(this.storage, this.destroyRef, [this.speedBinding, this.motorTempBinding, this.socBinding]);
   }
 }

@@ -1,4 +1,4 @@
-import { Injectable } from '@angular/core';
+import { computed, effect, Injectable, Signal, signal, untracked, WritableSignal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, defer, finalize, interval, Observable, ReplaySubject, share, Subject } from 'rxjs';
 import { DataValue, TimerData, TimerStorageMap } from 'src/utils/socket.utils';
@@ -20,6 +20,10 @@ type Topic = {
 @Injectable({ providedIn: 'root' })
 export default class Storage {
   private topicStreams = new Map<string, Topic>();
+  /** What watch() reads: each topic's latest value, kept while it has readers. */
+  private latest = new Map<string, WritableSignal<DataValue | undefined>>();
+  /** How many readers each topic has: one per watch(), plus one for get()'s stream while it has subscribers. */
+  private readers = new Map<string, number>();
   /** The topics with at least one reader. */
   private read = new Set<string>();
   /** The topics whose last reader left since the last sweep. The server still sends them, so a topic read again before the sweep never leaves its list. */
@@ -51,10 +55,10 @@ export default class Storage {
     if (!topic) {
       const values = new Subject<DataValue>();
       const stream = defer(() => {
-        this.setRead(key, true);
+        this.addReader(key);
         return values;
       }).pipe(
-        finalize(() => this.setRead(key, false)),
+        finalize(() => this.removeReader(key)),
         share({ connector: () => new ReplaySubject<DataValue>(1) })
       );
       topic = { values, stream };
@@ -63,9 +67,61 @@ export default class Storage {
     return topic.stream;
   };
 
+  /**
+   * The latest value of a topic as a signal, undefined until one arrives. The topic may read signals, such as a
+   * component's inputs: the value follows it, and an undefined topic reads nothing. Call it in an injection context
+   * (a component's field or constructor); the topic stays on the server's list while that component lives, and an
+   * old topic leaves it at the next sweep once nothing reads it.
+   */
+  public watch = (topic: () => string | undefined): Signal<DataValue | undefined> => {
+    const current = computed(topic);
+    effect((onCleanup) => {
+      const key = current();
+      if (key === undefined) return;
+      untracked(() => this.addReader(key));
+      onCleanup(() => this.removeReader(key));
+    });
+    return computed(() => {
+      const key = current();
+      if (key === undefined) return undefined;
+      // Make the topic's signal outside tracking, then track reading it
+      const latest = untracked(() => this.latestOf(key));
+      return latest();
+    });
+  };
+
   /** Delivers a value to the topic's readers; a topic nothing reads drops it. */
   public addValue = (key: string, value: DataValue): void => {
     this.topicStreams.get(key)?.values.next(value);
+    if (this.readers.has(key)) this.latestOf(key).set(value);
+  };
+
+  private latestOf = (key: string): WritableSignal<DataValue | undefined> => {
+    let latest = this.latest.get(key);
+    if (!latest) {
+      latest = signal<DataValue | undefined>(undefined);
+      this.latest.set(key, latest);
+    }
+    return latest;
+  };
+
+  /** Counts a reader: a watch(), or get()'s stream while it has subscribers. */
+  private addReader = (key: string): void => {
+    const count = this.readers.get(key) ?? 0;
+    this.readers.set(key, count + 1);
+    if (count === 0) this.setRead(key, true);
+  };
+
+  private removeReader = (key: string): void => {
+    const count = (this.readers.get(key) ?? 0) - 1;
+    if (count > 0) {
+      this.readers.set(key, count);
+      return;
+    }
+    this.readers.delete(key);
+    // Like get()'s replay, the latest value goes with the last reader
+    this.latest.get(key)?.set(undefined);
+    this.setRead(key, false);
   };
 
   /** The topics the server sends this client: those read now, plus those released since the last sweep. */

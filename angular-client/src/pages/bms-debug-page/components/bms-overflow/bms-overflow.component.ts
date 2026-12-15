@@ -1,5 +1,4 @@
-import { Component, inject, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -13,30 +12,21 @@ import VStackComponent from 'src/components/vstack/vstack.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, ConnectionDotWithMessageComponent, TypographyComponent, VStackComponent]
 })
-export class BmsOverflowComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export class BmsOverflowComponent {
   storage = inject(Storage);
-  overflowID: number | undefined = undefined;
-
-  ngOnInit(): void {
-    this.storage
-      .get(topics.perCellOverflowId())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        if (parseFloat(value.time) > Date.now() - 4000) {
-          this.overflowID = parseInt(value.values[0]);
-        } else {
-          this.overflowID = undefined;
-        }
-      });
-  }
+  private readonly latest = this.storage.watch(() => topics.perCellOverflowId());
+  /** The cell of the last overflow, while it is under 4 s old when it arrives. */
+  private readonly overflowID = computed(() => {
+    const value = this.latest();
+    return value !== undefined && parseFloat(value.time) > Date.now() - 4000 ? parseInt(value.values[0]) : undefined;
+  });
 
   getStatusColor = (): string => {
-    const dotColor = this.overflowID === undefined ? '#19ff30' : 'red';
+    const dotColor = this.overflowID() === undefined ? '#19ff30' : 'red';
     return dotColor;
   };
 
   getStatusMessage = (): string => {
-    return this.overflowID === undefined ? 'Clear' : 'Warning!';
+    return this.overflowID() === undefined ? 'Clear' : 'Warning!';
   };
 }
