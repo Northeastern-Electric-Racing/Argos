@@ -101,6 +101,12 @@ export function filterSelectedNodes(
   return flatNodes.filter((n) => n.data?.dataType && selectedNames.has(n.data.dataType.name));
 }
 
+/** Whether two node lists hold the same topics, in any order. */
+export function sameTopics(a: TreeNode<TreeNodeData>[], b: TreeNode<TreeNodeData>[]): boolean {
+  const keys = new Set(a.map((n) => n.key));
+  return a.length === b.length && b.every((n) => keys.has(n.key));
+}
+
 /** Finds already-selected nodes and expands their parents. */
 export function findSelectedTreeNodes(
   treeNodes: TreeNode<TreeNodeData>[],
