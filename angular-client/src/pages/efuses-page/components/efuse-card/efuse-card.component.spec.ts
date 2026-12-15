@@ -1,6 +1,7 @@
 import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
 import { DataValue } from 'src/utils/socket.utils';
+import { EFUSE_TOPICS } from '../../efuses-page.topics';
 import EfuseCardComponent, { EfuseLockMode } from './efuse-card.component';
 
 describe('EfuseCardComponent', () => {
@@ -45,6 +46,36 @@ describe('EfuseCardComponent', () => {
     publish('Calypso/Bidir/State/eFuses/Brake', '0');
     await fixture.whenStable();
     expect(pressed()).toEqual(['ON']);
+  });
+
+  it("goes back to Calypso's state when the car repeats it after a click", async () => {
+    const { fixture, position, pressed } = await setup(EfuseLockMode.Unlocked, 'Brake');
+    publish('Calypso/Bidir/State/eFuses/Brake', '0');
+    await fixture.whenStable();
+    position('OFF').click();
+    await fixture.whenStable();
+    expect(pressed()).toEqual(['OFF']);
+
+    publish('Calypso/Bidir/State/eFuses/Brake', '0');
+    await fixture.whenStable();
+    expect(pressed()).toEqual(['ON']);
+  });
+
+  it('shows the control state, keeping the last one through a value that is not a number', async () => {
+    const { fixture } = await setup(EfuseLockMode.Unlocked, 'Brake');
+    const controlState = EFUSE_TOPICS.VCU.eFuses.Brake.Control_State;
+    const shown = () => fixture.componentInstance.controlStateDisplay();
+    publish(controlState, 'garbage');
+    await fixture.whenStable();
+    expect(shown()).toBe('Null');
+
+    publish(controlState, '1');
+    await fixture.whenStable();
+    expect(shown()).toBe('Auto');
+
+    publish(controlState, 'garbage');
+    await fixture.whenStable();
+    expect(shown()).toBe('Auto');
   });
 
   describe('a caution card (unlock to edit)', () => {
@@ -108,7 +139,7 @@ describe('EfuseCardComponent', () => {
     const read = storage.getTopics();
 
     expect(graph.length).toBeGreaterThan(0);
-    expect(read.filter((topic) => !graph.includes(topic))).toHaveLength(1);
+    expect(read.filter((topic) => !graph.includes(topic))).toEqual(['Calypso/Bidir/State/eFuses/Brake']);
     expect(graph.every((topic) => read.includes(topic))).toBe(true);
   });
 

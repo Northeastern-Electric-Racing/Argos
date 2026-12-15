@@ -1,6 +1,7 @@
-import { Component, OnInit, input, computed, signal, viewChild, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import { Component, input, computed, signal, linkedSignal, viewChild, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
-import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
+import { graphTopicsOf } from 'src/utils/topic-bindings';
+import { DataValue } from 'src/utils/socket.utils';
 import { decimalPipe } from 'src/utils/pipes.utils';
 import { sendConfig } from 'src/api/car-command.api';
 import { EFUSE_TOPICS } from '../../efuses-page.topics';
@@ -46,8 +47,7 @@ export enum EfuseLockMode {
     LockButtonComponent
   ]
 })
-export default class EfuseCardComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export default class EfuseCardComponent {
   private storage = inject(Storage);
   private focusAfterRender = injectFocusAfterRender();
   private lockButton = viewChild(LockButtonComponent);
@@ -166,44 +166,32 @@ export default class EfuseCardComponent implements OnInit {
       () => this.resolvedEnabledDataType(),
       (raw) => Number(raw) === 1
     ),
+    // VCU control state (0=ON, 1=AUTO, 2=OFF)
+    controlState: this.storage.watch(() => this.resolvedControlStateDataType(), Number),
+    // Calypso eFuse state (0=ON, 1=AUTO, 2=OFF), kept whole: each value from the car, even a repeated one, is new
+    state: this.storage.watch(() => this.resolvedStateDataType()),
     // The AUTO-mode telemetry value (Type 2 cards only)
     autoValue: this.storage.watch(
       () => this.autoDataType(),
       (raw) => decimalPipe(raw, this.autoDecimals())
     )
   };
-  /** The topics whose every value moves the card's state, which the switch also sets. */
-  private bindings = computed<TopicBinding[]>(() => [
-    // VCU control state (0=ON, 1=AUTO, 2=OFF)
-    {
-      topic: this.resolvedControlStateDataType(),
-      onValue: (value) => {
-        const raw = Number(value.values[0]);
-        if (Number.isNaN(raw)) return;
-        this.controlStateDisplay.set(this.formatControlState(raw));
-      }
-    },
-    // Calypso eFuse state (0=ON, 1=AUTO, 2=OFF)
-    {
-      topic: this.resolvedStateDataType(),
-      graphable: false,
-      onValue: (value) => {
-        const raw = Number(value.values[0]);
-        if (Number.isNaN(raw)) return;
-        if (raw === 0) this.switchState.set('ON');
-        if (raw === 1) this.switchState.set('AUTO');
-        if (raw === 2) this.switchState.set('OFF');
-      }
-    }
-  ]);
   /**
    * The graph link (the title bar's graph icon) opens every topic the card shows, in the order it lists them. The
    * Calypso command echo is shown but not graphable.
    */
   graphTopics = computed(() => {
-    const { adcRaw, voltage, current, isFaulted, isEnabled, autoValue } = this.live;
-    const [controlState, state] = this.bindings();
-    return graphTopicsOf([adcRaw, voltage, current, isFaulted, isEnabled, controlState, state, autoValue]);
+    const { adcRaw, voltage, current, isFaulted, isEnabled, controlState, state, autoValue } = this.live;
+    return graphTopicsOf([
+      adcRaw,
+      voltage,
+      current,
+      isFaulted,
+      isEnabled,
+      controlState,
+      { topic: state.topic, graphable: false },
+      autoValue
+    ]);
   });
 
   /** The command key to send to Calypso (falls back to efuseName) */
@@ -222,12 +210,23 @@ export default class EfuseCardComponent implements OnInit {
   readonly isFaulted = computed(() => this.live.isFaulted() ?? false);
   readonly isEnabled = computed(() => this.live.isEnabled() ?? false);
   readonly autoValue = computed(() => this.live.autoValue() ?? 0);
-  switchState = signal<EfuseSwitchState>('OFF');
-  controlStateDisplay = signal<string>('Null');
-
-  ngOnInit() {
-    subscribeToBindings(this.storage, this.destroyRef, this.bindings());
-  }
+  /** Calypso's state, which a click on the switch also sets until the car sends a value, even the same one again. */
+  switchState = linkedSignal<DataValue | undefined, EfuseSwitchState>({
+    source: this.live.state,
+    computation: (value, previous) => {
+      const raw = Number(value?.values[0]);
+      if (raw === 0) return 'ON';
+      if (raw === 1) return 'AUTO';
+      if (raw === 2) return 'OFF';
+      return previous?.value ?? 'OFF';
+    }
+  });
+  /** The VCU control state; a value that isn't a number leaves the last state shown ('Null' before any). */
+  readonly controlStateDisplay = linkedSignal<number | undefined, string>({
+    source: this.live.controlState,
+    computation: (raw, previous) =>
+      raw === undefined || Number.isNaN(raw) ? previous?.value ?? 'Null' : this.formatControlState(raw)
+  }).asReadonly();
 
   /** Handle switch state change — sends the appropriate CAN message; reverts the switch if it fails */
   onSwitchStateChange(state: EfuseSwitchState): void {
