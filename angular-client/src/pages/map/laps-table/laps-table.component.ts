@@ -8,6 +8,7 @@ import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
 import { topics } from 'src/utils/topic.utils';
 import { TimedLap } from 'src/utils/types.utils';
+import { ColumnDragDirective } from '../column-drag.directive';
 import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
 import { COLUMNS, END_GAP_PX, LapColumn, OptionalColumn, PINS_PX, isOptional } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
@@ -85,6 +86,12 @@ const pinned = {
   ),
   time: tw('sticky left-19.5 z-1 border-r-border bg-panel pr-5.5 text-right in-data-scrolls:border-r')
 };
+// The other titles can be dragged to reorder their columns: the one being dragged is outlined, and the edge of the one
+// it's over that it would land on is marked. After a title, the mark is outside it, clear of its last letter, where the
+// next title's own mark would be
+const movable = tw(
+  'group/title text-right inset-ring-fg/25 data-dragged:bg-fg/12 data-dragged:inset-ring data-[drop=after]:shadow-[3px_0_var(--color-accent)] data-[drop=before]:shadow-[inset_3px_0_var(--color-accent)]'
+);
 // A value never wraps: the table widens and scrolls instead
 const cellBase = tw('border-b border-solid border-border/40 py-2 pl-1.5 whitespace-nowrap');
 // Values end at their column's right edge, under its title, so digits line up
@@ -99,7 +106,7 @@ const cell = cx(cellBase, tw('text-right'));
   selector: 'map-laps-table',
   templateUrl: './laps-table.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [UiIconComponent],
+  imports: [ColumnDragDirective, UiIconComponent],
   // As wide as the table, and at least as the body, so a table wider than the body keeps its gap from the body's right
   // edge when scrolled across
   host: { class: 'block w-max min-w-full' }
@@ -195,11 +202,7 @@ export default class LapsTableComponent {
       pinned: !isOptional(id),
       sort: sort?.column === id ? sort.direction : null,
       // The sorted column's title is brighter
-      class: cx(
-        header,
-        isOptional(id) ? tw('text-right') : pinned[id],
-        sort?.column === id ? tw('text-fg') : tw('text-fg-muted')
-      )
+      class: cx(header, isOptional(id) ? movable : pinned[id], sort?.column === id ? tw('text-fg') : tw('text-fg-muted'))
     }));
   });
 
@@ -238,13 +241,17 @@ export default class LapsTableComponent {
     // Separate borders, as a collapsed one doesn't move with a pinned cell
     table: tw('w-full border-separate border-spacing-0 text-ctrl-sm text-fg tabular-nums'),
     // The titles stay put while the laps scroll under them, over the pinned cells too: at the laps body's top edge, 6px
-    // up from its padding, which a sticky offset counts from.
-    head: tw('sticky -top-1.5 z-2 bg-panel'),
+    // up from its padding, which a sticky offset counts from. Not selectable, or dragging # or Time, which keep their
+    // places, would highlight the table's text
+    head: tw('sticky -top-1.5 z-2 bg-panel select-none'),
     // A title is a button that underlines on hover. A button resets its case and spacing, so it takes the title's back.
     // At least 24px wide, as the # alone is too narrow to hit
     sortButton: cx(cellButtonClass, tw('min-w-6 tracking-[inherit] uppercase')),
     // A title taking focus scrolls clear of the pinned columns, 6px more than PINS_PX
     scrolledSortButton: cx(cellButtonClass, tw('scroll-ml-46 tracking-[inherit] uppercase')),
+    // Shows on hover, in the gap before the title, which it keeps so the title doesn't move. Taller than the
+    // title, so the margins keep the line's height, and the title level with # and Time
+    handle: tw('invisible -my-1 mr-0.5 cursor-grab align-[-3px] text-fg-muted group-hover/title:visible'),
     arrow: tw('ml-0.75 size-3 align-[-1px] text-xs text-fg-muted'),
     // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at
     // 4.5:1

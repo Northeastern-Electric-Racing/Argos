@@ -20,7 +20,7 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
-import { DEFAULT_COLUMNS, LapColumn, SIDEBAR_PX, widthFor } from './laps-columns';
+import { DEFAULT_COLUMNS, LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -128,7 +128,7 @@ export class MapPageService {
   );
   /** How the laps table sorts its completed laps; newest first while null */
   lapSort = signal<LapSort | null>(this.left.sort ?? null);
-  /** The laps table's columns after # and Time: the Topics menu shows and hides them */
+  /** The laps table's columns after # and Time: the Topics menu shows and hides them, dragging a title orders them */
   columns = signal(DEFAULT_COLUMNS);
   /** Those the table shows */
   shownColumns = computed(() => this.columns().flatMap(({ id, shown }) => (shown ? [id] : [])), { equal: sameJson });
@@ -234,6 +234,11 @@ export class MapPageService {
       ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...NOT_SENT_COMPLETED, ...lap }))] as const
     );
     return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
+  }
+
+  /** Moves a column of the laps table to `target`'s place */
+  moveColumn(column: OptionalColumn, target: OptionalColumn) {
+    this.columns.update((columns) => withMoved(columns, column, target));
   }
 
   /** Shows a tab; the Aria tab list reports its value as a string */

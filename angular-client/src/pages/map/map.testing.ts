@@ -2,9 +2,9 @@ import { LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
 
 /**
- * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the
- * car's GPS fixes, the laps table's columns, and fetch responses (a JSON body, a failure, one that never comes) for the
- * page's requests to scylla.
+ * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the car's
+ * GPS fixes, the laps table's columns, a column's drag, and fetch responses (a JSON body, a failure, one that
+ * never comes) for the page's requests to scylla.
  */
 export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
 export const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
@@ -39,6 +39,26 @@ export const liveFix = (lat: number, timeMs: number) => ({
 /** The laps table's columns in the order they start in, with only `shown` shown */
 export const showing = (...shown: OptionalColumn[]): ColumnChoice[] =>
   OPTIONAL_COLUMNS.map((id) => ({ id, shown: shown.includes(id) }));
+
+/**
+ * What the browser sends as `from` is dragged onto `onto`, up to letting go of it there, or outside anything that takes
+ * it. The test DOM has no DragEvent.
+ */
+export const drag = (from: Element, onto: Element) => {
+  const send = (on: Element, type: string) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    on.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  send(from, 'dragstart');
+  const taken = send(onto, 'dragover');
+  return {
+    drop: () => {
+      if (taken) send(onto, 'drop');
+      send(from, 'dragend');
+    }
+  };
+};
 
 /** An element's text as a screen reader reads it, without its icons, whose text is their names */
 export const textOf = (element: Element) => {

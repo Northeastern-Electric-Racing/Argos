@@ -1,7 +1,7 @@
 @if (rows().length > 0) {
   <table [class]="classes.table">
     <thead [class]="classes.head">
-      <tr>
+      <tr mapColumnDrag #drag="mapColumnDrag">
         @for (column of columns(); track column.id) {
           <th
             scope="col"
@@ -9,10 +9,17 @@
             [style.width.px]="column.px"
             [attr.aria-sort]="column.sort"
             [attr.data-column]="column.id"
+            [attr.draggable]="!column.pinned || null"
+            [attr.data-dragged]="drag.dragged() === column.id || null"
+            [attr.data-drop]="drag.edge(column.id)"
           >
+            @if (!column.pinned) {
+              <ui-icon name="drag_indicator" size="xs" [class]="classes.handle" />
+            }
             <button
               type="button"
               [class]="column.pinned ? classes.sortButton : classes.scrolledSortButton"
+              [attr.aria-keyshortcuts]="column.pinned ? null : 'Shift+ArrowLeft Shift+ArrowRight'"
               (click)="sortBy(column.id)"
             >
               {{ column.title }}

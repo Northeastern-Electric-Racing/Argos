@@ -4,7 +4,7 @@ import { topics } from 'src/utils/topic.utils';
 import { LiveLap, TimedLap } from 'src/utils/types.utils';
 import { OptionalColumn } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
-import { lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
+import { drag, lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
 import LapsTableComponent from './laps-table.component';
 
 const lap = (startMs: number, durationMs: number, energyWh: number | null = 14.23): TimedLap =>
@@ -383,6 +383,87 @@ describe('LapsTableComponent', () => {
       // its left edge where the pins end
       expect(show('energy', 'delta', 'maxPackTemp')).toBe(237 - (178 - 100));
       expect(body.scrollTop).toBe(200);
+    });
+
+    describe('dragging a title', () => {
+      /** The table showing Energy, Δ best and Pack °C, and its title of a column */
+      const dragging = () => {
+        const table = setup([driven]);
+        table.page.columns.set(showing('energy', 'delta', 'maxPackTemp'));
+        table.fixture.detectChanges();
+        const title = (column: string) =>
+          table.fixture.nativeElement.querySelector(`th[data-column="${column}"]`) as HTMLElement;
+        return { ...table, title };
+      };
+
+      it("moves its column, title and values, to the place it's dropped on, and nothing before then", () => {
+        const { fixture, title, titles, rows } = dragging();
+
+        const { drop } = drag(title('maxPackTemp'), title('energy'));
+        fixture.detectChanges();
+
+        expect(titles().slice(2)).toEqual(['Energy', 'Δ best', 'Pack °C']);
+        expect(title('maxPackTemp').dataset['dragged']).toBe('true');
+
+        drop();
+        fixture.detectChanges();
+
+        expect(titles().slice(2)).toEqual(['Pack °C', 'Energy', 'Δ best']);
+        expect(rows()[0].slice(2)).toEqual(['35.4°', '120.0 Wh', 'Best lap 00:00.00']);
+        expect(title('maxPackTemp').dataset['dragged']).toBeUndefined();
+      });
+
+      it('marks the edge it would land on: before a title to its left, after one to its right', () => {
+        const { fixture, title } = dragging();
+
+        const left = drag(title('delta'), title('energy'));
+        fixture.detectChanges();
+        expect(title('energy').dataset['drop']).toBe('before');
+        left.drop();
+
+        const right = drag(title('delta'), title('maxPackTemp'));
+        fixture.detectChanges();
+        expect(title('maxPackTemp').dataset['drop']).toBe('after');
+        right.drop();
+        fixture.detectChanges();
+        expect(title('maxPackTemp').dataset['drop']).toBeUndefined();
+      });
+
+      it('moves its column from the keyboard too, a shown place at a time, and keeps the focus on it', async () => {
+        const { page, fixture, title, titles } = dragging();
+        document.body.append(fixture.nativeElement);
+        const press = async (key: string) => {
+          document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true }));
+          await fixture.whenStable();
+        };
+        title('delta').querySelector('button')?.focus();
+
+        await press('ArrowRight');
+        expect(titles().slice(2)).toEqual(['Energy', 'Pack °C', 'Δ best']);
+        expect(document.activeElement).toBe(title('delta').querySelector('button'));
+
+        await press('ArrowRight');
+        await press('ArrowLeft');
+        await press('ArrowLeft');
+        await press('ArrowLeft');
+        expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Pack °C']);
+        expect(page.lapSort()).toBeNull();
+      });
+
+      it('keeps # and Time first: neither can be dragged, nor dropped on', () => {
+        const { fixture, title, titles } = dragging();
+
+        expect([title('number').draggable, title('time').draggable, title('energy').draggable]).toEqual([
+          false,
+          false,
+          true
+        ]);
+
+        drag(title('delta'), title('time')).drop();
+        fixture.detectChanges();
+
+        expect(titles()).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Pack °C']);
+      });
     });
   });
 });
