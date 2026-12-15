@@ -26,6 +26,13 @@ const COMMANDS = [
   { value: 3, label: 'Stop Reverse', class: cx(commandClass, tw('bg-danger/10 text-danger')) }
 ] as const;
 
+/** A state's number. These topics only ever carry numbers, so anything else is a bug to surface, not to hide. */
+const toNumber = (raw: string): number => {
+  const value = Number(raw);
+  if (Number.isNaN(value)) throw new Error(`RTDS debug card: expected a number, got "${raw}"`);
+  return value;
+};
+
 /**
  * RTDS Debug: four one-shot commands behind a lock. A command sends only while unlocked, then the card locks
  * again and focus moves to the lock.
@@ -48,11 +55,11 @@ export default class RtdsDebugCardComponent {
   readonly echo = EFUSE_TOPICS.VCU.Echo;
   /** Every topic the card shows, listed once: what it shows and its graph link both come from this list. */
   private readonly live = {
-    pinState: this.storage.watch(() => this.rtdsTopics.Pin_State, Number),
-    soundingState: this.storage.watch(() => this.rtdsTopics.Sounding_State, Number),
-    reverseState: this.storage.watch(() => this.rtdsTopics.Reverse_State, Number),
-    errorState: this.storage.watch(() => this.rtdsTopics.Error_State, Number),
-    shutdown: this.storage.watch(() => this.echo.BMS_Shutdown, Number)
+    pinState: this.storage.watch(() => this.rtdsTopics.Pin_State, toNumber),
+    soundingState: this.storage.watch(() => this.rtdsTopics.Sounding_State, toNumber),
+    reverseState: this.storage.watch(() => this.rtdsTopics.Reverse_State, toNumber),
+    errorState: this.storage.watch(() => this.rtdsTopics.Error_State, toNumber),
+    shutdown: this.storage.watch(() => this.echo.BMS_Shutdown, toNumber)
   };
   readonly graphTopics = graphTopicsOf(Object.values(this.live));
 
