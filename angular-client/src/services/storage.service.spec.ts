@@ -1,5 +1,14 @@
-import { createEnvironmentInjector, EnvironmentInjector, runInInjectionContext, signal } from '@angular/core';
-import { TestBed } from '@angular/core/testing';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  createEnvironmentInjector,
+  EnvironmentInjector,
+  inject,
+  input,
+  runInInjectionContext,
+  signal
+} from '@angular/core';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import Storage, { TOPIC_SWEEP_MS } from './storage.service';
 import { DataValue } from 'src/utils/socket.utils';
 
@@ -243,5 +252,115 @@ describe('Storage.watch', () => {
     const watched = watchIn(reader(), () => 'A/B');
     await settle();
     expect(watched()).toBeUndefined();
+  });
+});
+
+/**
+ * A widget that shows one topic's latest value, as real widgets call watch(): in a field initializer, so its
+ * effect is a component effect that runs at change detection. OnPush, so it redraws only when the signal changes.
+ */
+@Component({
+  selector: 'watch-probe',
+  template: `<span>{{ latest() ?? 'none' }}</span>`,
+  changeDetection: ChangeDetectionStrategy.OnPush
+})
+class WatchProbeComponent {
+  topic = input('A/B');
+  protected latest = inject(Storage).watch(
+    () => this.topic(),
+    (raw) => raw
+  );
+}
+
+describe('Storage.watch in a component', () => {
+  let storage: Storage;
+  let changes: string[][];
+
+  /** Creates a probe on the topic; nothing runs until its first change detection. */
+  const create = (topic = 'A/B') => {
+    const fixture = TestBed.createComponent(WatchProbeComponent);
+    fixture.componentRef.setInput('topic', topic);
+    return fixture;
+  };
+  /** Runs change detection, which runs the probe's effects, then ends the task. */
+  const settle = async (fixture: ComponentFixture<WatchProbeComponent>) => {
+    fixture.detectChanges();
+    await endTask();
+  };
+  const shown = (fixture: ComponentFixture<WatchProbeComponent>) =>
+    (fixture.nativeElement as HTMLElement).textContent?.trim();
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+    storage = TestBed.inject(Storage);
+    changes = [];
+    storage.setTopicsListener((topics) => changes.push([...topics].sort()));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('reads its topic at the first change detection, not when it is constructed', async () => {
+    const fixture = create();
+    expect(storage.getTopics()).toEqual([]);
+
+    fixture.detectChanges();
+    expect(storage.getTopics()).toEqual(['A/B']);
+    await endTask();
+    expect(changes).toEqual([['A/B']]);
+  });
+
+  it('shows a value sent to its topic and redraws with each later one', async () => {
+    const fixture = create();
+    await settle(fixture);
+    expect(shown(fixture)).toBe('none');
+
+    storage.addValue('A/B', value('1'));
+    fixture.detectChanges();
+    expect(shown(fixture)).toBe('1');
+
+    storage.addValue('A/B', value('2'));
+    fixture.detectChanges();
+    expect(shown(fixture)).toBe('2');
+  });
+
+  it('follows its input: reads the new topic and drops the old one at the next sweep', async () => {
+    const fixture = create('seg/1');
+    await settle(fixture);
+    storage.addValue('seg/1', value('1'));
+    fixture.detectChanges();
+    expect(shown(fixture)).toBe('1');
+
+    fixture.componentRef.setInput('topic', 'seg/2');
+    await settle(fixture);
+    expect(shown(fixture)).toBe('none');
+    expect(sorted(storage.getTopics())).toEqual(['seg/1', 'seg/2']);
+    sweep();
+    expect(storage.getTopics()).toEqual(['seg/2']);
+    expect(changes).toEqual([['seg/1'], ['seg/1', 'seg/2'], ['seg/2']]);
+
+    storage.addValue('seg/1', value('old'));
+    storage.addValue('seg/2', value('2'));
+    fixture.detectChanges();
+    expect(shown(fixture)).toBe('2');
+  });
+
+  it('keeps a topic two components read until both are destroyed, then drops it at the sweep', async () => {
+    const first = create();
+    const second = create();
+    await settle(first);
+    await settle(second);
+    expect(changes).toEqual([['A/B']]);
+
+    first.destroy();
+    sweep();
+    expect(storage.getTopics()).toEqual(['A/B']);
+
+    second.destroy();
+    expect(storage.getTopics()).toEqual(['A/B']);
+    sweep();
+    expect(storage.getTopics()).toEqual([]);
+    expect(changes).toEqual([['A/B'], []]);
   });
 });
