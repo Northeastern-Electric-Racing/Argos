@@ -1,0 +1,193 @@
+// The graph-overlay benchmark (#842's spikes): opens /overlay-bench in headless Chromium for each scenario, measures
+// frame pacing, long tasks and heap in the page, and prints one JSON object.
+//
+//   node bench/overlay-bench.mjs <url> [--extra]
+//
+// <url> is the client's origin (http://localhost:4203) or its /overlay-bench URL. Scenarios: A without the saved
+// layer; B with it; C with it, zoomed 2x then panned -60 s / +60 s alternately every 2 s. --extra adds D, zoomed 2x
+// then panned 1 s every frame, turning every 2 s, as a continuous shift-drag would, and controls C0 and D0: C and D
+// without the saved layer, for the live chart's own cost of a zoom or pan. Each runs 5 s of warm-up, then 30 s
+// measured. Requests to other origins (a local scylla-server) are blocked. Progress goes to stderr.
+import { execSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+
+const WARM_UP_MS = 5_000;
+const MEASURE_MS = 30_000;
+/** A frame over this missed the 60 Hz deadline at least once. */
+const SLOW_FRAME_MS = 20;
+/** How long after a zoom or pan its frames count towards afterChange. */
+const AFTER_CHANGE_MS = 250;
+
+/** Playwright isn't a dependency of the client; use a global install when the client doesn't have it. */
+async function loadPlaywright() {
+  try {
+    return await import('playwright');
+  } catch {
+    const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
+    return createRequire(`${root}/`)('playwright');
+  }
+}
+
+const args = process.argv.slice(2);
+const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
+const benchUrl = new URL(target.includes('/overlay-bench') ? target : '/overlay-bench', target);
+const scenarios = [
+  { name: 'A', saved: 0 },
+  { name: 'B', saved: 1 },
+  { name: 'C', saved: 1, driver: 'zoom-pan' },
+  ...(args.includes('--extra')
+    ? [
+        { name: 'C0', saved: 0, driver: 'zoom-pan' },
+        { name: 'D', saved: 1, driver: 'drag' },
+        { name: 'D0', saved: 0, driver: 'drag' }
+      ]
+    : [])
+];
+
+/** In the page: zooms and pans as the scenario says, noting when each change happened. */
+function startDriver(driver) {
+  const changes = [];
+  window.__benchChanges = changes;
+  if (!driver) return;
+  const bench = window.overlayBench;
+  bench.zoom(2);
+  changes.push(performance.now());
+  if (driver === 'zoom-pan') {
+    // Earlier first, so the live lines, which grow from the saved graph's start, stay in view
+    let sign = -1;
+    const timer = setInterval(() => {
+      bench.pan(sign * 60_000);
+      changes.push(performance.now());
+      sign = -sign;
+    }, 2_000);
+    window.__benchStopDriver = () => clearInterval(timer);
+  } else {
+    const startedAt = performance.now();
+    let frame = 0;
+    const step = () => {
+      const sign = Math.floor((performance.now() - startedAt) / 2_000) % 2 === 0 ? -1 : 1;
+      bench.pan(sign * 1_000);
+      changes.push(performance.now());
+      frame = requestAnimationFrame(step);
+    };
+    frame = requestAnimationFrame(step);
+    window.__benchStopDriver = () => cancelAnimationFrame(frame);
+  }
+}
+
+/** In the page: starts recording frames and long tasks, and clears what came before. */
+function startMeasure() {
+  const measure = { frames: [], longTasks: [], stopped: false };
+  window.__benchMeasure = measure;
+  window.__benchChanges.length = 0;
+  window.overlayBench.savedLayerStats?.(true);
+  measure.observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) measure.longTasks.push(entry.duration);
+  });
+  measure.observer.observe({ type: 'longtask' });
+  const frame = (time) => {
+    if (measure.stopped) return;
+    measure.frames.push(time);
+    requestAnimationFrame(frame);
+  };
+  requestAnimationFrame(frame);
+}
+
+/** In the page: stops recording and sums it up. */
+function stopMeasure({ slowFrameMs, afterChangeMs }) {
+  const measure = window.__benchMeasure;
+  measure.stopped = true;
+  measure.observer.disconnect();
+  window.__benchStopDriver?.();
+
+  const round = (value) => Math.round(value * 100) / 100;
+  const percentile = (values, p) => {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    return round(sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]);
+  };
+  const summary = (values) => ({
+    count: values.length,
+    p50: percentile(values, 50),
+    p95: percentile(values, 95),
+    max: values.length ? round(Math.max(...values)) : null
+  });
+
+  const { frames } = measure;
+  const intervals = frames.slice(1).map((time, i) => time - frames[i]);
+  const result = {
+    raf: { ...summary(intervals), over20ms: intervals.filter((ms) => ms > slowFrameMs).length },
+    longTasks: { count: measure.longTasks.length, totalMs: round(measure.longTasks.reduce((sum, ms) => sum + ms, 0)) },
+    usedJSHeapSize: performance.memory?.usedJSHeapSize ?? null
+  };
+
+  // The slowest frame in the moments after each zoom or pan: does the live chart hitch while the saved layer redraws?
+  const changes = window.__benchChanges;
+  if (changes.length) {
+    const worst = changes
+      .map((at) => Math.max(0, ...intervals.filter((_, i) => frames[i + 1] > at && frames[i + 1] <= at + afterChangeMs)))
+      .filter((ms) => ms > 0);
+    result.afterChange = { changes: changes.length, worstFrameMs: summary(worst) };
+  }
+  const saved = window.overlayBench.savedLayerStats?.();
+  if (saved) {
+    // drawMs: the worker's time per draw up to its frame's commit, which would otherwise be main-thread time; scriptMs:
+    // the drawing calls alone (Chrome rasterizes them at the commit). lagMs: from a view change being posted to the
+    // worker committing the frame of the draw that covers it.
+    result.savedLayer = {
+      draws: saved.drawMs.length,
+      drawMs: summary(saved.drawMs),
+      scriptMs: summary(saved.scriptMs),
+      lagMs: summary(saved.lagsMs)
+    };
+  }
+  return result;
+}
+
+/** In the page: the WebGL renderer, so the numbers can be read as GPU or software rendering. */
+function webglRenderer() {
+  const gl = document.createElement('canvas').getContext('webgl');
+  if (!gl) return 'no WebGL';
+  const info = gl.getExtension('WEBGL_debug_renderer_info');
+  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
+}
+
+const { chromium } = await loadPlaywright();
+const browser = await chromium.launch({
+  headless: true,
+  args: ['--use-mock-keychain', '--enable-precise-memory-info']
+});
+const output = { url: benchUrl.origin, renderer: null, scenarios: {} };
+try {
+  for (const scenario of scenarios) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // Synthetic data only: cut the app shell off from any backend running on this machine, whose live topics would
+    // load the main thread unevenly across scenarios. The dev server (same origin) still serves the client.
+    await context.route(
+      (url) => url.origin !== benchUrl.origin,
+      (route) => route.abort()
+    );
+    await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close());
+    const page = await context.newPage();
+    page.on('pageerror', (error) => console.error(`[${scenario.name}] page error: ${error.message}`));
+    const url = new URL(benchUrl);
+    url.searchParams.set('saved', String(scenario.saved));
+    console.error(`[${scenario.name}] ${url}`);
+    await page.goto(url.href);
+    await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 120_000 });
+    output.renderer ??= await page.evaluate(webglRenderer);
+    await page.evaluate(startDriver, scenario.driver ?? null);
+    await page.waitForTimeout(WARM_UP_MS);
+    await page.evaluate(startMeasure);
+    await page.waitForTimeout(MEASURE_MS);
+    const result = await page.evaluate(stopMeasure, { slowFrameMs: SLOW_FRAME_MS, afterChangeMs: AFTER_CHANGE_MS });
+    // usedJSHeapSize at the end counts garbage the live chart makes every frame; after a GC it is what stays
+    await (await context.newCDPSession(page)).send('HeapProfiler.collectGarbage');
+    result.usedJSHeapSizeAfterGC = await page.evaluate(() => performance.memory?.usedJSHeapSize ?? null);
+    output.scenarios[scenario.name] = result;
+    await context.close();
+  }
+} finally {
+  await browser.close();
+}
+console.log(JSON.stringify(output, null, 2));
