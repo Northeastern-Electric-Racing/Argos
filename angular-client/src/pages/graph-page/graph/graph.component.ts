@@ -7,9 +7,11 @@ import {
   untracked,
   inject,
   DestroyRef,
+  ElementRef,
   viewChild,
   signal,
-  afterNextRender
+  afterNextRender,
+  output
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Subject, takeUntil } from 'rxjs';
@@ -41,6 +43,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { createSavedLayer, SavedSeries } from './saved-layer.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -88,6 +91,18 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** A saved graph drawn under the live lines, on its own canvas (see createSavedLayer). */
+  savedGraph = input<readonly SavedSeries[]>([]);
+  /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
+  xWindow = input<{ min: number; max: number } | undefined>(undefined);
+  /** Emits how long each redraw of the saved layer took, in ms. */
+  savedLayerDrawn = output<number>();
+  private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedLayer');
+  private savedLayer = createSavedLayer({
+    canvas: () => this.savedCanvas()?.nativeElement,
+    series: () => this.savedGraph(),
+    onDraw: (ms) => this.savedLayerDrawn.emit(ms)
+  });
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -102,7 +117,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin];
+  readonly chartPlugins = [cursorPlugin, this.savedLayer.plugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -125,6 +140,15 @@ export default class CustomGraphComponent implements OnDestroy {
       this.timeRangeMs = undefined;
       // A zoom window from the old data would leave the new data off-screen
       untracked(() => this.resetZoom());
+    });
+
+    effect(() => {
+      this.savedGraph();
+      this.xWindow();
+      untracked(() => {
+        this.savedLayer.invalidate();
+        this.updateChart();
+      });
     });
 
     effect(() => {
@@ -198,9 +222,15 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
+    const saved = this.savedGraph();
+    if (saved.length) {
+      for (const id of Object.keys(scales)) {
+        if (id !== 'x') Object.assign(scales[id]!, this.savedLayer.fitY(id));
+      }
+    }
 
     const series = Array.from(this.data.values()).filter((points) => points.length > 0);
-    const hasData = series.length > 0;
+    const hasData = series.length > 0 || saved.length > 0;
     this.hasData.set(hasData);
     // Hidden with no data (the empty state says why), but kept when every series is hidden from the legend,
     // which 'auto' would also blank. Per-series axes stay 'auto' so a hidden series takes its axis with it.
@@ -208,20 +238,28 @@ export default class CustomGraphComponent implements OnDestroy {
     x.display = hasData;
     if (!multipleYAxes) scales['y']!.display = hasData;
 
-    // The x window: the live range back from the latest point in real-time mode, all data in historical mode, and
-    // never under MIN_X_RANGE_MS (Chart.js would pad a lone point by 5% of its epoch value). Set as the scale's
-    // min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only within those. Held while zoomed
-    // or mid-gesture, where a drag-zoom box maps to the times under it on release.
+    // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
+    // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
     if (!this.zoomed() && !chart.isZoomingOrPanning()) {
-      // Series are kept sorted by x, so their ends bound the data
-      const max = Math.max(...series.map((points) => points.at(-1)!.x));
-      const min = Math.min(...series.map((points) => points[0].x));
-      const range = Math.max(this.liveRangeMs() ?? max - min, MIN_X_RANGE_MS);
-      x.min = hasData ? max - range : undefined;
-      x.max = hasData ? max : undefined;
+      const bounds = this.xWindow() ?? this.dataWindow(series);
+      x.min = bounds?.min;
+      x.max = bounds?.max;
     }
 
     chart.update('none');
+  }
+
+  /**
+   * The x window that follows the data: the live range back from the latest point in real-time mode, all data in
+   * historical mode, and never under MIN_X_RANGE_MS (Chart.js would pad a lone point by 5% of its epoch value).
+   */
+  private dataWindow(series: GraphData[][]): { min: number; max: number } | undefined {
+    if (series.length === 0) return undefined;
+    // Series are kept sorted by x, so their ends bound the data
+    const max = Math.max(...series.map((points) => points.at(-1)!.x));
+    const min = Math.min(...series.map((points) => points[0].x));
+    const range = Math.max(this.liveRangeMs() ?? max - min, MIN_X_RANGE_MS);
+    return { min: max - range, max };
   }
 
   /** The real-time window's length, or undefined in historical mode, which fits all data. */
@@ -294,8 +332,19 @@ export default class CustomGraphComponent implements OnDestroy {
   zoomOut = () => this.zoomBy(0.75);
 
   /** Zooms the x-axis about its centre; like a drag-zoom, this stops the live window from following (onZoom). */
-  private zoomBy(factor: number): void {
+  zoomBy(factor: number): void {
     this.chart?.zoom({ x: factor }, 'none');
+  }
+
+  /** Pans the x-axis by `ms` (later for positive) through the zoom plugin, as a shift-drag that far would. */
+  panBy(ms: number): void {
+    const { chart } = this;
+    if (!chart) return;
+    const { x } = chart.scales;
+    // As a drag's onPanStart does: the live window stops following
+    this.zoomed.set(this.hasData());
+    // The plugin pans by pixels, the other way to the drag
+    chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
   }
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
@@ -321,6 +370,8 @@ export default class CustomGraphComponent implements OnDestroy {
     const context = image.getContext('2d')!;
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
+    const savedLayer = this.savedCanvas()?.nativeElement;
+    if (savedLayer) context.drawImage(savedLayer, 0, 0);
     context.drawImage(chart.canvas, 0, 0);
     download(image.toDataURL('image/png'), 'png');
   };
