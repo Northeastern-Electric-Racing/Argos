@@ -1,0 +1,11 @@
+<!-- The real graph in live mode, under the benchmark's synthetic feed (bench/overlay-bench.mjs drives it) -->
+<div class="flex h-full flex-col px-4 pb-10">
+  <graph
+    class="flex-auto"
+    [realTime]="true"
+    [valuesSubject]="topics"
+    [graphConfig]="graphConfig"
+    [savedSeries]="savedSeries"
+    [xWindow]="xWindow"
+  />
+</div>
