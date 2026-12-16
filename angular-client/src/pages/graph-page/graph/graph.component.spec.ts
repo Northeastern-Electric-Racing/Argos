@@ -5,6 +5,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { chartLayerView, toSavedGraph } from './saved-layer.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -640,5 +641,92 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
     expect(c.scales['x'].options.display).toBe(false);
     expect(c.scales['y'].options.display).toBe(false);
+  });
+
+  describe('saved graph overlay (#1093)', () => {
+    const WINDOW = { min: 0, max: 1_200_000 };
+    const saved = () =>
+      toSavedGraph([
+        {
+          label: 'V 0',
+          data: [
+            { x: 0, y: -50 },
+            { x: 600_000, y: 50 },
+            { x: 1_199_990, y: 0 }
+          ]
+        }
+      ]);
+    const live = () =>
+      topic('V', [
+        { x: 1_000, y: 1 },
+        { x: 2_000, y: 2 }
+      ]);
+
+    it('spans a fixed x window, with the live lines growing from its left', async () => {
+      const c = await render({ valuesSubject: [live()], realTime: true, xWindow: WINDOW });
+
+      expect(c.scales['x'].min).toBe(0);
+      expect(c.scales['x'].max).toBe(1_200_000);
+    });
+
+    it('fits the y-axis to the saved lines as well as the live ones, and shows the axes before live data', async () => {
+      const c = await render({ valuesSubject: [topic('V', [])], realTime: true, xWindow: WINDOW, savedGraph: saved() });
+
+      expect(fixture.componentInstance.hasData()).toBe(true);
+      expect(c.scales['x'].options.display).toBe(true);
+      expect(c.scales['y'].min).toBeLessThanOrEqual(-50);
+      expect(c.scales['y'].max).toBeGreaterThanOrEqual(50);
+    });
+
+    it('magnifies about the centre, 2 showing half the time', async () => {
+      const c = await render({ valuesSubject: [live()], realTime: true, xWindow: WINDOW });
+
+      fixture.componentInstance.magnify(2);
+      await settle();
+
+      expect(fixture.componentInstance.zoomed()).toBe(true);
+      expect(c.scales['x'].min).toBeCloseTo(300_000, 3);
+      expect(c.scales['x'].max).toBeCloseTo(900_000, 3);
+    });
+
+    it('pans by a time span, and holds the panned window as live points arrive', async () => {
+      const voltage = live();
+      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: WINDOW });
+      fixture.componentInstance.magnify(2);
+      await settle();
+
+      fixture.componentInstance.panByMs(60_000);
+      voltage.updates.next([[{ x: 3_000, y: 3 }]]);
+      await settle();
+      expect(c.scales['x'].min).toBeCloseTo(360_000, 3);
+
+      fixture.componentInstance.panByMs(-60_000);
+      await settle();
+      expect(c.scales['x'].min).toBeCloseTo(300_000, 3);
+    });
+
+    it("puts each saved point where the live chart's scales draw that time and value, zoomed or not", async () => {
+      const graph = { ...saved(), start: 0 };
+      const c = await render({ valuesSubject: [live()], realTime: true, xWindow: WINDOW, savedGraph: graph });
+      const [{ points }] = graph.series;
+
+      const check = () => {
+        const view = chartLayerView(c, graph);
+        const [{ x, y }] = view.series;
+        const cssWidth = view.width / c.currentDevicePixelRatio;
+        const cssHeight = view.height / c.currentDevicePixelRatio;
+        for (let i = 0; i < points.length; i += 2) {
+          const px = (((points[i] - x.offset) * x.scale + x.bias + 1) / 2) * cssWidth;
+          const py = ((1 - ((points[i + 1] - y.offset) * y.scale + y.bias)) / 2) * cssHeight;
+          expect(px).toBeCloseTo(c.scales['x'].getPixelForValue(graph.start + points[i]), 6);
+          expect(py).toBeCloseTo(c.scales['y'].getPixelForValue(points[i + 1]), 6);
+        }
+      };
+      check();
+      fixture.componentInstance.magnify(4);
+      fixture.componentInstance.panByMs(-100_000);
+      await settle();
+      check();
+    });
   });
 });
