@@ -1,6 +1,7 @@
 import {
   buildBaseOptions,
   buildCsv,
+  buildSavedDataset,
   buildTimeTicks,
   buildYScales,
   formatTimeTick,
@@ -11,8 +12,10 @@ import {
   hoverSample,
   nearestIndex,
   nearestPerSeries,
+  panPixels,
   pickTimeStep,
-  placeTooltip
+  placeTooltip,
+  savedLineColor
 } from './graph-chart.utils';
 
 const NO_LIMITS = { yMin: null, yMax: null };
@@ -314,6 +317,36 @@ describe('graph-chart utils', () => {
         xAlign: 'right',
         yAlign: 'bottom'
       });
+    });
+  });
+
+  describe('saved graph lines', () => {
+    it("draws a saved series from its full samples, labelled apart from the topic's live line", () => {
+      const points = [
+        { x: 0, y: 1 },
+        { x: 10, y: 2 }
+      ];
+      const dataset = buildSavedDataset('BMS/Pack/Voltage 0', points);
+
+      expect(dataset.label).toBe('BMS/Pack/Voltage 0 (saved)');
+      expect(dataset.data).toBe(points);
+      expect(dataset.samples).toBe(points);
+      // Thinner than the live lines' 3 px, and solid: a dash would lose Chart.js's per-pixel fast path
+      expect(dataset.borderWidth).toBeLessThan(3);
+      expect(dataset.borderDash).toBeUndefined();
+    });
+
+    it("colors a saved line as its topic's live line, see-through", () => {
+      expect(savedLineColor('#008FFB')).toBe('#008FFB80');
+    });
+  });
+
+  describe('panPixels', () => {
+    const scale = { min: 0, max: 60_000, width: 600 };
+
+    it('maps a pan later in time to a drag left by its share of the plot width', () => {
+      expect(panPixels(15_000, scale)).toBe(-150);
+      expect(panPixels(-60_000, scale)).toBe(600);
     });
   });
 });

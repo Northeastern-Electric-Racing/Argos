@@ -4,7 +4,7 @@ import { Chart } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
-import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { formatTooltipDate, formatTooltipTime, nearestIndex, savedLineColor } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -308,6 +308,129 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(fixture.componentInstance.zoomed()).toBe(false);
     expect(c.scales['x'].min).toBe(100_000);
     expect(c.scales['x'].max).toBe(160_000);
+  });
+
+  describe('saved graph layer', () => {
+    /** A saved series sampled every 10 ms (100 Hz) for `durationMs` from `t0`. */
+    const at100Hz = (t0: number, durationMs: number): GraphData[] =>
+      Array.from({ length: durationMs / 10 }, (_, k) => ({ x: t0 + k * 10, y: Math.sin(k / 100) }));
+    /** The saved graph's 20 minutes, from when live plotting started. */
+    const WINDOW = { min: 0, max: 1_200_000 };
+    const LIVE_CONFIG = { ...BASE_CONFIG, timeRangeMs: WINDOW.max };
+
+    it("draws each saved series under the live lines, in its topic's color, see-through", async () => {
+      const c = await render({
+        valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+
+      // Chart.js draws the last dataset first, so the saved lines go after the live ones
+      expect(c.data.datasets.map((d) => d.label)).toEqual(['V 0', 'V 0 (saved)']);
+      expect(c.data.datasets[1].borderColor).toBe(savedLineColor(c.data.datasets[0].borderColor as string));
+    });
+
+    it("puts a saved series on its topic's y-axis when multi-axis is on", async () => {
+      const c = await render({
+        valuesSubject: [topic('V', [{ x: 1_000, y: 400 }]), topic('C', [{ x: 1_000, y: 20 }])],
+        realTime: true,
+        showMultipleYAxes: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['C 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+
+      expect(c.data.datasets.map((d) => (d as { yAxisID?: string }).yAxisID)).toEqual(['y', 'y1', 'y1']);
+    });
+
+    it('draws the saved layer, on its window, before any live point arrives', async () => {
+      const c = await render({
+        valuesSubject: [],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+
+      expect(fixture.componentInstance.hasData()).toBe(true);
+      expect(c.data.datasets.map((d) => d.label)).toEqual(['V 0 (saved)']);
+      expect(c.scales['x'].min).toBe(WINDOW.min);
+      expect(c.scales['x'].max).toBe(WINDOW.max);
+    });
+
+    it('holds the x-axis on the given window as live points arrive, the live lines growing from its left', async () => {
+      const voltage = topic('V', [{ x: 0, y: 1 }]);
+      const saved = at100Hz(0, 60_000);
+      const c = await render({
+        valuesSubject: [voltage],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', saved]]),
+        xWindow: WINDOW
+      });
+      const [, savedDataset] = c.data.datasets;
+
+      voltage.updates.next([[{ x: 40_000, y: 3 }]]);
+      await settle();
+
+      expect(c.scales['x'].min).toBe(WINDOW.min);
+      expect(c.scales['x'].max).toBe(WINDOW.max);
+      expect(c.data.datasets[1]).toBe(savedDataset);
+      expect((savedDataset as { samples?: GraphData[] }).samples).toBe(saved);
+      expect(saved.length).toBe(6_000);
+    });
+
+    it('thins the saved lines to the chart width over the visible range, so zooming in brings back detail', async () => {
+      const saved = at100Hz(0, WINDOW.max);
+      const c = await render({
+        valuesSubject: [],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', saved]]),
+        xWindow: WINDOW
+      });
+      const drawn = () => c.data.datasets[0].data as GraphData[];
+      const within = (points: GraphData[], min: number, max: number) => points.filter((p) => p.x >= min && p.x <= max);
+
+      expect(drawn().length).toBeLessThanOrEqual(4 * CHART_SIZE.width);
+
+      c.zoomScale('x', { min: 600_000, max: 605_000 }, 'none');
+      await settle();
+
+      expect(within(drawn(), 600_000, 605_000)).toEqual(within(saved, 600_000, 605_000));
+    });
+
+    it('zooms and pans by time with the saved layer, holding there as live points arrive, until reset', async () => {
+      const voltage = topic('V', [{ x: 0, y: 1 }]);
+      const c = await render({
+        valuesSubject: [voltage],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+      const graph = fixture.componentInstance;
+
+      // The plugin's amount: 1.5 scales the range by 2 - 1.5, to half
+      graph.zoomBy(1.5);
+      graph.panBy(60_000);
+      voltage.updates.next([[{ x: 10_000, y: 2 }]]);
+      await settle();
+
+      expect(graph.zoomed()).toBe(true);
+      expect(c.scales['x'].min).toBeCloseTo(360_000, 0);
+      expect(c.scales['x'].max).toBeCloseTo(960_000, 0);
+
+      graph.panBy(-60_000);
+      expect(c.scales['x'].min).toBeCloseTo(300_000, 0);
+
+      graph.resetZoom();
+      await settle();
+      expect(c.scales['x'].min).toBe(WINDOW.min);
+      expect(c.scales['x'].max).toBe(WINDOW.max);
+    });
   });
 
   function toolbarButton(label: string): HTMLButtonElement {

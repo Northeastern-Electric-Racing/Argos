@@ -286,6 +286,26 @@ export function hoverSample(points: readonly GraphData[], x: number, snap = 0): 
 /** A series' dataset, carrying its full-resolution samples: decimation swaps `data` for the points it draws. */
 export type SeriesDataset = ChartDataset<'line', GraphData[]> & { samples?: GraphData[] };
 
+/** A saved line's width: thinner than the live lines' 3 px (see buildBaseOptions), so the live ones read on top. */
+const SAVED_LINE_WIDTH = 1.5;
+
+/** A saved line's color: its topic's live color at 50% (a #RRGGBBAA hex), so the saved graph sits behind. */
+export const savedLineColor = (color: string): string => `${color}80`;
+
+/**
+ * A saved graph's series as a line that never changes. Its full samples go in as-is: decimation thins what is drawn
+ * to the chart's width over the visible range on every update, so zooming in brings back detail. Solid rather than
+ * dashed: a dash turns off the line's per-pixel fast path. The graph colors it and picks its axis each frame.
+ */
+export function buildSavedDataset(key: string, points: GraphData[]): SeriesDataset {
+  return { label: `${key} (saved)`, data: points, samples: points, borderWidth: SAVED_LINE_WIDTH };
+}
+
+/** The drag, in pixels, that pans a linear x scale `ms` later (earlier if negative): the zoom plugin pans by pixels. */
+export function panPixels(ms: number, scale: { min: number; max: number; width: number }): number {
+  return (-ms * scale.width) / (scale.max - scale.min);
+}
+
 function samplesOf(chart: Chart, datasetIndex: number): GraphData[] {
   const dataset = chart.data.datasets[datasetIndex] as unknown as SeriesDataset;
   return dataset.samples ?? dataset.data;
