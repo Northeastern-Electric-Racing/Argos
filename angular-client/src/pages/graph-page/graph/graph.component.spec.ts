@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { FromWorker, SavedSeries, ToWorker } from './saved-layer/saved-layer.protocol';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -640,5 +641,124 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
     expect(c.scales['x'].options.display).toBe(false);
     expect(c.scales['y'].options.display).toBe(false);
+  });
+
+  it('holds a fixed x window when given one, with live lines growing from its left', async () => {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 1_000, y: 1 },
+          { x: 31_000, y: 2 }
+        ])
+      ],
+      realTime: true,
+      xWindow: { min: 1_000, max: 1_201_000 }
+    });
+
+    expect([c.scales['x'].min, c.scales['x'].max]).toEqual([1_000, 1_201_000]);
+  });
+
+  it('zooms about a given time, as a wheel zoom does about the pointer', async () => {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 0, y: 1 },
+          { x: 40_000, y: 2 }
+        ])
+      ]
+    });
+
+    fixture.componentInstance.zoomBy(1.5, 0);
+
+    expect(c.scales['x'].min).toBeCloseTo(0, 3);
+    expect(c.scales['x'].max).toBeCloseTo(20_000, 3);
+  });
+
+  it('pans by a span of time, which stops the live window following', async () => {
+    const voltage = topic('V', [
+      { x: 0, y: 1 },
+      { x: 30_000, y: 2 }
+    ]);
+    const c = await render({ valuesSubject: [voltage], realTime: true });
+
+    fixture.componentInstance.panBy(-5_000);
+    voltage.updates.next([[{ x: 40_000, y: 3 }]]);
+    await settle();
+
+    expect(fixture.componentInstance.zoomed()).toBe(true);
+    expect(c.scales['x'].min).toBeCloseTo(15_000, 3);
+    expect(c.scales['x'].max).toBeCloseTo(25_000, 3);
+  });
+
+  describe('saved layer', () => {
+    type StubWorker = { sent: ToWorker[]; onmessage: ((event: { data: FromWorker }) => void) | null };
+    let workers: StubWorker[];
+    const views = (worker: StubWorker) =>
+      worker.sent.filter((message): message is Extract<ToWorker, { type: 'view' }> => message.type === 'view');
+
+    beforeEach(() => {
+      workers = [];
+      vi.stubGlobal(
+        'Worker',
+        class implements StubWorker {
+          sent: ToWorker[] = [];
+          onmessage = null;
+          constructor() {
+            workers.push(this);
+          }
+          postMessage(message: ToWorker): void {
+            this.sent.push(message);
+          }
+          terminate(): void {}
+        }
+      );
+      // jsdom has no OffscreenCanvas
+      HTMLCanvasElement.prototype.transferControlToOffscreen = () => ({}) as OffscreenCanvas;
+    });
+
+    afterEach(() => {
+      delete (HTMLCanvasElement.prototype as { transferControlToOffscreen?: unknown }).transferControlToOffscreen;
+    });
+
+    it('is drawn by a web worker, which follows the live view and widens the y-axis to the saved series', async () => {
+      const saved: SavedSeries[] = [{ key: 'V 0', x: Float64Array.from([0, 60_000]), y: Float32Array.from([50, 70]) }];
+      const c = await render({
+        valuesSubject: [
+          topic('V', [
+            { x: 0, y: 1 },
+            { x: 30_000, y: 2 }
+          ])
+        ],
+        realTime: true,
+        xWindow: { min: 0, max: 60_000 },
+        savedSeries: saved
+      });
+
+      const [worker] = workers;
+      expect(workers).toHaveLength(1);
+      expect(worker.sent.slice(0, 2).map((message) => message.type)).toEqual(['init', 'series']);
+      expect(views(worker).at(-1)!.view.x).toEqual({ min: 0, max: 60_000 });
+
+      worker.onmessage!({ data: { type: 'extents', extents: { 'V 0': { min: 50, max: 70 } } } });
+      await settle();
+      expect(c.scales['y'].max).toBeGreaterThanOrEqual(70);
+
+      fixture.componentInstance.zoomBy(1.5);
+      expect(views(worker).at(-1)!.view.x).toEqual({ min: 15_000, max: 45_000 });
+
+      const drawn = vi.fn();
+      fixture.componentInstance.savedLayerDrawn.subscribe(drawn);
+      const { seq } = views(worker).at(-1)!;
+      worker.onmessage!({
+        data: { type: 'drawn', seq, drawnAt: performance.timeOrigin + performance.now(), drawMs: 3, scriptMs: 1 }
+      });
+      expect(drawn).toHaveBeenCalledWith(expect.objectContaining({ drawMs: 3 }));
+    });
+
+    it('starts no worker without saved series', async () => {
+      await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])], realTime: true });
+
+      expect(workers).toHaveLength(0);
+    });
   });
 });

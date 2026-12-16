@@ -112,6 +112,23 @@ describe('graph-chart utils', () => {
       expect(Object.keys(scales)).toEqual(['y']);
     });
 
+    it('widens each y-axis to take in its saved series, which may reach past the live data', () => {
+      const extents = new Map([
+        ['A 0', { min: -5, max: 5 }],
+        ['B 0', { min: 10, max: 30 }]
+      ]);
+      type Suggested = { suggestedMin?: number; suggestedMax?: number };
+
+      const shared = buildYScales(['A 0'], false, NO_LIMITS, [], extents)['y'] as Suggested;
+      const perTopic = buildYScales(['A 0', 'B 0'], true, NO_LIMITS, [], extents) as Record<string, Suggested>;
+      const none = buildYScales(['A 0'], false, NO_LIMITS)['y'] as Suggested;
+
+      expect([shared.suggestedMin, shared.suggestedMax]).toEqual([-5, 30]);
+      expect([perTopic['y'].suggestedMin, perTopic['y'].suggestedMax]).toEqual([-5, 5]);
+      expect([perTopic['y1'].suggestedMin, perTopic['y1'].suggestedMax]).toEqual([10, 30]);
+      expect('suggestedMin' in none).toBe(false);
+    });
+
     it('builds one y-axis per topic when multi-axis is on', () => {
       const scales = buildYScales(['BMS/Pack/Voltage 0', 'BMS/Pack/Current 0'], true, NO_LIMITS);
 
