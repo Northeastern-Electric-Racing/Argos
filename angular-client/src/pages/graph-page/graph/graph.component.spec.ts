@@ -360,6 +360,21 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(c.scales['x'].max).toBe(WINDOW.max);
     });
 
+    it('moves the x-axis to a new window as soon as it is given, with no live point to redraw for', async () => {
+      const c = await render({
+        valuesSubject: [],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+
+      fixture.componentRef.setInput('xWindow', { min: 0, max: 60_000 });
+      await settle();
+
+      expect(c.scales['x'].max).toBe(60_000);
+    });
+
     it('holds the x-axis on the given window as live points arrive, the live lines growing from its left', async () => {
       const voltage = topic('V', [{ x: 0, y: 1 }]);
       const saved = at100Hz(0, 60_000);

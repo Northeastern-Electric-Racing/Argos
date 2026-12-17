@@ -139,6 +139,10 @@ export default class CustomGraphComponent implements OnDestroy {
       this.savedDatasets.clear();
       untracked(() => this.updateChart());
     });
+    effect(() => {
+      this.xWindow();
+      untracked(() => this.updateChart());
+    });
 
     effect(() => {
       // Per-topic axes are rebuilt every frame (see syncChart), so they stay matched to the selected topics (#630)
