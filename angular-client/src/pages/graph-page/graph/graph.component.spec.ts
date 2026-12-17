@@ -417,6 +417,26 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(within(drawn(), 600_000, 605_000)).toEqual(within(saved, 600_000, 605_000));
     });
 
+    it('thins a saved line again only when the window moves, not on every live frame', async () => {
+      const voltage = topic('V', [{ x: 0, y: 1 }]);
+      const c = await render({
+        valuesSubject: [voltage],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, WINDOW.max)]]),
+        xWindow: WINDOW
+      });
+      const drawn = () => c.data.datasets[1].data;
+      const thinned = drawn();
+
+      voltage.updates.next([[{ x: 1_000, y: 2 }]]);
+      await settle();
+      expect(drawn()).toBe(thinned);
+
+      fixture.componentInstance.panBy(-60_000);
+      expect(drawn()).not.toBe(thinned);
+    });
+
     it('zooms and pans by time with the saved layer, holding there as live points arrive, until reset', async () => {
       const voltage = topic('V', [{ x: 0, y: 1 }]);
       const c = await render({

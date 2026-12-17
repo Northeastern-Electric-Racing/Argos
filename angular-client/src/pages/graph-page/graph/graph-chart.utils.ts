@@ -12,6 +12,7 @@ import type {
 } from 'chart.js';
 import { getRelativePosition } from 'chart.js/helpers';
 import Theme from 'src/services/theme.service';
+import { binarySearchInsertIndex } from 'src/utils/array.utils';
 import { GraphData } from 'src/utils/types.utils';
 
 /**
@@ -292,14 +293,78 @@ const SAVED_LINE_WIDTH = 1.5;
 /** A saved line's color: its topic's live color at 50% (a #RRGGBBAA hex), so the saved graph sits behind. */
 export const savedLineColor = (color: string): string => `${color}80`;
 
+/** A saved line's dataset: `data` is `samples` thinned for the x window and width in `thinnedFor` (savedLinesPlugin). */
+type SavedDataset = SeriesDataset & { samples: GraphData[]; saved: true; thinnedFor?: string };
+
+const isSaved = (dataset: SeriesDataset): dataset is SavedDataset => 'saved' in dataset;
+
 /**
- * A saved graph's series as a line that never changes. Its full samples go in as-is: decimation thins what is drawn
- * to the chart's width over the visible range on every update, so zooming in brings back detail. Solid rather than
- * dashed: a dash turns off the line's per-pixel fast path. The graph colors it and picks its axis each frame.
+ * A saved graph's series as a line that never changes, drawn from its samples as savedLinesPlugin thins them. Solid
+ * rather than dashed: a dash turns off the line's per-pixel fast path. The graph colors it and picks its axis each frame.
  */
-export function buildSavedDataset(key: string, points: GraphData[]): SeriesDataset {
-  return { label: `${key} (saved)`, data: points, samples: points, borderWidth: SAVED_LINE_WIDTH };
+export function buildSavedDataset(key: string, points: GraphData[]): SavedDataset {
+  return { label: `${key} (saved)`, data: points, samples: points, saved: true, borderWidth: SAVED_LINE_WIDTH };
 }
+
+/**
+ * A sorted series thinned for `columns` pixel columns showing x in [min, max]: each column's first, lowest, highest
+ * and last samples, in order (min-max decimation, as Chart.js's plugin does it), plus a sample either side so the line
+ * runs on to the plot's edges. A window with no more than 4 samples a column keeps them all.
+ */
+export function thinToColumns(points: readonly GraphData[], min: number, max: number, columns: number): GraphData[] {
+  const start = Math.max(0, binarySearchInsertIndex(points, min) - 1);
+  const end = Math.min(points.length, binarySearchInsertIndex(points, max) + 1);
+  if (end - start <= 4 * columns) return points.slice(start, end);
+  const scale = columns / (max - min);
+  const thinned: GraphData[] = [];
+  let kept = -1;
+  const keep = (i: number) => {
+    if (i > kept) thinned.push(points[(kept = i)]);
+  };
+  for (let i = start; i < end; ) {
+    const column = Math.floor((points[i].x - min) * scale);
+    let low = i;
+    let high = i;
+    let j = i + 1;
+    for (; j < end && Math.floor((points[j].x - min) * scale) === column; j++) {
+      if (points[j].y < points[low].y) low = j;
+      if (points[j].y > points[high].y) high = j;
+    }
+    keep(i);
+    keep(Math.min(low, high));
+    keep(Math.max(low, high));
+    keep(j - 1);
+    i = j;
+  }
+  return thinned;
+}
+
+/**
+ * Thins each saved line to the chart's width over the x window, before an update lays out its points. A saved line
+ * never changes, so it is thinned again only when the window or the width does (a zoom, pan or resize). Left to the
+ * decimation plugin, all its samples would be thinned again on every live frame: Chart.js's performance docs advise
+ * decimating data before passing it in. Runs at beforeUpdate, once the x scale has its new bounds.
+ */
+export const savedLinesPlugin: Plugin<'line'> = {
+  id: 'savedLines',
+  beforeUpdate(chart) {
+    const { min, max, minDefined, maxDefined } = chart.scales['x'].getUserBounds();
+    // One column a pixel, less one: at most 4 samples a column (and one either side) stays under the decimation
+    // plugin's 4 x chart.width threshold, so it leaves the thinned lines alone
+    const columns = chart.width - 1;
+    for (const dataset of chart.data.datasets as unknown as SeriesDataset[]) {
+      if (!isSaved(dataset)) continue;
+      const { samples } = dataset;
+      // Unbounded only with no xWindow and no live point yet: the line's own span
+      const from = minDefined ? min : samples[0]?.x ?? 0;
+      const to = maxDefined ? max : samples.at(-1)?.x ?? 0;
+      const thinnedFor = `${from} ${to} ${columns}`;
+      if (dataset.thinnedFor === thinnedFor) continue;
+      dataset.thinnedFor = thinnedFor;
+      dataset.data = thinToColumns(samples, from, to, columns);
+    }
+  }
+};
 
 /** The drag, in pixels, that pans a linear x scale `ms` later (earlier if negative): the zoom plugin pans by pixels. */
 export function panPixels(ms: number, scale: { min: number; max: number; width: number }): number {

@@ -40,6 +40,7 @@ import {
   nearestPerSeries,
   panPixels,
   savedLineColor,
+  savedLinesPlugin,
   SERIES_COLORS,
   SeriesDataset,
   yAxisIdFor
@@ -110,7 +111,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin];
+  readonly chartPlugins = [cursorPlugin, savedLinesPlugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());

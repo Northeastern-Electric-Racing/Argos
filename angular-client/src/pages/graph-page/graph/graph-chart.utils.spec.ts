@@ -15,7 +15,8 @@ import {
   panPixels,
   pickTimeStep,
   placeTooltip,
-  savedLineColor
+  savedLineColor,
+  thinToColumns
 } from './graph-chart.utils';
 
 const NO_LIMITS = { yMin: null, yMax: null };
@@ -338,6 +339,23 @@ describe('graph-chart utils', () => {
 
     it("colors a saved line as its topic's live line, see-through", () => {
       expect(savedLineColor('#008FFB')).toBe('#008FFB80');
+    });
+  });
+
+  describe('thinToColumns', () => {
+    const series = (ys: number[]) => ys.map((y, x) => ({ x, y }));
+
+    it('keeps every sample of a window with no more than 4 a column, and one either side', () => {
+      const points = series([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+      expect(thinToColumns(points, 2.5, 6.5, 2)).toEqual(points.slice(2, 8));
+    });
+
+    it("keeps each column's first, lowest, highest and last samples, in order", () => {
+      // Two columns of ten samples: x 0-9 and 10-19
+      const points = series([5, 9, 1, 5, 5, 5, 5, 5, 5, 4, 3, 3, 0, 3, 3, 8, 3, 3, 3, 3]);
+
+      expect(thinToColumns(points, 0, 20, 2).map((p) => p.x)).toEqual([0, 1, 2, 9, 10, 12, 15, 19]);
     });
   });
 
