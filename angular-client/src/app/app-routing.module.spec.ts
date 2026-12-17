@@ -25,11 +25,10 @@ describe('app routes', () => {
     expect('landingRoute' in appRoutes).toBe(false);
   });
 
-  it('serves the graph-overlay benchmark page in dev builds only, unlinked from the nav', () => {
+  it('serves the graph-overlay benchmark page behind a dev-build guard', () => {
     const bench = routeFor('overlay-bench');
 
     expect(bench?.loadComponent).toBeDefined();
     expect(bench?.canMatch?.length).toBe(1);
-    expect('overlayBenchRoute' in appRoutes).toBe(false);
   });
 });

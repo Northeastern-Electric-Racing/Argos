@@ -8,7 +8,7 @@ import { SERIES_COLORS } from './graph-chart.utils';
 export type SavedSeries = { key: string; times: Float64Array; values: Float64Array };
 
 /** An x range and the plot pixels it maps onto. */
-export type XView = { min: number; max: number; left: number; right: number };
+type XView = { min: number; max: number; left: number; right: number };
 
 type Extent = { min: number; max: number };
 
@@ -92,33 +92,33 @@ export function sameView(a: readonly unknown[] | undefined, b: readonly unknown[
 /** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
 type SavedLine = { series: SavedSeries; axisId: string; color: string };
 
-function linesOf(chart: Chart, saved: readonly SavedSeries[]): SavedLine[] {
+function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine[] {
   const live = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
   return saved.map((series, i) => {
-    const dataset = live.get(series.key) as { yAxisID?: string; borderColor?: unknown } | undefined;
+    const dataset = live.get(series.key);
     const color = (dataset?.borderColor as string | undefined) ?? SERIES_COLORS[i % SERIES_COLORS.length];
     return { series, axisId: dataset?.yAxisID ?? 'y', color };
   });
 }
 
 /** What the layer is drawn from: the plot area, the canvas' size, and each line's scale range and color. */
-function viewOf(chart: Chart, lines: SavedLine[]): unknown[] {
+function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
   const { chartArea, canvas, currentDevicePixelRatio, scales } = chart;
   const view: unknown[] = [chartArea.left, chartArea.top, chartArea.right, chartArea.bottom];
   view.push(canvas.width, canvas.height, currentDevicePixelRatio, scales['x'].min, scales['x'].max);
-  for (const { axisId, color } of lines) view.push(axisId, scales[axisId]?.min, scales[axisId]?.max, color);
+  for (const { axisId, color } of lines) view.push(axisId, scales[axisId].min, scales[axisId].max, color);
   return view;
 }
 
 /**
- * The saved lines' look: thinner and fainter than the live lines (3 px), so live data reads on top. 1 px lines are
- * hairlines to Skia, which rasterizes them about 4x faster than 2 px ones without a GPU (a pan's frame in headless
- * Chromium on SwiftShader: 19 ms against 78 ms).
+ * The saved lines' look: thinner and fainter than the live lines (3 px), so live data reads on top. At a device pixel
+ * ratio of 1, 1 px lines are hairlines to Skia, which rasterizes them about 4x faster than 2 px ones without a GPU (a
+ * pan's frame in headless Chromium on SwiftShader: 19 ms against 78 ms); at 2 they are 2 device px wide.
  */
 const SAVED_LINE = { width: 1, alpha: 0.6 };
 
 /** Draws the saved lines onto `layer`, sized and scaled exactly like the live chart's canvas, clipped to its plot. */
-function drawLayer(layer: HTMLCanvasElement, chart: Chart, lines: SavedLine[]): void {
+function drawLayer(layer: HTMLCanvasElement, chart: Chart<'line'>, lines: SavedLine[]): void {
   const { canvas, chartArea: area, currentDevicePixelRatio: ratio } = chart;
   if (layer.width !== canvas.width || layer.height !== canvas.height) {
     layer.width = canvas.width;
@@ -141,7 +141,6 @@ function drawLayer(layer: HTMLCanvasElement, chart: Chart, lines: SavedLine[]): 
   const view = { min: x.min, max: x.max, left: x.getPixelForValue(x.min), right: x.getPixelForValue(x.max) };
   for (const { series, axisId, color } of lines) {
     const y = chart.scales[axisId];
-    if (!y) continue;
     const { start, end } = visibleSlice(series.times, x.min, x.max);
     const points = reduceToColumns(series.times, series.values, start, end, view);
     ctx.strokeStyle = color;
@@ -157,7 +156,7 @@ function drawLayer(layer: HTMLCanvasElement, chart: Chart, lines: SavedLine[]): 
 }
 
 /** The x window the live chart is being laid out for: its options' bounds, set per frame and by zoom and pan. */
-function xBoundsOf(chart: Chart): Extent {
+function xBoundsOf(chart: Chart<'line'>): Extent {
   const x = chart.config.options?.scales?.['x'];
   return { min: typeof x?.min === 'number' ? x.min : -Infinity, max: typeof x?.max === 'number' ? x.max : Infinity };
 }
@@ -178,7 +177,7 @@ export function createSavedLayer(source: {
   const extents = new Map<string, Extent | undefined>();
 
   /** The saved lines' value range on an axis in the x window being laid out; recomputed only when that moves. */
-  function axisExtent(chart: Chart, axisId: string): Extent | undefined {
+  function axisExtent(chart: Chart<'line'>, axisId: string): Extent | undefined {
     const bounds = xBoundsOf(chart);
     if (bounds.min !== extentBounds?.min || bounds.max !== extentBounds.max) {
       extents.clear();
@@ -228,7 +227,8 @@ export function createSavedLayer(source: {
      * callbacks as scriptable, though its types declare these as numbers.
      */
     fitY(axisId: string) {
-      const fit = (side: keyof Extent) => (({ chart }: { chart: Chart }) => axisExtent(chart, axisId)?.[side]) as unknown;
+      const fit = (side: keyof Extent) =>
+        (({ chart }: { chart: Chart<'line'> }) => axisExtent(chart, axisId)?.[side]) as unknown;
       return { suggestedMin: fit('min') as number, suggestedMax: fit('max') as number };
     }
   };

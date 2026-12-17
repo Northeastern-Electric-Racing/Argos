@@ -37,17 +37,7 @@ declare global {
   selector: 'overlay-bench',
   host: { class: 'block h-[calc(100vh-60px)] p-4' },
   imports: [CustomGraphComponent],
-  template: `
-    <graph
-      class="size-full"
-      [realTime]="true"
-      [valuesSubject]="topics"
-      [graphConfig]="config"
-      [xWindow]="xWindow"
-      [savedGraph]="savedGraph"
-      (savedLayerDrawn)="layerDrawn($event)"
-    />
-  `,
+  templateUrl: './overlay-bench.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export default class OverlayBenchComponent {
