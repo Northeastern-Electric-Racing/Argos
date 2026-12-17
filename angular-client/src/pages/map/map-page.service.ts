@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, distinctUntilChanged, filter, first, from, interval, map, merge, switchMap, tap } from 'rxjs';
+import { EMPTY, distinctUntilChanged, filter, first, from, fromEvent, interval, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
@@ -29,6 +29,8 @@ const LINES_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
+// The least the map keeps as the sidebar widens
+const MIN_MAP_PX = 360;
 // How much of the trace is drawn: a whole lap of a course and the drive back from it. All of a long run's laps would
 // pile up into a wide band.
 const RECENT_TRACE_M = 1_500;
@@ -132,8 +134,19 @@ export class MapPageService {
   columns = signal(DEFAULT_COLUMNS);
   /** Those the table shows */
   shownColumns = computed(() => this.columns().flatMap(({ id, shown }) => (shown ? [id] : [])), { equal: sameJson });
+  private pageWidthPx = toSignal(fromEvent(window, 'resize').pipe(map(() => window.innerWidth)), {
+    initialValue: window.innerWidth
+  });
+  // As wide as the sidebar was last made. It can be narrower, while its columns or the page don't need or fit that
+  private askedPx = signal(SIDEBAR_PX);
+  /** As wide as the sidebar goes: enough for the laps table's columns, as more would only take from the map */
+  maxSidebarPx = computed(() =>
+    Math.max(SIDEBAR_PX, Math.min(widthFor(this.shownColumns()), this.pageWidthPx() - MIN_MAP_PX))
+  );
+  /** The sidebar's width, on both tabs so that switching doesn't move the map */
+  sidebarPx = computed(() => Math.min(this.askedPx(), this.maxSidebarPx()));
   /** Whether the laps table is wider than the sidebar, so it scrolls sideways */
-  tableScrolls = computed(() => widthFor(this.shownColumns()) > SIDEBAR_PX);
+  tableScrolls = computed(() => widthFor(this.shownColumns()) > this.sidebarPx());
   private saving = false;
   /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
   placing = linkedSignal<number | undefined, LineSpec | null>({
@@ -241,9 +254,19 @@ export class MapPageService {
     this.columns.update((columns) => withMoved(columns, column, target));
   }
 
+  /** Makes the sidebar `px` wide, or as near as it goes */
+  sizeSidebar(px: number) {
+    this.askedPx.set(Math.min(Math.max(px, SIDEBAR_PX), this.maxSidebarPx()));
+  }
+
   /** Shows a tab; the Aria tab list reports its value as a string */
   selectTab(tab: string | undefined) {
     if (tab === 'track' || tab === 'laps') this.tab.set(tab);
+  }
+
+  /** Frames what there is to show again as the map's size changes with the sidebar's, unless the user has moved the map */
+  mapResized() {
+    if (this.followCar) this.frame();
   }
 
   /** Stops refitting to the trace, once the user has moved the map */

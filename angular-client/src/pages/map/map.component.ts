@@ -13,6 +13,8 @@ import MapCanvasComponent from './map-canvas/map-canvas.component';
 import { readoutClass } from './map.classes';
 import MapContextMenuComponent from './map-context-menu/map-context-menu.component';
 import { MapPageService } from './map-page.service';
+import { SIDEBAR_PX } from './laps-columns';
+import SidebarHandleComponent from './sidebar-handle/sidebar-handle.component';
 import ColumnsMenuComponent from './columns-menu/columns-menu.component';
 import StaleBannerComponent from './stale-banner/stale-banner.component';
 import TrackPanelComponent from './track-panel/track-panel.component';
@@ -38,6 +40,7 @@ import TrackPanelComponent from './track-panel/track-panel.component';
     TabPanel,
     TabContent,
     ColumnsMenuComponent,
+    SidebarHandleComponent,
     StaleBannerComponent,
     TrackPanelComponent,
     LapsPanelComponent
@@ -51,6 +54,7 @@ import TrackPanelComponent from './track-panel/track-panel.component';
 export default class MapComponent {
   protected page = inject(MapPageService);
   isMobile = injectIsMobile();
+  protected readonly normalSidebarPx = SIDEBAR_PX;
   private host = inject<ElementRef<HTMLElement>>(ElementRef).nativeElement;
   private focusAfterRender = injectFocusAfterRender();
   // The header row's tabs: the selected one is brighter, over an accent underline
@@ -78,6 +82,7 @@ export default class MapComponent {
 
   onMapLoaded(map: MapLibreMap) {
     this.page.mapLoaded(map);
+    map.on('resize', () => this.page.mapResized());
     map.on('click', (event) => this.page.placeEnd(fromLngLat(event.lngLat)));
     map.on('mousemove', (event) => {
       // A marker, such as a timing line's end, takes the pointer from the line under it

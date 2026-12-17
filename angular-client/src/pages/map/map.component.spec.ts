@@ -476,6 +476,18 @@ describe('MapComponent sidebar', () => {
     expect(lastInHeader?.querySelector('button')?.getAttribute('aria-label')).toBe('Topics');
   });
 
+  it("can be widened only while the laps table's columns need more than its normal width", async () => {
+    const { fixture, page } = await shown([placed]);
+    const handle = () => fixture.nativeElement.querySelector('[role="separator"][aria-label="Sidebar width"]');
+
+    expect(handle()).toBeNull();
+
+    page.columns.set(showing(...OPTIONAL_COLUMNS));
+    await fixture.whenStable();
+
+    expect(handle()).not.toBeNull();
+  });
+
   it.each([
     ['Laps', 'the selected track has a start line', [placed], 7],
     ['Track', 'the selected track has no start line', [track(7)], 7],
@@ -749,6 +761,23 @@ describe('MapComponent map', () => {
     TestBed.tick();
 
     expect(fitBounds).not.toHaveBeenCalled();
+  });
+
+  it("frames the trace again as the map's size changes, until the user moves the map", () => {
+    const view = selected([track(7)]);
+    const fitBounds = loadMap(view);
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    view.storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+    fitBounds.mockClear();
+    view.page.mapResized();
+
+    expect(fitBounds).toHaveBeenCalledOnce();
+
+    view.page.stopFollowing();
+    view.page.mapResized();
+
+    expect(fitBounds).toHaveBeenCalledOnce();
   });
 
   it('saves the line placed by two map clicks where they were clicked, and only that line', () => {
