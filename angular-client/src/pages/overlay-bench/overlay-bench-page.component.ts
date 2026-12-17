@@ -42,20 +42,10 @@ declare global {
  */
 @Component({
   selector: 'overlay-bench-page',
+  templateUrl: './overlay-bench-page.component.html',
   host: { class: 'block h-[calc(100vh-60px)]' },
   imports: [CustomGraphComponent],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <graph
-      class="size-full"
-      [realTime]="true"
-      [valuesSubject]="topics"
-      [graphConfig]="config"
-      [xWindow]="xWindow"
-      [savedSeries]="savedSeries"
-      (savedLayerDrawn)="onSavedLayerDrawn($event)"
-    />
-  `
+  changeDetection: ChangeDetectionStrategy.OnPush
 })
 export default class OverlayBenchPageComponent implements OnDestroy {
   private graph = viewChild.required(CustomGraphComponent);
