@@ -20,7 +20,8 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
-import { DEFAULT_COLUMNS, LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
+import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
+import { loadView, saveView } from './saved-view';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -85,6 +86,8 @@ export class MapPageService {
   private storage = inject(Storage);
   private toastService = inject(ToastService);
   private confirmService = inject(ConfirmService);
+  // As the engineer last left the page, in this browser
+  private saved = loadView();
   private left = inject(LEFT);
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
@@ -97,7 +100,12 @@ export class MapPageService {
   // A dropped socket clears the current run; keep this Run's trace and the engineer's view until another Run starts.
   runId = toSignal(this.storage.getCurrentRunId().pipe(filter((runId) => runId !== undefined)));
   tracks = toSignal(this.storage.getTracks(), { requireSync: true, equal: sameJson });
-  selectedTrackId = signal<number | null>(null);
+  selectedTrackId = signal(this.saved.trackId);
+  /**
+   * Whether the saved track is still to come: scylla sends the tracks up to a second after the page opens. It sends the
+   * laps right after them, so once those have come, no tracks means there are none.
+   */
+  readonly trackLoading = computed(() => this.selectedTrackId() !== null && this.tracks().length === 0 && !this.liveLaps());
   selectedTrack = computed(() => this.tracks().find((track) => track.id === this.selectedTrackId()) ?? null);
   // When each live lap began on the browser's clock, by its start: see showLive
   private liveStarts = this.left.liveStarts ?? new Map<number, number>();
@@ -131,14 +139,14 @@ export class MapPageService {
   /** How the laps table sorts its completed laps; newest first while null */
   lapSort = signal<LapSort | null>(this.left.sort ?? null);
   /** The laps table's columns after # and Time: the Topics menu shows and hides them, dragging a title orders them */
-  columns = signal(DEFAULT_COLUMNS);
+  columns = signal(this.saved.columns);
   /** Those the table shows */
   shownColumns = computed(() => this.columns().flatMap(({ id, shown }) => (shown ? [id] : [])), { equal: sameJson });
   private pageWidthPx = toSignal(fromEvent(window, 'resize').pipe(map(() => window.innerWidth)), {
     initialValue: window.innerWidth
   });
   // As wide as the sidebar was last made. It can be narrower, while its columns or the page don't need or fit that
-  private askedPx = signal(SIDEBAR_PX);
+  private askedPx = signal(this.saved.sidebarPx);
   /** As wide as the sidebar goes: enough for the laps table's columns, as more would only take from the map */
   maxSidebarPx = computed(() =>
     Math.max(SIDEBAR_PX, Math.min(widthFor(this.shownColumns()), this.pageWidthPx() - MIN_MAP_PX))
@@ -164,9 +172,12 @@ export class MapPageService {
   cursor = signal<Cursor | null>(null);
   // A computed, so a moved start line or another track with one keeps the tab the user picked.
   private hasStartLine = computed(() => !!this.selectedTrack()?.startLine);
-  /** The sidebar's tab: Laps once the selected track has a start line to time laps, Track until then */
+  /**
+   * The sidebar's tab: Laps once the selected track has a start line to time laps, Track until then. Laps too while the
+   * saved track is still to come, as it most likely has one, so that the page doesn't open on Track for a moment.
+   */
   tab = linkedSignal<boolean, SidebarTab>({
-    source: () => this.hasStartLine(),
+    source: () => this.hasStartLine() || this.trackLoading(),
     computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
   });
   // When the last fix reached the page, on the browser's clock. Until the first, when the page opened, so a car whose
@@ -189,9 +200,16 @@ export class MapPageService {
       this.left.sort = this.lapSort();
       this.left.liveStarts = this.liveStarts;
     });
-    // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
-    // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
-    // already.
+    effect(() =>
+      saveView({
+        trackId: this.selectedTrackId(),
+        columns: this.columns(),
+        sidebarPx: this.askedPx()
+      })
+    );
+    // Frames the track's lines once there's a map and a track, whichever comes last: scylla sends the tracks up to a
+    // second after the page opens, so the saved one can come after the map. Only as another is selected, as a line being
+    // placed or moved shouldn't move the map, and not over a trace, which is most likely on that track already.
     const trackToFrame = computed(() => this.map() && this.selectedTrack()?.id);
     effect(() => {
       if (trackToFrame() !== undefined && untracked(this.trace).length === 0) untracked(() => this.frame());

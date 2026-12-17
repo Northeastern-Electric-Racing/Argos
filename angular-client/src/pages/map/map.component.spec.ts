@@ -12,6 +12,7 @@ import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
 import { OPTIONAL_COLUMNS } from './laps-columns';
 import { MapPageService } from './map-page.service';
+import { loadView, saveView } from './saved-view';
 import { failed, json, laps, liveFix, liveLap, pending, placed, settle, showing, track } from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
@@ -476,6 +477,27 @@ describe('MapComponent sidebar', () => {
     expect(lastInHeader?.querySelector('button')?.getAttribute('aria-label')).toBe('Topics');
   });
 
+  it('opens on Laps, with nothing in it yet, while the saved track is still to come', async () => {
+    const { storage, fixture, selectedTab, panel } = await shown([]);
+
+    expect(await selectedTab()).toBe('Laps');
+    expect(panel().trim()).toBe('');
+
+    // it has been deleted since
+    storage.setTracks([track(8)]);
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Track');
+  });
+
+  it('opens on Track once scylla has sent its laps with no tracks, as after the only one is deleted', async () => {
+    const { storage, fixture, selectedTab } = await shown([]);
+    storage.setLiveLaps({ runId: 1, laps: {}, live: {} });
+    await fixture.whenStable();
+
+    expect(await selectedTab()).toBe('Track');
+  });
+
   it("can be widened only while the laps table's columns need more than its normal width", async () => {
     const { fixture, page } = await shown([placed]);
     const handle = () => fixture.nativeElement.querySelector('[role="separator"][aria-label="Sidebar width"]');
@@ -761,6 +783,38 @@ describe('MapComponent map', () => {
     TestBed.tick();
 
     expect(fitBounds).not.toHaveBeenCalled();
+  });
+
+  it("opens on the saved track's lines, with the columns and sidebar width saved with it", () => {
+    saveView({ trackId: 7, columns: showing('energy', 'delta', 'maxPackTemp'), sidebarPx: 400 });
+    const view = setup();
+    const fitBounds = loadMap(view);
+    TestBed.tick();
+    // scylla sends the tracks after the page opens
+    view.storage.setTracks([placed]);
+    TestBed.tick();
+
+    expect(view.page.selectedTrack()).toEqual(placed);
+    expect(fitBounds.mock.lastCall?.[0].toArray()).toEqual([
+      [-84, 42],
+      [-84, 42.001]
+    ]);
+    expect(view.page.shownColumns()).toEqual(['energy', 'delta', 'maxPackTemp']);
+    expect(view.page.sidebarPx()).toBe(400);
+  });
+
+  it('saves the view as it changes', () => {
+    const { fixture, page } = selected([placed, track(8)]);
+    page.selectTrack(track(8));
+    page.columns.set(showing('energy', 'delta', 'whPerKm'));
+    page.sizeSidebar(400);
+    fixture.detectChanges();
+
+    expect(loadView()).toEqual({
+      trackId: 8,
+      columns: showing('energy', 'delta', 'whPerKm'),
+      sidebarPx: 400
+    });
   });
 
   it("frames the trace again as the map's size changes, until the user moves the map", () => {
