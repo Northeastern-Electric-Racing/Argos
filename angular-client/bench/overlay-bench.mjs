@@ -44,7 +44,8 @@ async function measure({ warmupMs, measureMs, motion }) {
   let moving = true;
   if (motion === 'zoomPan') {
     bench.zoom(2);
-    let direction = 1;
+    // Earlier first: the zoom keeps the saved graph's start, where the live lines grow, so they stay in view
+    let direction = -1;
     const pan = () => {
       if (!moving) return;
       bench.pan(direction * 60000);
@@ -53,12 +54,12 @@ async function measure({ warmupMs, measureMs, motion }) {
     };
     setTimeout(pan, 2000);
   } else if (motion === 'dragPan') {
-    // 1 s of x per frame, turning round every 2 s, as a steady shift-drag would
+    // 1 s of x per frame, turning round every 2 s, as a steady shift-drag would; earlier first, as above
     bench.zoom(2);
     const started = performance.now();
     const step = (t) => {
       if (!moving) return;
-      bench.pan(Math.floor((t - started) / 2000) % 2 ? -1000 : 1000);
+      bench.pan(Math.floor((t - started) / 2000) % 2 ? 1000 : -1000);
       requestAnimationFrame(step);
     };
     requestAnimationFrame(step);

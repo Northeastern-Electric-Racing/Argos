@@ -347,13 +347,19 @@ export default class CustomGraphComponent implements OnDestroy {
   zoomIn = () => this.zoomBy(1.2);
   zoomOut = () => this.zoomBy(0.75);
 
-  /** Zooms the x-axis about its centre; like a drag-zoom, this stops the live window from following (onZoom). */
-  private zoomBy(factor: number): void {
-    this.chart?.zoom({ x: factor }, 'none');
+  /**
+   * Zooms the x-axis about its centre, or about the time `at`, as a wheel zoom does about the cursor; like a drag-zoom,
+   * this stops the live window from following (onZoom).
+   */
+  private zoomBy(factor: number, at?: number): void {
+    const { chart } = this;
+    if (!chart) return;
+    const focalPoint = at === undefined ? undefined : { x: chart.scales['x'].getPixelForValue(at), y: chart.chartArea.top };
+    chart.zoom({ x: factor, focalPoint }, 'none');
   }
 
-  /** Zooms the x-axis about its centre so it shows 1/magnification of the time (the plugin's factor is 2 - that). */
-  magnify = (magnification: number) => this.zoomBy(2 - 1 / magnification);
+  /** Zooms the x-axis (about its centre, or the time `at`) to show 1/magnification of the time (the plugin's factor is 2 - that). */
+  magnify = (magnification: number, at?: number) => this.zoomBy(2 - 1 / magnification, at);
 
   /** Pans the x-axis by a time span (positive shows later times) through the plugin, as a shift-drag does. */
   panByMs = (ms: number) => {

@@ -2,7 +2,7 @@
 // overlay-bench: live data plotting over a saved graph (#842's overlay spikes), on synthetic data: ten topics at
 // 100 Hz over a 20-minute saved graph. No backend needed; the page's requests to other origins are blocked.
 // Zooming centres on the middle of the view unless the branch zooms about the saved graph's start.
-const ZOOM_ABOUT_START = false;
+const ZOOM_ABOUT_START = true;
 const bench = (page, fn, arg) => page.evaluate(fn, arg);
 module.exports = {
   title: 'Live data over a saved graph',

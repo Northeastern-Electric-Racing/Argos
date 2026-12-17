@@ -9,7 +9,7 @@ import { BENCH_TOPICS, benchValue, buildBenchSavedGraph, SAMPLE_PERIOD_MS, SAVED
 
 /** What bench/overlay-bench.mjs drives: the graph's own zoom and pan, through chartjs-plugin-zoom. */
 interface OverlayBench {
-  /** Zooms in about the centre, `factor` times (2 shows half the time). */
+  /** Zooms in about the saved graph's start, `factor` times (2 shows half the time). */
   zoom(factor: number): void;
   /** Pans by `ms` (positive shows later times). */
   pan(ms: number): void;
@@ -72,7 +72,8 @@ export default class OverlayBenchComponent implements OnDestroy {
 
       const graph = this.graph();
       window.overlayBench = {
-        zoom: (factor) => graph.magnify(factor),
+        // About the saved graph's start, where the live lines grow, so they stay in view when zoomed
+        zoom: (factor) => graph.magnify(factor, start),
         pan: (ms) => graph.panByMs(ms),
         reset: () => graph.resetZoom(),
         stats: () => ({ liveValues: this.liveValues, savedLayer: graph.savedLayerStats() })

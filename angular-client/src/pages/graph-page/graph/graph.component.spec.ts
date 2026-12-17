@@ -689,6 +689,16 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(c.scales['x'].max).toBeCloseTo(900_000, 3);
     });
 
+    it('magnifies about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
+      const c = await render({ valuesSubject: [live()], realTime: true, xWindow: WINDOW });
+
+      fixture.componentInstance.magnify(2, WINDOW.min);
+      await settle();
+
+      expect(c.scales['x'].min).toBeCloseTo(0, 3);
+      expect(c.scales['x'].max).toBeCloseTo(600_000, 3);
+    });
+
     it('pans by a time span, and holds the panned window as live points arrive', async () => {
       const voltage = live();
       const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: WINDOW });
