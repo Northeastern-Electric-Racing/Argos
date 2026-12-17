@@ -53,7 +53,6 @@ function startDriver(driver) {
   bench.zoom(2);
   changes.push(performance.now());
   if (driver === 'zoom-pan') {
-    // Earlier first, so the live lines, which grow from the saved graph's start, stay in view
     let sign = -1;
     const timer = setInterval(() => {
       bench.pan(sign * 60_000);
