@@ -675,7 +675,11 @@ describe('CustomGraphComponent (Chart.js)', () => {
   });
 
   describe('saved layer', () => {
-    type StubWorker = { sent: ToWorker[]; onmessage: ((event: { data: FromWorker }) => void) | null };
+    type StubWorker = {
+      sent: ToWorker[];
+      onmessage: ((event: { data: FromWorker }) => void) | null;
+      terminated: boolean;
+    };
     let workers: StubWorker[];
     const views = (worker: StubWorker) =>
       worker.sent.filter((message): message is Extract<ToWorker, { type: 'view' }> => message.type === 'view');
@@ -687,13 +691,16 @@ describe('CustomGraphComponent (Chart.js)', () => {
         class implements StubWorker {
           sent: ToWorker[] = [];
           onmessage = null;
+          terminated = false;
           constructor() {
             workers.push(this);
           }
           postMessage(message: ToWorker): void {
             this.sent.push(message);
           }
-          terminate(): void {}
+          terminate(): void {
+            this.terminated = true;
+          }
         }
       );
       // jsdom has no OffscreenCanvas
@@ -760,6 +767,18 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(worker.sent.filter(({ type }) => type === 'series').at(-1)).toEqual({ type: 'series', series: [] });
       expect(types.lastIndexOf('view')).toBeGreaterThan(types.lastIndexOf('series'));
       expect(c.scales['y'].max).toBeLessThan(50);
+    });
+
+    it('stops its worker when the graph is destroyed', async () => {
+      await render({
+        valuesSubject: [topic('V', [{ x: 0, y: 1 }])],
+        realTime: true,
+        savedSeries: [{ key: 'V 0', x: Float64Array.from([0]), y: Float32Array.from([1]) }]
+      });
+
+      fixture.destroy();
+
+      expect(workers.map(({ terminated }) => terminated)).toEqual([true]);
     });
 
     it('starts no worker without saved series', async () => {
