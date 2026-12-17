@@ -331,9 +331,15 @@ export default class CustomGraphComponent implements OnDestroy {
   zoomIn = () => this.zoomBy(1.2);
   zoomOut = () => this.zoomBy(0.75);
 
-  /** Zooms the x-axis about its centre; like a drag-zoom, this stops the live window from following (onZoom). */
-  zoomBy(factor: number): void {
-    this.chart?.zoom({ x: factor }, 'none');
+  /**
+   * Zooms the x-axis about its centre, or about the time `at`, as a wheel zoom does about the cursor; like a drag-zoom,
+   * this stops the live window from following (onZoom).
+   */
+  zoomBy(factor: number, at?: number): void {
+    const { chart } = this;
+    if (!chart) return;
+    const focalPoint = at === undefined ? undefined : { x: chart.scales['x'].getPixelForValue(at), y: chart.chartArea.top };
+    chart.zoom({ x: factor, focalPoint }, 'none');
   }
 
   /** Pans the x-axis by `ms` (later for positive) through the zoom plugin, as a shift-drag that far would. */

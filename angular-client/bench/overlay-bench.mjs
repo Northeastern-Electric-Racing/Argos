@@ -6,7 +6,7 @@
 // Each scenario in a fresh page: 5 s warm-up, then 30 s measured.
 //   A  saved=0  ten live topics at 100 Hz
 //   B  saved=1  the same over a 20-minute, ten-topic saved graph
-//   C  saved=1  B zoomed in 2x, then panned +60 s and -60 s alternately every 2 s
+//   C  saved=1  B zoomed in 2x, then panned -60 s and +60 s alternately every 2 s
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { join } from 'node:path';
@@ -68,7 +68,8 @@ function stopRecording() {
 /** In the page: zooms in 2x, then pans back and forth through the live chart's zoom plugin. */
 function startZoomPan({ everyMs, panMs }) {
   window.overlayBench.zoom(2);
-  let direction = 1;
+  // Earlier first: the zoom keeps the saved graph's start, where the live lines grow, so they stay in view
+  let direction = -1;
   setInterval(() => {
     window.overlayBench.pan(direction * panMs);
     direction = -direction;

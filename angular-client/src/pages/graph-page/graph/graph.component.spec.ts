@@ -701,6 +701,14 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect([c.scales['x'].min, c.scales['x'].max]).toEqual([X_WINDOW.min, X_WINDOW.max]);
     });
 
+    it('zooms about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
+      const { c } = await renderOverlay();
+
+      fixture.componentInstance.zoomBy(1.5, X_WINDOW.min);
+
+      expectWindow(c, X_WINDOW.min, 50_000);
+    });
+
     it('fits the y-axis to the saved lines in view as well as the live ones', async () => {
       const { c } = await renderOverlay();
 

@@ -15,7 +15,7 @@ import {
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
 type OverlayBench = {
-  /** Zooms in about the centre to 1/factor of the time shown. */
+  /** Zooms in about the saved graph's start to 1/factor of the time shown. */
   zoom(factor: number): void;
   pan(ms: number): void;
   reset(): void;
@@ -75,8 +75,9 @@ export default class OverlayBenchComponent {
   constructor() {
     const timer = setInterval(() => this.feed(), BENCH_PERIOD_MS);
     window.overlayBench = {
-      // The plugin's own amount scales the range by 2 - amount, so its zoom(2) would collapse it to the minimum
-      zoom: (factor) => this.graph().zoomBy(2 - 1 / factor),
+      // The plugin's own amount scales the range by 2 - amount, so its zoom(2) would collapse it to the minimum. About
+      // the saved graph's start, where the live lines grow, so they stay in view when zoomed.
+      zoom: (factor) => this.graph().zoomBy(2 - 1 / factor, this.start),
       pan: (ms) => this.graph().panBy(ms),
       reset: () => this.graph().resetZoom(),
       layerDraws: this.layerDraws
