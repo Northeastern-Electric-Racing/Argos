@@ -8,6 +8,7 @@
 // then panned 1 s every frame, turning every 2 s, as a continuous shift-drag would, and controls C0 and D0: C and D
 // without the saved layer, for the live chart's own cost of a zoom or pan. Each runs 5 s of warm-up, then 30 s
 // measured. Requests to other origins (a local scylla-server) are blocked. Progress goes to stderr.
+// BENCH_GPU=1 runs Chromium on the GPU (ANGLE on Metal, macOS) instead of software rendering.
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 
@@ -155,7 +156,11 @@ function webglRenderer() {
 const { chromium } = await loadPlaywright();
 const browser = await chromium.launch({
   headless: true,
-  args: ['--use-mock-keychain', '--enable-precise-memory-info']
+  args: [
+    '--use-mock-keychain',
+    '--enable-precise-memory-info',
+    ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
+  ]
 });
 const output = { url: benchUrl.origin, renderer: null, scenarios: {} };
 try {
