@@ -287,8 +287,11 @@ export function hoverSample(points: readonly GraphData[], x: number, snap = 0): 
 /** A series' dataset, carrying its full-resolution samples: decimation swaps `data` for the points it draws. */
 export type SeriesDataset = ChartDataset<'line', GraphData[]> & { samples?: GraphData[] };
 
-/** A saved line's width: thinner than the live lines' 3 px (see buildBaseOptions), so the live ones read on top. */
-const SAVED_LINE_WIDTH = 1.5;
+/**
+ * A saved line's width: thinner than the live lines' 3 px (see buildBaseOptions), so the live ones read on top. 1 px
+ * is a hairline to Skia, which rasterizes those several times faster than wider strokes without a GPU.
+ */
+const SAVED_LINE_WIDTH = 1;
 
 /** A saved line's color: its topic's live color at 50% (a #RRGGBBAA hex), so the saved graph sits behind. */
 export const savedLineColor = (color: string): string => `${color}80`;

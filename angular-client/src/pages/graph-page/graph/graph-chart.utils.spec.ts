@@ -332,8 +332,8 @@ describe('graph-chart utils', () => {
       expect(dataset.label).toBe('BMS/Pack/Voltage 0 (saved)');
       expect(dataset.data).toBe(points);
       expect(dataset.samples).toBe(points);
-      // Thinner than the live lines' 3 px, and solid: a dash would lose Chart.js's per-pixel fast path
-      expect(dataset.borderWidth).toBeLessThan(3);
+      // A 1 px hairline, Skia's fast path, and solid: a dash would lose Chart.js's per-pixel fast path
+      expect(dataset.borderWidth).toBe(1);
       expect(dataset.borderDash).toBeUndefined();
     });
 
