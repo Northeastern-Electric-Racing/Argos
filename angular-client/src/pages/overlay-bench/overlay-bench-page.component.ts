@@ -17,7 +17,7 @@ import {
 
 /** What the benchmark script (bench/overlay-bench.mjs) drives and reads. */
 type OverlayBench = {
-  /** Magnifies the x-axis about its centre, as the graph's Zoom In does (and the sibling spikes' benches). */
+  /** Magnifies the x-axis about the saved graph's start, where the live lines grow, so they stay in view. */
   zoom(factor: number): void;
   /** Moves the x window `ms` later (earlier for negative). */
   pan(ms: number): void;
@@ -75,7 +75,7 @@ export default class OverlayBenchPageComponent implements OnDestroy {
       }, BENCH_PERIOD_MS);
 
       window.overlayBench = {
-        zoom: (factor) => this.graph().zoomBy(zoomAmount(factor)),
+        zoom: (factor) => this.graph().zoomBy(zoomAmount(factor), this.start),
         pan: (ms) => this.graph().panBy(ms),
         reset: () => this.graph().resetZoom(),
         savedLayerStats: (reset = false) => {

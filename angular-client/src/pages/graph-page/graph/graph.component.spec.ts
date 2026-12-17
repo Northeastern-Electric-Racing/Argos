@@ -658,6 +658,22 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect([c.scales['x'].min, c.scales['x'].max]).toEqual([1_000, 1_201_000]);
   });
 
+  it('zooms about a given time, as a wheel zoom does about the pointer', async () => {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [
+          { x: 0, y: 1 },
+          { x: 40_000, y: 2 }
+        ])
+      ]
+    });
+
+    fixture.componentInstance.zoomBy(1.5, 0);
+
+    expect(c.scales['x'].min).toBeCloseTo(0, 3);
+    expect(c.scales['x'].max).toBeCloseTo(20_000, 3);
+  });
+
   it('pans by a span of time, which stops the live window following', async () => {
     const voltage = topic('V', [
       { x: 0, y: 1 },
