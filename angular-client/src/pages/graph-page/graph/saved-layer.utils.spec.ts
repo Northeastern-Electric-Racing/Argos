@@ -93,13 +93,14 @@ describe('axisToClip', () => {
     expect(clipOf(yAxis, 0, 600, true, 95)).toBeCloseTo(1 - (2 * 260) / 600, 6);
   });
 
-  it('stays within a hundredth of a pixel when zoomed to a 1 s window deep into the graph', () => {
-    const min = EPOCH + 1_100_000;
+  it('stays within a tenth of a pixel at the narrowest zoom (1 s), deep into the graph and panned off whole ms', () => {
+    // A pan leaves the axis on a fraction of a ms, which the float32 offset rounds by up to 1/16 ms out here
+    const min = EPOCH + 1_100_000.0625;
     const zoomed: AxisGeometry = { min, max: min + 1000, pixelAtMin: 60, pixelAtMax: 1160 };
-    for (const ms of [0, 10, 500, 990, 1000]) {
+    for (const ms of [0, 9.9375, 499.9375, 989.9375]) {
       const expectedPixel = 60 + (ms / 1000) * 1100;
       const pixel = ((clipOf(zoomed, EPOCH, 1200, false, min + ms) + 1) / 2) * 1200;
-      expect(Math.abs(pixel - expectedPixel)).toBeLessThan(0.01);
+      expect(Math.abs(pixel - expectedPixel)).toBeLessThan(0.1);
     }
   });
 

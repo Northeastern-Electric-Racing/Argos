@@ -29,14 +29,7 @@ declare global {
  */
 @Component({
   selector: 'overlay-bench',
-  template: `<graph
-    class="min-h-0 flex-auto"
-    [realTime]="true"
-    [valuesSubject]="topics"
-    [graphConfig]="config"
-    [xWindow]="xWindow()"
-    [savedGraph]="savedGraph()"
-  />`,
+  templateUrl: './overlay-bench.component.html',
   host: { class: 'flex h-[calc(100vh-60px)] flex-col p-4' },
   imports: [CustomGraphComponent],
   changeDetection: ChangeDetectionStrategy.OnPush

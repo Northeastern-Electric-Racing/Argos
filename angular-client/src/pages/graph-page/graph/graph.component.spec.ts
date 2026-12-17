@@ -643,7 +643,7 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(c.scales['y'].options.display).toBe(false);
   });
 
-  describe('saved graph overlay (#1093)', () => {
+  describe('saved graph overlay', () => {
     const WINDOW = { min: 0, max: 1_200_000 };
     const saved = () =>
       toSavedGraph([

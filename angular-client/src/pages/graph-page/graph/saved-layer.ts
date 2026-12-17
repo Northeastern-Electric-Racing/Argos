@@ -20,8 +20,6 @@ void main() {
 
 /** What the layer has cost, for the overlay benchmark. */
 export interface SavedLayerStats {
-  /** The GPU WebGL renders on (WEBGL_debug_renderer_info); SwiftShader means software. */
-  renderer: string;
   /** Points on the GPU, and how long their one upload took. */
   points: number;
   uploadMs: number;
@@ -57,9 +55,11 @@ export function createSavedLayer(canvas: HTMLCanvasElement): SavedLayer | null {
   if (!gl) return null;
 
   const program = gl.createProgram()!;
-  gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
-  gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
+  const shaders = [compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER), compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER)];
+  shaders.forEach((shader) => gl.attachShader(program, shader));
   gl.linkProgram(program);
+  // The linked program keeps what it needs
+  shaders.forEach((shader) => gl.deleteShader(shader));
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'program');
   const pointLocation = gl.getAttribLocation(program, 'point');
   const uniform = (name: string) => gl.getUniformLocation(program, name);
@@ -68,9 +68,7 @@ export function createSavedLayer(canvas: HTMLCanvasElement): SavedLayer | null {
   const bias = uniform('bias');
   const color = uniform('color');
 
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
   const stats: SavedLayerStats = {
-    renderer: String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER)),
     points: 0,
     uploadMs: 0,
     draws: 0,
