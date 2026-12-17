@@ -83,7 +83,8 @@ export default class OverlayBenchComponent {
     });
 
     window.overlayBench = {
-      zoom: (factor) => this.graph()?.zoomBy(pluginZoomAmount(factor)),
+      // About the saved graph's start, where the live lines grow, so they stay in view when zoomed
+      zoom: (factor) => this.graph()?.zoomBy(pluginZoomAmount(factor), this.startMs),
       pan: (ms) => this.graph()?.panBy(ms),
       reset: () => this.graph()?.resetZoom()
     };

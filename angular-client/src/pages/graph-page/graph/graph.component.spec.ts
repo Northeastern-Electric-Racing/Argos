@@ -436,6 +436,21 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(drawn()).not.toBe(thinned);
     });
 
+    it('zooms about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
+      const c = await render({
+        valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])],
+        realTime: true,
+        graphConfig: LIVE_CONFIG,
+        savedSeries: new Map([['V 0', at100Hz(0, 60_000)]]),
+        xWindow: WINDOW
+      });
+
+      fixture.componentInstance.zoomBy(1.5, WINDOW.min);
+
+      expect(c.scales['x'].min).toBeCloseTo(WINDOW.min, 0);
+      expect(c.scales['x'].max).toBeCloseTo(WINDOW.max / 2, 0);
+    });
+
     it('zooms and pans by time with the saved layer, holding there as live points arrive, until reset', async () => {
       const voltage = topic('V', [{ x: 0, y: 1 }]);
       const c = await render({
