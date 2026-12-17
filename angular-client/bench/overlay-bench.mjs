@@ -1,151 +1,198 @@
-// Saved-graph overlay benchmark (#842 spikes #1090-#1093): frame pacing, long tasks and heap of the dev-only
-// /overlay-bench page, live alone and with the saved layer, still and while zooming and panning.
+// The graph-overlay benchmark (#842's spikes): opens /overlay-bench in headless Chromium for each scenario, measures
+// frame pacing, long tasks and heap in the page, and prints one JSON object.
 //
-//   node bench/overlay-bench.mjs http://localhost:4204/overlay-bench [extra Chromium flags...]
+//   node bench/overlay-bench.mjs <url> [--extra]
 //
-// Prints one JSON object. Env: BENCH_CHANNEL=chromium runs full Chromium's headless mode instead of the headless
-// shell; BENCH_WARMUP_MS / BENCH_MEASURE_MS shorten the 5 s / 30 s phases for a quick check; BENCH_ONLY=B,C runs
-// only those scenarios.
+// <url> is the client's origin (http://localhost:4203) or its /overlay-bench URL. Scenarios: A without the saved
+// layer; B with it; C with it, zoomed 2x then panned -60 s / +60 s alternately every 2 s. --extra adds D, zoomed 2x
+// then panned 1 s every frame, turning every 2 s, as a continuous shift-drag would, and controls C0 and D0: C and D
+// without the saved layer, for the live chart's own cost of a zoom or pan. Each runs 5 s of warm-up, then 30 s
+// measured. Requests to other origins (a local scylla-server) are blocked. Progress goes to stderr.
+// BENCH_GPU=1 runs Chromium on the GPU (ANGLE on Metal, macOS) instead of software rendering.
 import { execSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { join } from 'node:path';
 
-const [url, ...extraArgs] = process.argv.slice(2);
-if (!url) {
-  console.error('usage: node bench/overlay-bench.mjs <overlay-bench url> [extra Chromium flags...]');
-  process.exit(2);
-}
-const WARMUP_MS = Number(process.env.BENCH_WARMUP_MS ?? 5000);
-const MEASURE_MS = Number(process.env.BENCH_MEASURE_MS ?? 30000);
+const WARM_UP_MS = 5_000;
+const MEASURE_MS = 30_000;
+/** A frame over this missed the 60 Hz deadline at least once. */
+const SLOW_FRAME_MS = 20;
+/** How long after a zoom or pan its frames count towards afterChange. */
+const AFTER_CHANGE_MS = 250;
 
-/** Playwright from the project if it has it, else the global install. */
+/** Playwright isn't a dependency of the client; use a global install when the client doesn't have it. */
 async function loadPlaywright() {
   try {
     return await import('playwright');
   } catch {
     const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    return createRequire(join(root, 'noop.js'))('playwright');
+    return createRequire(`${root}/`)('playwright');
   }
 }
 
-const SCENARIOS = {
-  A: { saved: 0, motion: 'none' },
-  B: { saved: 1, motion: 'none' },
-  C: { saved: 1, motion: 'zoomPan' },
-  // Extras, beyond the shared contract: a drag-like pan every frame, without and with the saved layer
-  D0: { saved: 0, motion: 'dragPan' },
-  D: { saved: 1, motion: 'dragPan' }
-};
+const args = process.argv.slice(2);
+const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
+const benchUrl = new URL(target.includes('/overlay-bench') ? target : '/overlay-bench', target);
+const scenarios = [
+  { name: 'A', saved: 0 },
+  { name: 'B', saved: 1 },
+  { name: 'C', saved: 1, driver: 'zoom-pan' },
+  ...(args.includes('--extra')
+    ? [
+        { name: 'C0', saved: 0, driver: 'zoom-pan' },
+        { name: 'D', saved: 1, driver: 'drag' },
+        { name: 'D0', saved: 0, driver: 'drag' }
+      ]
+    : [])
+];
 
-/** Runs in the page: starts the scenario's motion, warms up, then measures frames and long tasks. */
-async function measure({ warmupMs, measureMs, motion }) {
+/** In the page: zooms and pans as the scenario says, noting when each change happened. */
+function startDriver(driver) {
+  const changes = [];
+  window.__benchChanges = changes;
+  if (!driver) return;
   const bench = window.overlayBench;
-  const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-  let moving = true;
-  if (motion === 'zoomPan') {
-    bench.zoom(2);
-    // Earlier first: the zoom keeps the saved graph's start, where the live lines grow, so they stay in view
-    let direction = -1;
-    const pan = () => {
-      if (!moving) return;
-      bench.pan(direction * 60000);
-      direction = -direction;
-      setTimeout(pan, 2000);
+  bench.zoom(2);
+  changes.push(performance.now());
+  if (driver === 'zoom-pan') {
+    // Earlier first, so the live lines, which grow from the saved graph's start, stay in view
+    let sign = -1;
+    const timer = setInterval(() => {
+      bench.pan(sign * 60_000);
+      changes.push(performance.now());
+      sign = -sign;
+    }, 2_000);
+    window.__benchStopDriver = () => clearInterval(timer);
+  } else {
+    const startedAt = performance.now();
+    let frame = 0;
+    const step = () => {
+      const sign = Math.floor((performance.now() - startedAt) / 2_000) % 2 === 0 ? -1 : 1;
+      bench.pan(sign * 1_000);
+      changes.push(performance.now());
+      frame = requestAnimationFrame(step);
     };
-    setTimeout(pan, 2000);
-  } else if (motion === 'dragPan') {
-    // 1 s of x per frame, turning round every 2 s, as a steady shift-drag would; earlier first, as above
-    bench.zoom(2);
-    const started = performance.now();
-    const step = (t) => {
-      if (!moving) return;
-      bench.pan(Math.floor((t - started) / 2000) % 2 ? 1000 : -1000);
-      requestAnimationFrame(step);
-    };
-    requestAnimationFrame(step);
+    frame = requestAnimationFrame(step);
+    window.__benchStopDriver = () => cancelAnimationFrame(frame);
   }
-  await sleep(warmupMs);
+}
 
-  const intervals = [];
-  const longTasks = { count: 0, totalMs: 0 };
-  const observer = new PerformanceObserver((list) => {
-    for (const entry of list.getEntries()) {
-      longTasks.count++;
-      longTasks.totalMs += entry.duration;
-    }
+/** In the page: starts recording frames and long tasks, and clears what came before. */
+function startMeasure() {
+  const measure = { frames: [], longTasks: [], stopped: false };
+  window.__benchMeasure = measure;
+  window.__benchChanges.length = 0;
+  window.overlayBench.savedLayerStats?.(true);
+  measure.observer = new PerformanceObserver((list) => {
+    for (const entry of list.getEntries()) measure.longTasks.push(entry.duration);
   });
-  observer.observe({ type: 'longtask' });
-  const before = bench.stats();
-  let previous;
-  let measuring = true;
-  const frame = (t) => {
-    if (previous !== undefined) intervals.push(t - previous);
-    previous = t;
-    if (measuring) requestAnimationFrame(frame);
+  measure.observer.observe({ type: 'longtask' });
+  const frame = (time) => {
+    if (measure.stopped) return;
+    measure.frames.push(time);
+    requestAnimationFrame(frame);
   };
   requestAnimationFrame(frame);
-  await sleep(measureMs);
-  measuring = false;
-  moving = false;
-  observer.disconnect();
-  const after = bench.stats();
-
-  const sorted = [...intervals].sort((a, b) => a - b);
-  const at = (q) => sorted[Math.min(sorted.length - 1, Math.floor(q * sorted.length))];
-  const round = (n) => Math.round(n * 100) / 100;
-  const layer = after.savedLayer;
-  return {
-    frames: intervals.length,
-    frameMs: { p50: round(at(0.5)), p95: round(at(0.95)), max: round(sorted.at(-1)) },
-    framesOver20ms: intervals.filter((ms) => ms > 20).length,
-    longTasks: { count: longTasks.count, totalMs: round(longTasks.totalMs) },
-    usedJSHeapMB: round(performance.memory.usedJSHeapSize / 2 ** 20),
-    liveValuesPerSecond: Math.round(((after.liveValues - before.liveValues) * 1000) / measureMs),
-    savedLayer: layer && {
-      points: layer.points,
-      uploadMs: round(layer.uploadMs),
-      redraws: layer.draws - before.savedLayer.draws,
-      redrawMainThreadMs: round(layer.drawMs - before.savedLayer.drawMs)
-    }
-  };
 }
 
-/** Runs in the page: the GPU WebGL renders on, as WEBGL_debug_renderer_info names it. */
+/** In the page: stops recording and sums it up. */
+function stopMeasure({ slowFrameMs, afterChangeMs }) {
+  const measure = window.__benchMeasure;
+  measure.stopped = true;
+  measure.observer.disconnect();
+  window.__benchStopDriver?.();
+
+  const round = (value) => Math.round(value * 100) / 100;
+  const percentile = (values, p) => {
+    if (!values.length) return null;
+    const sorted = [...values].sort((a, b) => a - b);
+    return round(sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)]);
+  };
+  const summary = (values) => ({
+    count: values.length,
+    p50: percentile(values, 50),
+    p95: percentile(values, 95),
+    max: values.length ? round(Math.max(...values)) : null
+  });
+
+  const { frames } = measure;
+  const intervals = frames.slice(1).map((time, i) => time - frames[i]);
+  const result = {
+    raf: { ...summary(intervals), over20ms: intervals.filter((ms) => ms > slowFrameMs).length },
+    longTasks: { count: measure.longTasks.length, totalMs: round(measure.longTasks.reduce((sum, ms) => sum + ms, 0)) },
+    usedJSHeapSize: performance.memory?.usedJSHeapSize ?? null
+  };
+
+  // The slowest frame in the moments after each zoom or pan: does the live chart hitch while the saved layer redraws?
+  const changes = window.__benchChanges;
+  if (changes.length) {
+    const worst = changes
+      .map((at) => Math.max(0, ...intervals.filter((_, i) => frames[i + 1] > at && frames[i + 1] <= at + afterChangeMs)))
+      .filter((ms) => ms > 0);
+    result.afterChange = { changes: changes.length, worstFrameMs: summary(worst) };
+  }
+  const saved = window.overlayBench.savedLayerStats?.();
+  if (saved) {
+    // drawMs: the worker's time per draw up to its frame's commit, which would otherwise be main-thread time; scriptMs:
+    // the drawing calls alone (Chrome rasterizes them at the commit). lagMs: from a view change being posted to the
+    // worker committing the frame of the draw that covers it.
+    result.savedLayer = {
+      draws: saved.drawMs.length,
+      drawMs: summary(saved.drawMs),
+      scriptMs: summary(saved.scriptMs),
+      lagMs: summary(saved.lagsMs)
+    };
+  }
+  return result;
+}
+
+/** In the page: the WebGL renderer, so the numbers can be read as GPU or software rendering. */
 function webglRenderer() {
-  const gl = document.createElement('canvas').getContext('webgl2');
-  if (!gl) return 'no WebGL2';
+  const gl = document.createElement('canvas').getContext('webgl');
+  if (!gl) return 'no WebGL';
   const info = gl.getExtension('WEBGL_debug_renderer_info');
-  return String(gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER));
+  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 }
 
 const { chromium } = await loadPlaywright();
-const args = ['--use-mock-keychain', '--enable-precise-memory-info', ...extraArgs];
-const browser = await chromium.launch({ headless: true, args, channel: process.env.BENCH_CHANNEL || undefined });
-const result = {
-  url,
-  args,
-  channel: process.env.BENCH_CHANNEL || 'chromium-headless-shell',
-  warmupMs: WARMUP_MS,
-  measureMs: MEASURE_MS
-};
+const browser = await chromium.launch({
+  headless: true,
+  args: [
+    '--use-mock-keychain',
+    '--enable-precise-memory-info',
+    ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
+  ]
+});
+const output = { url: benchUrl.origin, renderer: null, scenarios: {} };
 try {
-  const only = process.env.BENCH_ONLY?.split(',');
-  for (const [name, { saved, motion }] of Object.entries(SCENARIOS)) {
-    if (only && !only.includes(name)) continue;
-    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    await page.goto(`${url}${url.includes('?') ? '&' : '?'}saved=${saved}`);
-    await page.waitForSelector('body[data-ready="1"]', { timeout: 60000 });
-    result.renderer ??= await page.evaluate(webglRenderer);
-    const measured = await page.evaluate(measure, { warmupMs: WARMUP_MS, measureMs: MEASURE_MS, motion });
-    const cdp = await page.context().newCDPSession(page);
-    await cdp.send('HeapProfiler.collectGarbage');
-    measured.usedJSHeapAfterGcMB = await page.evaluate(
-      () => Math.round((performance.memory.usedJSHeapSize / 2 ** 20) * 100) / 100
+  for (const scenario of scenarios) {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+    // Synthetic data only: cut the app shell off from any backend running on this machine, whose live topics would
+    // load the main thread unevenly across scenarios. The dev server (same origin) still serves the client.
+    await context.route(
+      (url) => url.origin !== benchUrl.origin,
+      (route) => route.abort()
     );
-    result[name] = { saved, motion, ...measured };
-    await page.close();
+    await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close());
+    const page = await context.newPage();
+    page.on('pageerror', (error) => console.error(`[${scenario.name}] page error: ${error.message}`));
+    const url = new URL(benchUrl);
+    url.searchParams.set('saved', String(scenario.saved));
+    console.error(`[${scenario.name}] ${url}`);
+    await page.goto(url.href);
+    await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 120_000 });
+    output.renderer ??= await page.evaluate(webglRenderer);
+    await page.evaluate(startDriver, scenario.driver ?? null);
+    await page.waitForTimeout(WARM_UP_MS);
+    await page.evaluate(startMeasure);
+    await page.waitForTimeout(MEASURE_MS);
+    const result = await page.evaluate(stopMeasure, { slowFrameMs: SLOW_FRAME_MS, afterChangeMs: AFTER_CHANGE_MS });
+    // usedJSHeapSize at the end counts garbage the live chart makes every frame; after a GC it is what stays
+    await (await context.newCDPSession(page)).send('HeapProfiler.collectGarbage');
+    result.usedJSHeapSizeAfterGC = await page.evaluate(() => performance.memory?.usedJSHeapSize ?? null);
+    output.scenarios[scenario.name] = result;
+    await context.close();
   }
 } finally {
   await browser.close();
 }
-console.log(JSON.stringify(result, null, 2));
+console.log(JSON.stringify(output, null, 2));
