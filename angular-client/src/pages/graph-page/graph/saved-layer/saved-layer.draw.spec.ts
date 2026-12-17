@@ -144,13 +144,21 @@ describe('saved layer drawing (worker side)', () => {
       expect(stroked[0]).toMatch(/^#9e9e9e$/i);
     });
 
-    it('draws in device pixels on a high-DPI screen', () => {
+    it('draws in device pixels on a high-DPI screen, its lines still one device pixel wide (a hairline)', () => {
       const ctx = context();
       const rect = vi.spyOn(ctx, 'rect');
+      const widths: number[] = [];
+      vi.spyOn(ctx, 'stroke').mockImplementation(() => widths.push(ctx.lineWidth));
 
-      drawSavedLayer(ctx, [], view({ dpr: 2, width: 240, height: 480 }), new Float32Array(pathCapacity(AREA, 2)));
+      drawSavedLayer(
+        ctx,
+        [series('A 0', 101, (i) => i)],
+        view({ dpr: 2, width: 240, height: 480 }),
+        new Float32Array(pathCapacity(AREA, 2))
+      );
 
       expect(rect).toHaveBeenCalledWith(20, 40, 200, 400);
+      expect(widths).toEqual([1]);
     });
   });
 

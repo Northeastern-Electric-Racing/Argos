@@ -22,9 +22,10 @@ type Context2D = Pick<
 >;
 
 /**
- * Thinner and fainter than the live lines (3 px, opaque), so the saved graph reads as the reference behind them. At
- * 1 px Skia strokes a hairline, its fast path: in software raster a 2 px stroke of these min-max paths took 45-120 ms
- * per draw, against about 5 ms (#1092).
+ * Thinner and fainter than the live lines (3 px, opaque), so the saved graph reads as the reference behind them. One
+ * device pixel at any pixel ratio, not scaled by it: Skia strokes that as a hairline, its fast path. In software
+ * raster a 2 device px stroke of these min-max paths took 45-120 ms per draw at 1x and about 300 ms at 2x, against
+ * 5-12 ms (#1092).
  */
 const SAVED_LINE_WIDTH = 1;
 const SAVED_ALPHA = 0.55;
@@ -139,7 +140,7 @@ export function drawSavedLayer(
   ctx.beginPath();
   ctx.rect(area.left, area.top, area.right - area.left, area.bottom - area.top);
   ctx.clip();
-  ctx.lineWidth = SAVED_LINE_WIDTH * dpr;
+  ctx.lineWidth = SAVED_LINE_WIDTH;
   ctx.globalAlpha = SAVED_ALPHA;
   ctx.lineJoin = 'round';
   for (const { key, x, y } of series) {
