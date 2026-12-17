@@ -48,5 +48,5 @@ export const END_GAP_PX = 22;
 /** How wide the sidebar has to be to show `columns` after # and Time without scrolling */
 export const widthFor = (columns: readonly OptionalColumn[]) =>
   columns.reduce((width, column) => width + COLUMNS[column].px, PINS_PX + END_GAP_PX);
-/** The sidebar's width: what the default columns need */
+/** The sidebar's normal width: what the default columns need */
 export const SIDEBAR_PX = widthFor(DEFAULT_COLUMNS.flatMap(({ id, shown }) => (shown ? [id] : [])));
