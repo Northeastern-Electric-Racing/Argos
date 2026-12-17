@@ -755,6 +755,29 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(drawn).toHaveBeenCalledWith(expect.objectContaining({ drawMs: 3 }));
     });
 
+    it('clears the layer and the y-axes it widened when the saved graph is removed', async () => {
+      const saved: SavedSeries[] = [{ key: 'V 0', x: Float64Array.from([0, 60_000]), y: Float32Array.from([50, 70]) }];
+      const c = await render({
+        valuesSubject: [topic('V', [{ x: 0, y: 1 }])],
+        realTime: true,
+        xWindow: { min: 0, max: 60_000 },
+        savedSeries: saved
+      });
+      const [worker] = workers;
+      worker.onmessage!({ data: { type: 'extents', extents: { 'V 0': { min: 50, max: 70 } } } });
+      await settle();
+
+      fixture.componentRef.setInput('savedSeries', undefined);
+      await settle();
+      worker.onmessage!({ data: { type: 'extents', extents: {} } });
+      await settle();
+
+      const types = worker.sent.map(({ type }) => type);
+      expect(worker.sent.filter(({ type }) => type === 'series').at(-1)).toEqual({ type: 'series', series: [] });
+      expect(types.lastIndexOf('view')).toBeGreaterThan(types.lastIndexOf('series'));
+      expect(c.scales['y'].max).toBeLessThan(50);
+    });
+
     it('starts no worker without saved series', async () => {
       await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])], realTime: true });
 

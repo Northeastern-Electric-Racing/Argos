@@ -132,7 +132,7 @@ export default class CustomGraphComponent implements OnDestroy {
     effect(() => {
       const series = this.savedSeries();
       const canvas = this.savedCanvas()?.nativeElement;
-      if (!series || !canvas) return;
+      if (!canvas || (!series && !this.savedLayer)) return;
       untracked(() => {
         // A canvas hands its drawing to an OffscreenCanvas only once, so one worker serves every saved graph
         this.savedLayer ??= createSavedLayer(canvas, {
@@ -142,7 +142,8 @@ export default class CustomGraphComponent implements OnDestroy {
           },
           onDrawn: (drawn) => this.savedLayerDrawn.emit(drawn)
         });
-        this.savedLayer.setSeries(series);
+        // A removed saved graph leaves the worker none, which clears its canvas and the y-axes' saved ranges
+        this.savedLayer.setSeries(series ?? []);
         this.updateChart();
       });
     });
