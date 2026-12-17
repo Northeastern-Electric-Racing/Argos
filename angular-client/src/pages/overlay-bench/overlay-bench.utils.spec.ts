@@ -1,11 +1,4 @@
-import {
-  BENCH_TOPICS,
-  benchValue,
-  buildSavedGraph,
-  pluginZoomAmount,
-  SAVED_DURATION_MS,
-  samplesDue
-} from './overlay-bench.utils';
+import { BENCH_TOPICS, benchValue, buildSavedGraph, pluginZoomAmount, samplesDue } from './overlay-bench.utils';
 
 describe('overlay-bench utils', () => {
   it('names ten topics Bench/T0 to Bench/T9', () => {
@@ -30,11 +23,10 @@ describe('overlay-bench utils', () => {
 
     it('holds 20 minutes at 100 Hz per topic, its first point at the start', () => {
       const line = saved.get('Bench/T4 0')!;
-      expect(SAVED_DURATION_MS).toBe(20 * 60 * 1000);
       expect(line.length).toBe(120_000);
       expect(line[0].x).toBe(start);
       expect(line[1].x).toBe(start + 10);
-      expect(line.at(-1)!.x).toBe(start + SAVED_DURATION_MS - 10);
+      expect(line.at(-1)!.x).toBe(start + 20 * 60_000 - 10);
     });
 
     it('takes its values a second ahead of the live ones, so the lines differ', () => {

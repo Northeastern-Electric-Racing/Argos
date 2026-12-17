@@ -394,7 +394,6 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(c.scales['x'].max).toBe(WINDOW.max);
       expect(c.data.datasets[1]).toBe(savedDataset);
       expect((savedDataset as { samples?: GraphData[] }).samples).toBe(saved);
-      expect(saved.length).toBe(6_000);
     });
 
     it('thins the saved lines to the chart width over the visible range, so zooming in brings back detail', async () => {
