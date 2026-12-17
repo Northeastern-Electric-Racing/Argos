@@ -85,6 +85,28 @@ export function layerColor(hex: string): [number, number, number, number] {
   return [channel(16), channel(8), channel(0), SAVED_ALPHA];
 }
 
+/**
+ * The vertices of a saved line (times at even indices, sorted) to draw for the times `min`..`max`: those inside, and
+ * one either side, so the segments crossing the plot's edges still draw. The GPU would clip the rest, but only after
+ * running every vertex, which a software renderer pays for on the main thread.
+ */
+export function visibleVertices(points: Float32Array, min: number, max: number): { first: number; count: number } {
+  const total = points.length / 2;
+  const firstAtOrAfter = (time: number) => {
+    let low = 0;
+    let high = total;
+    while (low < high) {
+      const middle = (low + high) >> 1;
+      if (points[2 * middle] < time) low = middle + 1;
+      else high = middle;
+    }
+    return low;
+  };
+  const first = Math.max(0, firstAtOrAfter(min) - 1);
+  const end = Math.min(total, firstAtOrAfter(max) + 1);
+  return { first, count: Math.max(0, end - first) };
+}
+
 /** Everything the saved layer's draw depends on; a frame whose view is unchanged needs no redraw. */
 export interface LayerView {
   /** The canvas's size in device pixels. */
@@ -92,7 +114,7 @@ export interface LayerView {
   height: number;
   /** The plot area in device pixels, from the bottom-left: x, y, width, height. */
   scissor: [number, number, number, number];
-  series: { x: AxisToClip; y: AxisToClip; color: [number, number, number, number] }[];
+  series: { x: AxisToClip; y: AxisToClip; color: [number, number, number, number]; first: number; count: number }[];
 }
 
 /**
@@ -119,7 +141,12 @@ export function buildLayerView(
     width,
     height,
     scissor: [left, height - bottom, right - left, bottom - top],
-    series: ys.map((y) => ({ x: xToClip, y: axisToClip(y, 0, cssHeight, true), color: layerColor(y.color) }))
+    series: ys.map((y, i) => ({
+      x: xToClip,
+      y: axisToClip(y, 0, cssHeight, true),
+      color: layerColor(y.color),
+      ...visibleVertices(graph.series[i].points, x.min - graph.start, x.max - graph.start)
+    }))
   };
 }
 

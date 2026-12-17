@@ -132,7 +132,7 @@ export function createSavedLayer(canvas: HTMLCanvasElement): SavedLayer | null {
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
       gl.useProgram(program);
-      view.series.forEach(({ x, y, color: rgba }, i) => {
+      view.series.forEach(({ x, y, color: rgba, first, count }, i) => {
         const line = lines[i];
         if (!line) return;
         gl.uniform2f(offset, x.offset, y.offset);
@@ -140,7 +140,7 @@ export function createSavedLayer(canvas: HTMLCanvasElement): SavedLayer | null {
         gl.uniform2f(bias, x.bias, y.bias);
         gl.uniform4f(color, ...rgba);
         gl.bindVertexArray(line.vao);
-        gl.drawArrays(gl.LINE_STRIP, 0, line.count);
+        gl.drawArrays(gl.LINE_STRIP, first, count);
       });
       gl.bindVertexArray(null);
       stats.draws++;

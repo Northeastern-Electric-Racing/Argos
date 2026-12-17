@@ -6,7 +6,8 @@ import {
   layerColor,
   SAVED_ALPHA,
   savedYLimits,
-  toSavedGraph
+  toSavedGraph,
+  visibleVertices
 } from './saved-layer.utils';
 
 /** An epoch time in late 2026, where float32 is ~131 seconds coarse. */
@@ -118,6 +119,26 @@ describe('layerColor', () => {
   });
 });
 
+describe('visibleVertices', () => {
+  // Times 0, 10, ..., 90
+  const points = new Float32Array(Array.from({ length: 10 }, (_, k) => [k * 10, k]).flat());
+
+  it('keeps the points in the range and one either side, so the lines reach both edges', () => {
+    expect(visibleVertices(points, 25, 52)).toEqual({ first: 2, count: 5 });
+    // Points on the edges are the ends: the segments beyond them are outside
+    expect(visibleVertices(points, 30, 50)).toEqual({ first: 2, count: 4 });
+  });
+
+  it('keeps every point when the range covers the line', () => {
+    expect(visibleVertices(points, -100, 1000)).toEqual({ first: 0, count: 10 });
+  });
+
+  it('keeps no segment when the range is clear of the line', () => {
+    expect(visibleVertices(points, 200, 300).count).toBeLessThan(2);
+    expect(visibleVertices(points, -300, -200).count).toBeLessThan(2);
+  });
+});
+
 describe('buildLayerView', () => {
   const graph = toSavedGraph([
     { label: 'A 0', data: [{ x: EPOCH, y: 0 }] },
@@ -157,6 +178,19 @@ describe('buildLayerView', () => {
     expect(view.series[0].y).toEqual(axisToClip(y, 0, 300, true));
     expect(view.series[1].y).toEqual(axisToClip(other, 0, 300, true));
     expect(view.series[1].color).toEqual(layerColor('#FFFFFF'));
+  });
+
+  it("draws only the saved points in the x-axis' range, which counts from the graph's start", () => {
+    const data = Array.from({ length: 10 }, (_, k) => ({ x: EPOCH + k * 10, y: 0 }));
+    const zoomed = toSavedGraph([{ label: 'A 0', data }]);
+    const view = buildLayerView(
+      zoomed,
+      { width: 1000, height: 600, pixelRatio: 2 },
+      { left: 50, top: 20, right: 450, bottom: 280 },
+      { min: EPOCH + 25, max: EPOCH + 52, pixelAtMin: 50, pixelAtMax: 450 },
+      [{ ...y, color: '#000000' }]
+    );
+    expect(view.series[0]).toMatchObject({ first: 2, count: 5 });
   });
 });
 
