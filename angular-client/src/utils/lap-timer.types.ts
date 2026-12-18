@@ -73,6 +73,12 @@ export const fixed = (value: number, digits: number) =>
 // Negative where regen gave back more than the lap used
 export const formatWh = (wh: number) => `${fixed(wh, 1)} Wh`;
 
+/** A difference signed as formatDeltaMs signs one: + or -, or ± where it rounds to zero */
+export const signed = (digits: number, unit: string) => (delta: number) => {
+  const size = fixed(Math.abs(delta), digits);
+  return `${Number(size) === 0 ? '±' : delta > 0 ? '+' : '-'}${size}${unit}`;
+};
+
 export const lapTable = (laps: TimedLap[]) => {
   const bestMs = Math.min(...laps.map((lap) => lap.durationMs));
   return laps

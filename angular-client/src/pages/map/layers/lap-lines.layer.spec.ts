@@ -172,7 +172,7 @@ describe('lap lines', () => {
     expect(redraws() - before).toBe(2);
   });
 
-  it('labels the ghost on the map just above its northernmost point, hidden from screen readers as the laps table says which lap it is', async () => {
+  it("labels the ghost on the map just above its northernmost point, hidden from screen readers as Compare's columns name the laps", async () => {
     const { labels } = await setup([lap1.startMs, lap2.startMs]);
 
     expect(labels()).toEqual([

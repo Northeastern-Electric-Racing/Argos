@@ -1,0 +1,30 @@
+<table [class]="classes.table">
+  <thead>
+    <tr>
+      <th scope="col" [class]="classes.header">{{ comparison().header }}</th>
+      @if (comparison().laps; as laps) {
+        <th scope="col" [class]="classes.lapHeader"><map-lap-label [ticked]="laps.focus" swatch="focus" /></th>
+        <th scope="col" [class]="classes.lapHeader"><map-lap-label [ticked]="laps.ghost" swatch="ghost" /></th>
+        <th scope="col" [class]="classes.deltaHeader">Δ {{ laps.focus.number }} − {{ laps.ghost.number }}</th>
+      } @else {
+        <td [class]="classes.lapHeader"></td>
+        <td [class]="classes.lapHeader"></td>
+        <td [class]="classes.deltaHeader"></td>
+      }
+    </tr>
+  </thead>
+  <tbody>
+    @for (row of comparison().rows; track row.name) {
+      <tr>
+        <th scope="row" [class]="classes.name">{{ row.name }}</th>
+        <td [class]="classes.value" [attr.data-stale]="comparison().stale || null" [attr.title]="row.cells?.[0].title">
+          {{ row.cells?.[0].text }}
+        </td>
+        <td [class]="classes.value" [attr.title]="row.cells?.[1].title">{{ row.cells?.[1].text }}</td>
+        <td [class]="classes.delta" [attr.data-stale]="comparison().stale || null" [attr.title]="row.cells?.[2].title">
+          {{ row.cells?.[2].text }}
+        </td>
+      </tr>
+    }
+  </tbody>
+</table>

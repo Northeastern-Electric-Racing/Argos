@@ -1,8 +1,9 @@
 import { fixed } from 'src/utils/lap-timer.types';
 
 /**
- * The measures of a lap that are worked out from others, and how each is written: Wh/km over the lap's own GPS distance
- * (Argos stores no track length), average power over its time, and why a value reads "—".
+ * The measures of a lap that Compare and the laps table both show, worked out and written one way so a lap reads the
+ * same in both: Wh/km over the lap's own GPS distance (Argos stores no track length), average power over its time, and
+ * why a value reads "—".
  */
 
 /** Why a lap's energy, and what's worked out from it, reads "—" */

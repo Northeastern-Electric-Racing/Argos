@@ -58,7 +58,7 @@ const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
 const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
-const NOT_SENT_COMPLETED = { socEndPct: null };
+const NOT_SENT_COMPLETED = { socEndPct: null, profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [] } };
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -78,6 +78,8 @@ type Tickable = {
 type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
 /** A ticked lap, numbered as the Laps table numbers it: a completed lap, or the lap being driven so far */
 export type TickedLap = { number: number } & ({ live: false; lap: TimedLap } | { live: true; lap: LiveLap });
+/** Whether it's the live lap with a GPS gap: its distance is then a guess, so it matches no point on another lap */
+export const untimed = (ticked: TickedLap) => ticked.live && ticked.lap.untimed;
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
@@ -95,8 +97,8 @@ const LEFT = new InjectionToken<{
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
  * selected one's laps, which of them are ticked, the line being placed, and the writes to scylla (the backend), one at
- * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map
- * follow it. MapComponent provides it, so each map page has its own.
+ * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map and
+ * Compare follow it. MapComponent provides it, so each map page has its own.
  *
  * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
  * out from them is compared with the last, so an unchanged copy redraws nothing.
@@ -180,7 +182,7 @@ export class MapPageService {
   /**
    * The ticked laps by their start: at most two, in tick order. A new run or track starts with the live lap ticked. As
    * a live lap ticked alone ends, its tick passes to the next; one ticked with a past lap keeps its tick, so the two
-   * show whole. A tick whose lap is gone, as after the start line moved, is dropped, and with none left the live lap
+   * compare whole. A tick whose lap is gone, as after the start line moved, is dropped, and with none left the live lap
    * is ticked again, unless the engineer unticked every lap. Coming back to the page goes on from the ticks it was left
    * with.
    */
@@ -264,6 +266,9 @@ export class MapPageService {
     source: () => this.hasStartLine() || this.trackLoading(),
     computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
   });
+  /** Whether the Laps tab's sections are open; Compare starts closed, as the lap list grows under it */
+  compareOpen = signal(false);
+  lapsOpen = signal(true);
   // When the last fix reached the page, on the browser's clock. Until the first, when the page opened, so a car whose
   // GPS is already off turns stale too.
   private lastFixAt = Date.now();
