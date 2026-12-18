@@ -12,11 +12,17 @@
   </div>
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
-    <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items -->
+    @if (savedGraph().length) {
+      <!-- The saved graph, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
+           savedChart plugin sizes, lines up and redraws -->
+      <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
+    }
+    <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
+         saved chart. -->
     <canvas
       baseChart
       type="line"
-      class="cursor-crosshair"
+      class="relative cursor-crosshair"
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"

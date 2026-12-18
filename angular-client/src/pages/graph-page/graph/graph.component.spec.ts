@@ -5,6 +5,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { SavedSeries } from './saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -640,5 +641,225 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
     expect(c.scales['x'].options.display).toBe(false);
     expect(c.scales['y'].options.display).toBe(false);
+  });
+
+  describe('saved chart', () => {
+    const saved = (key: string, points: [number, number][]): SavedSeries => ({
+      key,
+      times: Float64Array.from(points, ([x]) => x),
+      values: Float64Array.from(points, ([, y]) => y)
+    });
+    const X_WINDOW = { min: 0, max: 100_000 };
+    const SAVED_POINTS: [number, number][] = [
+      [0, 50],
+      [50_000, -50],
+      [100_000, 0]
+    ];
+    const SAVED = [saved('V 0', SAVED_POINTS)];
+    const savedCanvas = () =>
+      (fixture.nativeElement as HTMLElement).querySelector<HTMLCanvasElement>('canvas[data-layer="saved"]');
+    const savedChart = () => Chart.getChart(savedCanvas()!) as unknown as Chart<'line'>;
+    const expectWindow = (c: Chart, min: number, max: number) => {
+      expect(c.scales['x'].min).toBeCloseTo(min, 3);
+      expect(c.scales['x'].max).toBeCloseTo(max, 3);
+    };
+    /** The saved chart has the live chart's plot area and x and y ranges, so a value lands on the same pixel in both. */
+    const expectInLine = (live: Chart, axisId = 'y') => {
+      const s = savedChart();
+      for (const side of ['left', 'top', 'right', 'bottom'] as const) {
+        expect(s.chartArea[side]).toBeCloseTo(live.chartArea[side], 9);
+      }
+      for (const id of ['x', axisId]) {
+        expect(s.scales[id].min).toBe(live.scales[id].min);
+        expect(s.scales[id].max).toBe(live.scales[id].max);
+      }
+      const { min, max } = live.scales['x'];
+      for (const t of [min, (min + max) / 2, max]) {
+        expect(s.scales['x'].getPixelForValue(t)).toBeCloseTo(live.scales['x'].getPixelForValue(t), 6);
+      }
+      for (const v of [live.scales[axisId].min, 0, live.scales[axisId].max]) {
+        expect(s.scales[axisId].getPixelForValue(v)).toBeCloseTo(live.scales[axisId].getPixelForValue(v), 6);
+      }
+    };
+
+    async function renderOverlay(voltage = topic('V', [{ x: 1_000, y: 1 }]), savedGraph = SAVED) {
+      const drawn = vi.fn();
+      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedGraph });
+      fixture.componentInstance.savedChartDrawn.subscribe(drawn);
+      return { c, voltage, drawn };
+    }
+
+    it('leaves the graph as it was without a saved graph', async () => {
+      await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+
+      expect(savedCanvas()).toBeNull();
+    });
+
+    it('draws with a second chart on its own canvas, sized like the live one and under it', async () => {
+      const { c } = await renderOverlay();
+      const canvas = savedCanvas()!;
+
+      expect(savedChart()).toBeDefined();
+      expect(savedChart()).not.toBe(c);
+      expect([canvas.width, canvas.height]).toEqual([c.canvas.width, c.canvas.height]);
+      expect([canvas.style.width, canvas.style.height]).toEqual([c.canvas.style.width, c.canvas.style.height]);
+      // Earlier in the box, so the live canvas, positioned too, paints over it
+      expect(canvas.compareDocumentPosition(c.canvas) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    });
+
+    it('shows no axes, legend or tooltip of its own, and leaves every gesture to the live chart', async () => {
+      await renderOverlay();
+      const s = savedChart();
+
+      expect(Object.values(s.scales).every((scale) => scale.options.display === false)).toBe(true);
+      expect(s.legend).toBeUndefined();
+      expect(s.tooltip).toBeUndefined();
+      expect(s.options.events).toEqual([]);
+    });
+
+    it('draws each saved series in its live series color, fainter and thinner', async () => {
+      const { c } = await renderOverlay();
+      const [line] = savedChart().data.datasets;
+
+      expect(line.borderColor).toBe(`${c.data.datasets[0].borderColor as string}99`);
+      expect(line.borderWidth ?? savedChart().options.elements?.line?.borderWidth).toBe(1);
+    });
+
+    it('spans the given x window, so live lines grow from its left', async () => {
+      const { c } = await renderOverlay();
+
+      expect([c.scales['x'].min, c.scales['x'].max]).toEqual([X_WINDOW.min, X_WINDOW.max]);
+    });
+
+    it('zooms about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
+      const { c } = await renderOverlay();
+
+      fixture.componentInstance.zoomBy(1.5, X_WINDOW.min);
+
+      expectWindow(c, X_WINDOW.min, 50_000);
+    });
+
+    it('fits the y-axis to the saved lines in view as well as the live ones', async () => {
+      const { c } = await renderOverlay();
+
+      expect(c.scales['y'].min).toBeLessThanOrEqual(-50);
+      expect(c.scales['y'].max).toBeGreaterThanOrEqual(50);
+    });
+
+    it("lines up with the live chart's plot area and scales, so its points land on the live chart's pixels", async () => {
+      const { c } = await renderOverlay();
+
+      expectInLine(c);
+      const expected = SAVED_POINTS.map(([t, v]) => [
+        expect.closeTo(c.scales['x'].getPixelForValue(t), 6),
+        expect.closeTo(c.scales['y'].getPixelForValue(v), 6)
+      ]);
+      const points = savedChart().getDatasetMeta(0).data;
+      expect(points.map(({ x, y }) => [x, y])).toEqual(expected);
+    });
+
+    it('is not redrawn on a live frame that leaves the scales alone', async () => {
+      const { voltage, drawn } = await renderOverlay();
+
+      voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+      await settle();
+      voltage.updates.next([[{ x: 3_000, y: -4 }]]);
+      await settle();
+
+      expect(drawn).not.toHaveBeenCalled();
+    });
+
+    it('is redrawn, in line with the live chart, on zoom, pan and resize', async () => {
+      const { c, drawn } = await renderOverlay();
+
+      fixture.componentInstance.zoomBy(1.5);
+      expect(drawn).toHaveBeenCalledTimes(1);
+      expectWindow(c, 25_000, 75_000);
+      expectInLine(c);
+
+      fixture.componentInstance.panBy(10_000);
+      expect(drawn).toHaveBeenCalledTimes(2);
+      expectWindow(c, 35_000, 85_000);
+      expectInLine(c);
+
+      c.resize(500, 250);
+      expect(drawn).toHaveBeenCalledTimes(3);
+      expect([savedCanvas()!.width, savedCanvas()!.height]).toEqual([c.canvas.width, c.canvas.height]);
+      expectInLine(c);
+    });
+
+    it('follows the live plot area when a live point beyond the saved lines widens the y-axis labels', async () => {
+      // The canvas mock measures all text as 0 px wide; give labels a width, so the plot area depends on them
+      // (on the mock's own context class, which jsdom's global CanvasRenderingContext2D may not be)
+      const context = document.createElement('canvas').getContext('2d')!;
+      const measure = vi.spyOn(Object.getPrototypeOf(context) as CanvasRenderingContext2D, 'measureText');
+      measure.mockImplementation((text: string) => ({ width: 7 * text.length }) as TextMetrics);
+      try {
+        const { c, voltage, drawn } = await renderOverlay();
+        const { left } = c.chartArea;
+
+        voltage.updates.next([[{ x: 2_000, y: -12_345_678 }]]);
+        await settle();
+
+        expect(c.chartArea.left).toBeGreaterThan(left);
+        expect(drawn).toHaveBeenCalledTimes(1);
+        expectInLine(c);
+      } finally {
+        measure.mockRestore();
+      }
+    });
+
+    it('holds a pan as live points arrive, and refits the y-axis to the saved lines in view', async () => {
+      const { c, voltage } = await renderOverlay();
+
+      fixture.componentInstance.zoomBy(1.5);
+      fixture.componentInstance.panBy(25_000); // 50..100 s: the saved line runs from -50 up to 0
+      voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+      await settle();
+
+      expectWindow(c, 50_000, 100_000);
+      expect(c.scales['y'].min).toBeLessThanOrEqual(-50);
+      expect(c.scales['y'].max).toBeLessThan(50);
+      expectInLine(c);
+    });
+
+    it('follows each saved line onto its live series axis with multiple y-axes', async () => {
+      const current = topic('I', [{ x: 1_000, y: 1_000 }]);
+      const c = await render({
+        valuesSubject: [topic('V', [{ x: 1_000, y: 1 }]), current],
+        realTime: true,
+        showMultipleYAxes: true,
+        xWindow: X_WINDOW,
+        savedGraph: [
+          SAVED[0],
+          saved('I 0', [
+            [0, 900],
+            [100_000, 1_100]
+          ])
+        ]
+      });
+
+      expect(savedChart().data.datasets.map(({ yAxisID }) => yAxisID)).toEqual(['y', 'y1']);
+      expectInLine(c, 'y');
+      expectInLine(c, 'y1');
+    });
+
+    it('hands the saved chart a few points per pixel column, not every sample', async () => {
+      const n = 50_000;
+      const points = Array.from({ length: n }, (_, i): [number, number] => [(i * X_WINDOW.max) / n, Math.sin(i)]);
+      const { c } = await renderOverlay(undefined, [saved('V 0', points)]);
+      const width = c.chartArea.right - c.chartArea.left;
+
+      expect(savedChart().data.datasets[0].data.length).toBeLessThanOrEqual(4 * (Math.ceil(width) + 1));
+    });
+
+    it('is destroyed with the graph', async () => {
+      await renderOverlay();
+      const canvas = savedCanvas()!;
+
+      fixture.destroy();
+
+      expect(Chart.getChart(canvas)).toBeUndefined();
+    });
   });
 });
