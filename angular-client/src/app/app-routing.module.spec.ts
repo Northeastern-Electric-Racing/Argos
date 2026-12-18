@@ -24,4 +24,11 @@ describe('app routes', () => {
   it('no longer builds a landing route', () => {
     expect('landingRoute' in appRoutes).toBe(false);
   });
+
+  it('serves the graph-overlay benchmark page behind a dev-build guard', () => {
+    const bench = routeFor('overlay-bench');
+
+    expect(bench?.loadComponent).toBeDefined();
+    expect(bench?.canMatch?.length).toBe(1);
+  });
 });
