@@ -1,3 +1,4 @@
+import { isDevMode } from '@angular/core';
 import { Routes } from '@angular/router';
 import { appRoutes } from './app-routes';
 
@@ -58,5 +59,9 @@ export const routes: Routes = [
   {
     path: 'lap-timer',
     loadComponent: () => import('src/pages/lap-timer-page/lap-timer-page.component')
-  }
+  },
+  // The graph-overlay benchmark page (#842); dev builds only, and not in the nav
+  ...(isDevMode()
+    ? [{ path: 'overlay-bench', loadComponent: () => import('src/pages/overlay-bench/overlay-bench.component') }]
+    : [])
 ];

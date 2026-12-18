@@ -1,6 +1,7 @@
 import {
   buildBaseOptions,
   buildCsv,
+  buildSavedDataset,
   buildTimeTicks,
   buildYScales,
   formatTimeTick,
@@ -11,8 +12,11 @@ import {
   hoverSample,
   nearestIndex,
   nearestPerSeries,
+  panPixels,
   pickTimeStep,
-  placeTooltip
+  placeTooltip,
+  savedLineColor,
+  thinToColumns
 } from './graph-chart.utils';
 
 const NO_LIMITS = { yMin: null, yMax: null };
@@ -314,6 +318,53 @@ describe('graph-chart utils', () => {
         xAlign: 'right',
         yAlign: 'bottom'
       });
+    });
+  });
+
+  describe('saved graph lines', () => {
+    it("draws a saved series from its full samples, labelled apart from the topic's live line", () => {
+      const points = [
+        { x: 0, y: 1 },
+        { x: 10, y: 2 }
+      ];
+      const dataset = buildSavedDataset('BMS/Pack/Voltage 0', points);
+
+      expect(dataset.label).toBe('BMS/Pack/Voltage 0 (saved)');
+      expect(dataset.data).toBe(points);
+      expect(dataset.samples).toBe(points);
+      // A 1 px hairline, Skia's fast path, and solid: a dash would lose Chart.js's per-pixel fast path
+      expect(dataset.borderWidth).toBe(1);
+      expect(dataset.borderDash).toBeUndefined();
+    });
+
+    it("colors a saved line as its topic's live line, see-through", () => {
+      expect(savedLineColor('#008FFB')).toBe('#008FFB80');
+    });
+  });
+
+  describe('thinToColumns', () => {
+    const series = (ys: number[]) => ys.map((y, x) => ({ x, y }));
+
+    it('keeps every sample of a window with no more than 4 a column, and one either side', () => {
+      const points = series([0, 1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+      expect(thinToColumns(points, 2.5, 6.5, 2)).toEqual(points.slice(2, 8));
+    });
+
+    it("keeps each column's first, lowest, highest and last samples, in order", () => {
+      // Two columns of ten samples: x 0-9 and 10-19
+      const points = series([5, 9, 1, 5, 5, 5, 5, 5, 5, 4, 3, 3, 0, 3, 3, 8, 3, 3, 3, 3]);
+
+      expect(thinToColumns(points, 0, 20, 2).map((p) => p.x)).toEqual([0, 1, 2, 9, 10, 12, 15, 19]);
+    });
+  });
+
+  describe('panPixels', () => {
+    const scale = { min: 0, max: 60_000, width: 600 };
+
+    it('maps a pan later in time to a drag left by its share of the plot width', () => {
+      expect(panPixels(15_000, scale)).toBe(-150);
+      expect(panPixels(-60_000, scale)).toBe(600);
     });
   });
 });
