@@ -1,6 +1,7 @@
 /**
- * The laps table's columns: which there are, their order, titles and widths. The table draws them and reorders the
- * optional ones, the Topics menu shows and hides those, and the sidebar starts as wide as the default ones need.
+ * The laps table's columns after its box: which there are, their order, titles and widths. The table draws them and
+ * reorders the optional ones, the Topics menu shows and hides those, and the sidebar starts as wide as the default ones
+ * need.
  */
 
 /** The columns after # and Time, which can be hidden and reordered, in the order they start in and Topics lists them */
@@ -32,7 +33,7 @@ export const withMoved = (columns: ColumnChoice[], moved: OptionalColumn, target
  * ("+00:00.55") or their title with a sort arrow, after a gap.
  */
 export const COLUMNS: Record<LapColumn, { title: string; px: number; name?: string }> = {
-  number: { title: '#', px: 76 },
+  number: { title: '#', px: 42 },
   time: { title: 'Time', px: 80 },
   energy: { title: 'Energy', px: 80 },
   delta: { title: 'Δ best', px: 80 },
@@ -41,8 +42,8 @@ export const COLUMNS: Record<LapColumn, { title: string; px: number; name?: stri
   socEnd: { title: 'SoC', px: 60, name: 'SoC at end' },
   maxPackTemp: { title: 'Pack °C', px: 86, name: 'Max pack °C' }
 };
-/** How far into the sidebar # and Time end: its 22px margin, then their own widths */
-export const PINS_PX = 22 + COLUMNS.number.px + COLUMNS.time.px;
+/** How far into the sidebar # and Time end: its 22px margin, the box's 34px, then their own widths */
+export const PINS_PX = 22 + 34 + COLUMNS.number.px + COLUMNS.time.px;
 /** The margin the table keeps from the sidebar's right edge */
 export const END_GAP_PX = 22;
 /** How wide the sidebar has to be to show `columns` after # and Time without scrolling */

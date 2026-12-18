@@ -1,5 +1,6 @@
-import { LiveLap, TimedLap, Track } from 'src/utils/types.utils';
+import { Fix, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
+import { MapPageService } from './map-page.service';
 
 /**
  * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the car's
@@ -29,12 +30,18 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   deltaBestMs: null,
   maxPackTempC: null
 });
+/** The car `second`s into the run, heading north the same way each second */
+export const fix = (second: number): Fix => ({ lat: 42 + second / 10_000, lon: -84, timeMs: second * 1000 });
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
   values: [String(lat), '-84'],
   time: String(timeMs),
   unit: 'deg'
 });
+
+/** Ticks the laps that start at `starts`, in that order, and unticks any others */
+export const tick = (page: MapPageService, starts: number[]) =>
+  [...page.ticked(), ...starts].forEach((startMs) => page.toggleTick(startMs));
 
 /** The laps table's columns in the order they start in, with only `shown` shown */
 export const showing = (...shown: OptionalColumn[]): ColumnChoice[] =>

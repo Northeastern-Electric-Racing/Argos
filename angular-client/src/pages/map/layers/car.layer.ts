@@ -6,8 +6,8 @@ import { Overlay } from './overlay';
 
 /**
  * The car, at the trace's newest fix: red, or gray while GPS is stale, as it then stands where it was last seen. The
- * gray is darker than the trace, so the car doesn't vanish into it. The point itself says whether it's stale, so going
- * stale redraws one point only.
+ * gray is darker than the trace and lap lines, so the car doesn't vanish into them. The point itself says whether it's
+ * stale, so going stale redraws one point only.
  */
 export const carOverlay: Overlay<'car'> = {
   sources: ['car'],

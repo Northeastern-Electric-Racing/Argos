@@ -4,6 +4,7 @@ import { interval, map } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import { UiIconComponent } from 'src/ui/icon/icon.component';
 import { cellButtonClass } from 'src/ui/recipes/cell-button';
+import { checkboxClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
 import { topics } from 'src/utils/topic.utils';
@@ -75,15 +76,14 @@ const sortKeys: Record<LapColumn, (lap: TimedLap, number: number) => number | nu
 const header = tw(
   'border-b border-solid border-border py-2 pl-1.5 text-xs font-bold tracking-[0.04em] whitespace-nowrap uppercase'
 );
-// The # and Time stay put while the other columns scroll sideways under them. A sticky cell's offset counts from inside
-// the laps body's padding, where the table starts 2px in, so the # sticks there and Time past the # (76px). They're
-// opaque to hide what scrolls under them, and the #'s cell also covers the 22px to its left. While the table scrolls
-// (the laps body's data-scrolls), a rule on Time's right edge shows where the other columns go under, which its padding
-// keeps the times clear of.
+// The box, # and Time stay put while the other columns scroll sideways under them. A sticky cell's offset counts from
+// inside the laps body's padding, where the table starts 2px in, so the box sticks there, the # past the box (34px) and
+// Time past the # (42px). They're opaque to hide what scrolls under them, and the box's cell also covers the 22px to
+// its left. While the table scrolls (the laps body's data-scrolls), a rule on Time's right edge shows where the other
+// columns go under, which its padding keeps the times clear of.
 const pinned = {
-  number: tw(
-    'sticky left-0.5 z-1 bg-panel text-left before:absolute before:inset-y-0 before:right-full before:w-5.5 before:bg-panel'
-  ),
+  pick: tw('sticky left-0.5 z-1 bg-panel before:absolute before:inset-y-0 before:right-full before:w-5.5 before:bg-panel'),
+  number: tw('sticky left-9 z-1 bg-panel text-left'),
   time: tw('sticky left-19.5 z-1 border-r-border bg-panel pr-5.5 text-right in-data-scrolls:border-r')
 };
 // The other titles can be dragged to reorder their columns: the one being dragged is outlined, and the edge of the one
@@ -99,8 +99,8 @@ const cell = cx(cellBase, tw('text-right'));
 
 /**
  * The laps table, in the Laps tab: the lap being driven on top, then the run's completed laps on the selected track,
- * newest first. Each has its number, its time, and the columns the Topics menu shows; a title's click sorts by its
- * column. scylla times the laps; the live lap's running time ticks here.
+ * newest first. Each has a box that ticks it for the map, its number, its time, and the columns the Topics menu shows;
+ * a title's click sorts by its column. scylla times the laps; the live lap's running time ticks here.
  */
 @Component({
   selector: 'map-laps-table',
@@ -154,8 +154,8 @@ export default class LapsTableComponent {
   });
 
   /**
-   * The completed laps, newest first or sorted by a column. A row moves whole, so its gap goes with it; a "—" sorts
-   * last either way, as it has no value to place it by.
+   * The completed laps, newest first or sorted by a column. A row moves whole, so its tick and gap go with it; a
+   * "—" sorts last either way, as it has no value to place it by.
    */
   private completed = computed(() => {
     const laps = this.page.laps();
@@ -181,16 +181,22 @@ export default class LapsTableComponent {
     }
     return completed;
   });
-  /** The live row, on top of the completed ones */
+  /** Each completed row with its tick */
+  private tickedCompleted = computed(() => {
+    const ticked = this.page.ticked();
+    return this.completed().map((row) => ({ ...row, ticked: ticked.includes(row.startMs) }));
+  });
+  /** The live row, with its tick, on top of the completed ones */
   protected rows = computed(() => {
     const live = this.live();
-    return live ? [live, ...this.completed()] : this.completed();
+    const completed = this.tickedCompleted();
+    return live ? [{ ...live, ticked: this.page.ticked().includes(live.startMs) }, ...completed] : completed;
   });
 
   /**
-   * The columns: # and Time, then those the Topics menu shows, each with its header's classes and how the laps are
-   * sorted by it, if they are. The last has no width, so it takes what's left: the default columns fill the sidebar,
-   * and the table only outgrows it, to scroll, once more columns than fit are shown.
+   * The columns after the box: # and Time, then those the Topics menu shows, each with its header's classes and how the
+   * laps are sorted by it, if they are. The last has no width, so it takes what's left: the default columns fill the
+   * sidebar, and the table only outgrows it, to scroll, once more columns than fit are shown.
    */
   protected columns = computed(() => {
     const sort = this.page.lapSort();
@@ -236,6 +242,14 @@ export default class LapsTableComponent {
     );
   }
 
+  /** The map shows two laps at most, so with two ticked the other boxes are disabled */
+  protected full = computed(() => this.page.ticked().length >= 2);
+  /** With two ticked, which line on the map is each one's: the focus drawn solid, the ghost dashed */
+  protected swatches = computed((): Record<number, 'focus' | 'ghost'> => {
+    const [focus, ghost] = this.page.tickedLaps();
+    return ghost ? { [focus.lap.startMs]: 'focus', [ghost.lap.startMs]: 'ghost' } : {};
+  });
+
   // Titles a step smaller than the rows, and faint rules between them, so the numbers lead
   protected readonly classes = {
     // Separate borders, as a collapsed one doesn't move with a pinned cell
@@ -244,6 +258,7 @@ export default class LapsTableComponent {
     // up from its padding, which a sticky offset counts from. Not selectable, or dragging # or Time, which keep their
     // places, would highlight the table's text
     head: tw('sticky -top-1.5 z-2 bg-panel select-none'),
+    pickHeader: cx(header, pinned.pick, tw('w-8.5')),
     // A title is a button that underlines on hover. A button resets its case and spacing, so it takes the title's back.
     // At least 24px wide, as the # alone is too narrow to hit
     sortButton: cx(cellButtonClass, tw('min-w-6 tracking-[inherit] uppercase')),
@@ -253,8 +268,15 @@ export default class LapsTableComponent {
     // title, so the margins keep the line's height, and the title level with # and Time
     handle: tw('invisible -my-1 mr-0.5 cursor-grab align-[-3px] text-fg-muted group-hover/title:visible'),
     arrow: tw('ml-0.75 size-3 align-[-1px] text-xs text-fg-muted'),
-    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at
-    // 4.5:1
+    // The box, then the swatch of the lap's line on the map while two laps are ticked
+    pick: cx(cellBase, pinned.pick),
+    // Takes a click anywhere in its cell, as the box alone is easy to miss
+    checkbox: cx(checkboxClass, tw('relative after:absolute after:-inset-2')),
+    swatch: {
+      focus: tw('ml-1 inline-block h-4 w-1 rounded-xs bg-fg align-middle'),
+      ghost: tw('ml-1 inline-block h-4 w-1 border-l-2 border-dashed border-fg align-middle')
+    },
+    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at 4.5:1
     cell: cx(cell, tw('in-data-stale:text-fg-muted')),
     // The # and a gap's "—" are dimmer than the times and energies, as a plain Δ best is
     label: cx(cell, tw('text-fg-label in-data-stale:text-fg-muted')),
