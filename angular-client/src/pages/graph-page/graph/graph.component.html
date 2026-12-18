@@ -12,11 +12,13 @@
   </div>
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
-    <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items -->
+    <!-- A saved graph's lines, drawn with WebGL under the live chart and sized to match it (see saved-layer.ts) -->
+    <canvas #savedLayer class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
+    <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it stays on top. -->
     <canvas
       baseChart
       type="line"
-      class="cursor-crosshair"
+      class="relative cursor-crosshair"
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"
