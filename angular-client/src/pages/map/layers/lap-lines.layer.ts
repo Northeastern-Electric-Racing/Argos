@@ -27,8 +27,8 @@ const northernmost = (line: Fix[]) => line.reduce<Fix | null>((top, fix) => (!to
 /**
  * The ticked laps' lines (MapPageService's tickedLines), in place of the run's trace (trace.layer.ts): the focus, wide,
  * and the ghost, a thin dash: light on the dark map, and dark over the focus, which is too light for a light dash to
- * show. With two ticked, a label names the ghost on the map. Screen readers skip it, as the laps table already says
- * which lap is the ghost.
+ * show. With two ticked, a label names the ghost on the map. Screen readers skip it, as Compare's columns already name
+ * both laps.
  */
 export const lapLinesOverlay: Overlay<'lap-focus' | 'lap-ghost'> = {
   sources: ['lap-focus', 'lap-ghost'],

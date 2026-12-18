@@ -150,7 +150,7 @@ describe('LapsTableComponent', () => {
       expect(ticked()).toEqual([true, false, false, false]);
     });
 
-    it('keeps a live lap ticked with a past lap ticked when it ends, so both show whole', () => {
+    it('keeps a live lap ticked with a past lap ticked when it ends, so they compare as whole laps', () => {
       const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
       tick(2);
 
@@ -191,7 +191,7 @@ describe('LapsTableComponent', () => {
       expect(ticked()).toEqual([false, false, false, false]);
     });
 
-    it('drops the tick of a live lap that hides, as the map would draw a lap the table no longer shows', () => {
+    it('drops the tick of a live lap that hides, as the map and Compare would draw a lap the table no longer shows', () => {
       vi.useFakeTimers();
       onTestFinished(() => {
         vi.useRealTimers();
@@ -408,7 +408,7 @@ describe('LapsTableComponent', () => {
       expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
     });
 
-    it('fills the added columns with its values so far, and the battery as it is now', () => {
+    it('fills the added columns with its values so far, as Compare reads them, and the battery as it is now', () => {
       // 10 s and 200 m into the lap, using 40 Wh, with the pack at most 35.43 °C
       const live = { ...liveLap(40_000, 50_000, 40), distanceM: 200, maxPackTempC: 35.43 };
       const { page, storage, fixture, liveRow } = setup([lap(0, 40_000)], live);
@@ -471,7 +471,7 @@ describe('LapsTableComponent', () => {
       expect(rows().map((row) => row.length)).toEqual([6, 6]);
     });
 
-    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C", () => {
+    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C as Compare reads a whole lap", () => {
       const { page, fixture, rows } = setup([driven]);
 
       page.columns.set(showing(...all));

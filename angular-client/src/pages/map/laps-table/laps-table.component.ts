@@ -48,7 +48,7 @@ const read = (value: number | null, format: (value: number) => string, title: st
   value === null ? { text: '—', title, quiet: true } : { text: format(value), title: null, quiet: worked };
 
 type Measured = Pick<TimedLap, 'energyWh' | 'distanceM' | 'durationMs' | 'socEndPct' | 'maxPackTempC'>;
-/** A lap's cells: a completed lap whole, the live one so far */
+/** A lap's cells, read as Compare reads them: a completed lap whole, the live one so far */
 const lapCells = (lap: Measured, noSoc = "No state of charge within 5 s of the lap's end."): Cells => {
   // With its energy known, a live lap's Wh/km and Avg kW are only missing until it has a distance and time to divide by
   const gap = lap.energyWh === null ? GAP_TITLE : null;
@@ -99,8 +99,8 @@ const cell = cx(cellBase, tw('text-right'));
 
 /**
  * The laps table, in the Laps tab: the lap being driven on top, then the run's completed laps on the selected track,
- * newest first. Each has a box that ticks it for the map, its number, its time, and the columns the Topics menu shows;
- * a title's click sorts by its column. scylla times the laps; the live lap's running time ticks here.
+ * newest first. Each has a box that ticks it for the map and Compare, its number, its time, and the columns the Topics
+ * menu shows; a title's click sorts by its column. scylla times the laps; the live lap's running time ticks here.
  */
 @Component({
   selector: 'map-laps-table',
@@ -242,7 +242,7 @@ export default class LapsTableComponent {
     );
   }
 
-  /** The map shows two laps at most, so with two ticked the other boxes are disabled */
+  /** Compare and the map show two laps at most, so with two ticked the other boxes are disabled */
   protected full = computed(() => this.page.ticked().length >= 2);
   /** With two ticked, which line on the map is each one's: the focus drawn solid, the ghost dashed */
   protected swatches = computed((): Record<number, 'focus' | 'ghost'> => {
@@ -276,7 +276,8 @@ export default class LapsTableComponent {
       focus: tw('ml-1 inline-block h-4 w-1 rounded-xs bg-fg align-middle'),
       ghost: tw('ml-1 inline-block h-4 w-1 border-l-2 border-dashed border-fg align-middle')
     },
-    // A stale GPS stops most of the live lap's values at its last fix, so they gray; fg-muted still reads at 4.5:1
+    // A stale GPS stops most of the live lap's values at its last fix, so they gray, as Compare's do; fg-muted still
+    // reads at 4.5:1
     cell: cx(cell, tw('in-data-stale:text-fg-muted')),
     // The # and a gap's "—" are dimmer than the times and energies, as a plain Δ best is
     label: cx(cell, tw('text-fg-label in-data-stale:text-fg-muted')),

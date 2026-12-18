@@ -63,7 +63,7 @@ describe('ColumnsMenuComponent', () => {
     expect(panel()).not.toBeNull();
   });
 
-  it('shows on the Laps tab, once a lap has completed', async () => {
+  it('shows on the Laps tab, while Laps is open, once a lap has completed', async () => {
     const { fixture, page, storage, trigger } = await setup();
 
     page.selectTab('track');
@@ -71,9 +71,11 @@ describe('ColumnsMenuComponent', () => {
     expect(trigger()).toBeNull();
 
     page.selectTab('laps');
+    page.lapsOpen.set(false);
     await fixture.whenStable();
-    expect(trigger()).not.toBeNull();
+    expect(trigger()).toBeNull();
 
+    page.lapsOpen.set(true);
     // the first lap of a new run
     storage.setCurrentRunId(2);
     await fixture.whenStable();
