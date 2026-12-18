@@ -1,0 +1,12 @@
+/* Type-checks web workers against the worker globals (the Angular builder bundles them without checking types):
+   npx tsc -p tsconfig.worker.json */
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "outDir": "./out-tsc/worker",
+    "lib": ["es2022", "webworker"],
+    "types": [],
+    "noEmit": true
+  },
+  "include": ["src/**/*.worker.ts"]
+}

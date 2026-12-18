@@ -13,6 +13,7 @@ import type {
 import { getRelativePosition } from 'chart.js/helpers';
 import Theme from 'src/services/theme.service';
 import { GraphData } from 'src/utils/types.utils';
+import type { Range } from './saved-layer/saved-layer.protocol';
 
 /**
  * ApexCharts' default palette first, so series keep the colors users are used to, then five more that read on
@@ -51,19 +52,23 @@ export function yAxisIdFor(index: number, multipleYAxes: boolean): string {
 /**
  * Builds the y scales for the current series keys: one shared axis, or one per series
  * (alternating sides, colored like their series) when multi-axis is on. User y-limits apply to every axis.
+ * Each axis also takes in the value range of its saved series (the graph overlay's saved layer), keyed like the
+ * live series, since the main thread doesn't hold their samples to fit to.
  */
 export function buildYScales(
   keys: string[],
   multipleYAxes: boolean,
   limits: { yMin: number | null; yMax: number | null },
-  colors: string[] = []
+  colors: string[] = [],
+  savedExtents: ReadonlyMap<string, Range> = new Map()
 ): Record<string, ScaleConfig> {
-  const base = (): ScaleConfig => ({
+  const base = (saved?: Range): ScaleConfig => ({
     type: 'linear',
     // Shown only while one of its series is (a series hidden from the legend takes its axis with it)
     display: 'auto',
     min: limits.yMin ?? undefined,
     max: limits.yMax ?? undefined,
+    ...(saved && { suggestedMin: saved.min, suggestedMax: saved.max }),
     // Headroom, so lines at the extremes clear the plot border; explicit user limits still win
     grace: '5%',
     ticks: { color: TICK_COLOR },
@@ -71,13 +76,17 @@ export function buildYScales(
   });
 
   if (!multipleYAxes || keys.length === 0) {
-    return { y: base() };
+    const saved = Array.from(savedExtents.values());
+    const union = saved.length
+      ? { min: Math.min(...saved.map(({ min }) => min)), max: Math.max(...saved.map(({ max }) => max)) }
+      : undefined;
+    return { y: base(union) };
   }
 
   const scales: Record<string, ScaleConfig> = {};
   keys.forEach((key, index) => {
     scales[yAxisIdFor(index, true)] = {
-      ...base(),
+      ...base(savedExtents.get(key)),
       position: index % 2 !== 0 ? 'right' : 'left', // Alternate sides for each y-axis
       // Only the first axis draws grid lines; stacked grids from every axis are unreadable
       grid: { color: GRID_COLOR, drawOnChartArea: index === 0 },
