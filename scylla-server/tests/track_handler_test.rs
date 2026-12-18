@@ -204,6 +204,8 @@ fn each_lap_is_measured_along_its_fixes_with_the_hottest_pack_temperature_read_i
             .collect::<Vec<_>>(),
         [Some(33.0), Some(35.0)]
     );
+    // at 0, 10 and 20 m along: the lap starts at 1 s, after the reading at 0 s, and reaches 10 m just before 2 s
+    assert_eq!(laps[0].profile.pack_temp_c, [None, None, Some(31.0)]);
 }
 
 #[test]
@@ -215,6 +217,7 @@ fn a_lap_without_pack_temperature_readings_has_no_max() {
 
     let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
     assert_eq!(laps[0].max_pack_temp_c, None);
+    assert_eq!(laps[0].profile.pack_temp_c, [None; 3]);
 }
 
 /// The state of charge at the end of each lap the run has on `track_id`
@@ -543,12 +546,12 @@ fn a_small_shift_that_lasts_drops_only_the_fix_it_shows_in() {
 }
 
 #[test]
-fn a_jump_longer_than_a_dropout_ends_the_laps_delta_best_and_adds_nothing_to_its_distance() {
+fn a_jump_longer_than_a_dropout_leaves_the_lap_untimed_and_adds_nothing_to_its_distance() {
     let driven = live_after(&[fix(11)]);
     // off the course from 6.5 s, and taken as the car's place once that's 2 s past its last one
     let jumped = live_after(&[off_course(6500.0), off_course(8100.0), fix(9), fix(11)]);
 
-    assert_eq!(jumped.delta_best_ms, None);
+    assert!(jumped.untimed);
     assert_near(jumped.distance_m, driven.distance_m);
 }
 
@@ -576,6 +579,7 @@ fn the_live_lap_is_timed_against_the_best_lap_at_the_same_distance() {
     assert_ms(live_after(&[]).delta_best_ms, 0.0);
     // still there a second later, so a second behind
     assert_ms(live_after(&[fix(7)]).delta_best_ms, 1000.0);
+    assert!(!live_after(&[fix(7)]).untimed);
 }
 
 #[test]
@@ -589,7 +593,7 @@ fn there_is_no_delta_best_in_the_first_lap() {
 
 #[test]
 fn past_the_best_laps_distance_the_live_lap_is_timed_against_its_whole_time() {
-    // 3 s in and past the 2 s best lap's 2 half steps
+    // 3 s in and past the 2 s best lap's 2 half steps, as Compare compares it whole
     assert_ms(
         live_after(&[east_of_line(3.0 * half_step_m(), 8000.0)]).delta_best_ms,
         1000.0,
@@ -597,10 +601,11 @@ fn past_the_best_laps_distance_the_live_lap_is_timed_against_its_whole_time() {
 }
 
 #[test]
-fn the_live_lap_has_no_delta_best_once_the_gps_drops_out_in_it() {
+fn the_live_lap_is_untimed_with_no_delta_best_once_the_gps_drops_out_in_it() {
     // 3 s without a fix and just over 10 m on, still short of the best lap's distance
     let live = live_after(&[east_of_line(half_step_m() + 10.05, 9000.0)]);
 
+    assert!(live.untimed);
     assert_eq!(live.delta_best_ms, None);
 }
 
