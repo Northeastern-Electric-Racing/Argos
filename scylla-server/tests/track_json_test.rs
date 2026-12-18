@@ -47,6 +47,8 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                     profile: LapProfile {
                         step_m: 10.0,
                         elapsed_ms: vec![0, 900],
+                        energy_wh: vec![Some(0.0), None],
+                        pack_temp_c: vec![Some(35.5), None],
                     },
                     soc_end_pct: Some(59.5),
                 },
@@ -58,6 +60,8 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                     profile: LapProfile {
                         step_m: 10.0,
                         elapsed_ms: vec![0],
+                        energy_wh: vec![None],
+                        pack_temp_c: vec![None],
                     },
                     soc_end_pct: None,
                 },
@@ -72,6 +76,7 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                 distance_m: 120.25,
                 delta_best_ms: Some(-180.5),
                 max_pack_temp_c: Some(35.5),
+                untimed: false,
             },
         )]),
     };
@@ -93,17 +98,23 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
                     "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5,
+                    "profile": {
+                        "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null]
+                    },
                     "socEndPct": 59.5
                 },
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
                     "energyWh": null, "distanceM": 0.0, "maxPackTempC": null,
+                    "profile": {
+                        "stepM": 10.0, "elapsedMs": [0], "energyWh": [null], "packTempC": [null]
+                    },
                     "socEndPct": null
                 }
             ] },
             "live": { "7": {
                 "startMs": 1_712_345_751_005.5, "lastFixMs": 1_712_345_760_000.0, "energyWh": -2.5,
-                "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5
+                "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5, "untimed": false
             } }
         })
     );
