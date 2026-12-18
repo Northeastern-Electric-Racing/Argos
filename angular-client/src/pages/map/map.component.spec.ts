@@ -13,7 +13,7 @@ import MapComponent from './map.component';
 import { OPTIONAL_COLUMNS } from './laps-columns';
 import { MapPageService } from './map-page.service';
 import { loadView, saveView } from './saved-view';
-import { failed, json, laps, liveFix, liveLap, pending, placed, settle, showing, track } from './map.testing';
+import { failed, json, lap, laps, liveFix, liveLap, pending, placed, settle, showing, tick, track } from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 
@@ -319,11 +319,12 @@ describe('MapComponent live trace and laps', () => {
       runId: 1,
       laps: { 7: [{ startMs: 0, endMs: 72500, durationMs: 72500 }] }
     } as unknown as RunLaps);
+    page.toggleTick(0);
     fixture.detectChanges();
 
     const rows = [...fixture.nativeElement.querySelectorAll('map-laps-table tbody tr')] as HTMLTableRowElement[];
     const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
-    expect(cells).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—']]);
+    expect(cells).toEqual([['', '1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—']]);
     expect(page.live()).toBeNull();
   });
 
@@ -762,14 +763,30 @@ describe('MapComponent map', () => {
     expect(fitBounds).not.toHaveBeenCalled();
   });
 
-  it('comes back with the sort it was left with', () => {
-    const { fixture, page } = selected([placed]);
+  it('comes back with the ticks and the sort it was left with, on the same run and track', () => {
+    const runLaps = [lap(0, 40_000), lap(40_000, 79_000), lap(79_000, 120_000)];
+    const reopen = () => {
+      const fixture = TestBed.createComponent(MapComponent);
+      return { fixture, page: fixture.debugElement.injector.get(MapPageService) };
+    };
+    const { storage, fixture, page } = selected([placed]);
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: runLaps }, live: {} });
+    page.toggleTick(0);
+    page.toggleTick(79_000);
     page.lapSort.set({ column: 'time', direction: 'ascending' });
     fixture.detectChanges();
     fixture.destroy();
-    const back = TestBed.createComponent(MapComponent).debugElement.injector.get(MapPageService);
+    const back = reopen();
 
-    expect(back.lapSort()).toEqual({ column: 'time', direction: 'ascending' });
+    expect(back.page.ticked()).toEqual([0, 79_000]);
+    expect(back.page.lapSort()).toEqual({ column: 'time', direction: 'ascending' });
+
+    back.fixture.destroy();
+    storage.setCurrentRunId(2);
+    storage.setLiveLaps({ runId: 2, laps: { 7: runLaps }, live: {} });
+
+    expect(reopen().page.ticked()).toEqual([]);
   });
 
   it("leaves the map where it is as a track is selected once there's a trace", () => {
@@ -918,6 +935,41 @@ describe('MapComponent map', () => {
     expect(under(42.03)).toBe(42.03);
     expect(under(42.01)).toBe(42.01);
     expect(under(42)).toBeUndefined();
+  });
+
+  // Their lines run along each other, so the nearest of the two would change with every pixel, and the time with it
+  it("finds the newer lap's line under the cursor while comparing, though the older's is a hair nearer", async () => {
+    const west = (fixes: Fix[]) => fixes.map((at) => ({ ...at, lon: at.lon - 0.00001 }));
+    const stored = [fix(42, 0), fix(42.0003, 1000), ...west([fix(42.0003, 2000), fix(42, 3000)])];
+    const { storage, fixture, page } = selected([placed], (url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending
+    );
+    const map = { project: ({ lat, lon }: Coordinate) => ({ x: lon * 1e5, y: -lat * 1e5 }) } as unknown as MapLibreMap;
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [lap(0, 1000), lap(2000, 3000)] }, live: {} });
+    tick(page, [0, 2000]);
+    fixture.detectChanges();
+    await settle();
+
+    expect(page.cursorAt(map, { lat: 42.0001, lon: -84 }).fix?.timeMs).toBeCloseTo(2667, 0);
+  });
+
+  // The ticked lap's line often runs across the timing line: its readout would cover the track there
+  it("says where a timing line's end is dragged to, not the lap under it", async () => {
+    const stored = [fix(42.0004, 0), fix(42.0006, 1000)];
+    const { storage, fixture, map, page } = selected([placed], (url) =>
+      url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending
+    );
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [lap(0, 1000)] }, live: {} });
+    tick(page, [0]);
+    map.onMapLoaded(fakeMap());
+    fixture.detectChanges();
+    await settle();
+    const [end] = vi.mocked(Marker.prototype.addTo).mock.contexts as Marker[];
+    end.setLngLat([-84, 42.0005]).fire('drag');
+
+    expect(page.cursor()).toEqual({ point: { lat: 42.0005, lon: -84 }, fix: null });
   });
 
   it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {

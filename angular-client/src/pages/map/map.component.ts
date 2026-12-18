@@ -21,8 +21,8 @@ import TrackPanelComponent from './track-panel/track-panel.component';
 
 /**
  * The map page: the run's trace on the offline map, and a sidebar with two tabs, Track to set up the track's timing
- * lines and Laps to see its laps. The page's state is MapPageService's, which every part reads. What the map draws is
- * in layers/, one file per overlay; the right-click menu is a component over it.
+ * lines and Laps to see its laps and draw two of them. The page's state is MapPageService's, which every part reads.
+ * What the map draws is in layers/, one file per overlay; the right-click menu is a component over it.
  */
 @Component({
   selector: 'map',

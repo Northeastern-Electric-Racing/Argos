@@ -70,7 +70,7 @@ export const timingLinesOverlay: Overlay<'lines' | 'draft'> = {
         const point = markerPoint();
         const track = page.selectedTrack();
         const line = track?.[spec.field];
-        // No fix, as the trace's nearest isn't where the end goes
+        // No fix, as the lines' point nearest it isn't where the end goes, and its readout would cover the track there
         page.cursor.set({ point, fix: null });
         if (track && line) setOverlay(map, 'lines', linesGeoJson({ ...track, [spec.field]: { ...line, [end]: point } }));
       });

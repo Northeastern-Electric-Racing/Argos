@@ -2,10 +2,13 @@ import {
   draftLineGeoJson,
   fixAt,
   lastDriven,
+  pointOnLines,
   linePoints,
   linesGeoJson,
   pointGeoJson,
   toFix,
+  traceAt,
+  traceBetween,
   traceGeoJson
 } from './map.utils';
 import { DataValue } from './socket.utils';
@@ -241,5 +244,102 @@ describe('fixAt', () => {
 
   it('finds nothing without fixes', () => {
     expect(fixAt([], { lat, lon }, toScreen)).toBeNull();
+  });
+});
+
+describe('pointOnLines', () => {
+  // One screen pixel per metre, y down, as for fixAt
+  const toScreen = (point: Coordinate) => ({
+    x: (point.lon - lon) / metresOfLongitude,
+    y: -(point.lat - lat) / metresOfLatitude
+  });
+  const at = (east: number, north = 0) => ({ lat: lat + north * metresOfLatitude, lon: lon + east * metresOfLongitude });
+
+  it('finds the point on a line nearest the cursor, between two fixes, its time as far between theirs', () => {
+    expect(pointOnLines([fixes], at(4, 6), toScreen)).toEqual({
+      lat: expect.closeTo(lat, 9),
+      lon: expect.closeTo(at(4).lon, 9),
+      timeMs: expect.closeTo(1040, 6)
+    });
+  });
+
+  it('finds the nearer of two lines', () => {
+    const north = fixes.map((fix) => ({ ...fix, ...at(fix === fixes[0] ? 0 : 10, 8), timeMs: fix.timeMs + 5000 }));
+
+    expect(pointOnLines([fixes, north], at(5, 5), toScreen)?.timeMs).toBeCloseTo(6050);
+  });
+
+  it('finds nothing more than 10 px from the line', () => {
+    expect(pointOnLines([fixes], at(5, 11), toScreen)).toBeNull();
+  });
+
+  it('finds nothing across missing GPS, as no line is drawn there', () => {
+    const gap = [...fixes, { ...at(40), timeMs: 5100 }];
+
+    expect(pointOnLines([gap], at(25, 3), toScreen)).toBeNull();
+  });
+});
+
+describe('traceAt', () => {
+  const trace = [
+    { lat: 42, lon: -84, timeMs: 1000 },
+    { lat: 42.002, lon: -84.004, timeMs: 3000 },
+    { lat: 42.003, lon: -84.004, timeMs: 4000 }
+  ];
+
+  it('places a time between two fixes on the straight line between them, as far along as the time is', () => {
+    const at = traceAt(trace, 1500);
+
+    expect(at?.lat).toBeCloseTo(42.0005, 9);
+    expect(at?.lon).toBeCloseTo(-84.001, 9);
+  });
+
+  it("places a fix's own time on the fix", () => {
+    expect(traceAt(trace, 3000)).toEqual({ lat: 42.002, lon: -84.004, gps: true });
+    expect(traceAt(trace, 1000)).toEqual({ lat: 42, lon: -84, gps: true });
+  });
+
+  // A straight line across a dropout could put the car off the track, as across the infield
+  it('places a time inside missing GPS where the car was last seen, and says so', () => {
+    const dropout = [...trace, { lat: 42.01, lon: -84.01, timeMs: 14000 }, { lat: 42.011, lon: -84.01, timeMs: 15000 }];
+
+    expect(traceAt(dropout, 10000)).toEqual({ lat: 42.003, lon: -84.004, gps: false });
+  });
+
+  it('places a time after the newest fix there too', () => {
+    expect(traceAt(trace, 4001)).toEqual({ lat: 42.003, lon: -84.004, gps: false });
+  });
+
+  it('places nothing before the first fix, nor without fixes', () => {
+    expect(traceAt(trace, 999)).toBeNull();
+    expect(traceAt([], 1000)).toBeNull();
+  });
+});
+
+describe('traceBetween', () => {
+  // Whole degrees, so the ends come out exact
+  const trace = [
+    { lat: 40, lon: -84, timeMs: 1000 },
+    { lat: 42, lon: -84, timeMs: 3000 },
+    { lat: 43, lon: -84, timeMs: 4000 },
+    { lat: 50, lon: -84, timeMs: 14000 },
+    { lat: 51, lon: -84, timeMs: 15000 }
+  ];
+
+  it('cuts the trace between two times, its ends where the car was then, as a lap runs between two crossings', () => {
+    expect(traceBetween(trace, 2000, 3500)).toEqual([
+      { lat: 41, lon: -84, timeMs: 2000 },
+      trace[1],
+      { lat: 42.5, lon: -84, timeMs: 3500 }
+    ]);
+  });
+
+  it('leaves out an end inside missing GPS, as the trace draws no line there', () => {
+    expect(traceBetween(trace, 3500, 6000)).toEqual([{ lat: 42.5, lon: -84, timeMs: 3500 }, trace[2]]);
+    expect(traceBetween(trace, 13_500, Infinity)).toEqual([trace[3], trace[4]]);
+  });
+
+  it('runs to the newest fix for the lap being driven', () => {
+    expect(traceBetween(trace, 14500, Infinity)).toEqual([{ lat: 50.5, lon: -84, timeMs: 14500 }, trace[4]]);
   });
 });
