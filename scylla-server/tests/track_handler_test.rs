@@ -4,12 +4,14 @@ use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use engineioxide::Packet;
 use scylla_server::{
     ArgosPoolHandle, ClientData, PoolHandle,
+    braking::BRAKE_PRESSURE_TOPIC,
     lap_energy::{DC_CURRENT_TOPIC, INPUT_VOLTAGE_TOPIC},
     lap_timing::{
         GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
     },
     track_handler::{
-        LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, TracksChanged, track_handler,
+        LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, SPEED_TOPIC, TracksChanged,
+        track_handler,
     },
     transformers::track_transformer::PublicTrack,
 };
@@ -147,6 +149,69 @@ fn each_lap_has_the_energy_used_between_its_crossings_once_the_readings_cover_it
         laps_on(&live_run, 7)[1],
         metered_lap(3000.0, 5000.0, Some(16.0))
     );
+}
+
+/// Where the car was braking `time_ms` into the run, three quarters of the way from a fix west of the line to the next,
+/// east of it: 1.5 s after the fix at 0 s, or at 4 s
+fn braking_point(time_ms: f64) -> GpsFix {
+    GpsFix {
+        point: GeoPoint {
+            lat: 42.0,
+            lon: LINE_LON + STEP / 2.0,
+        },
+        time_ms,
+    }
+}
+
+/// The braking points of the run's laps on `track_id`, lap by lap
+fn braking_on(live_run: &LiveRun, track_id: i32) -> Vec<Vec<GpsFix>> {
+    live_run.run_laps(0.0).laps[&track_id]
+        .iter()
+        .map(|metered| metered.braking_points.clone())
+        .collect()
+}
+
+/// The front brake pressure readings of `run_id` as (ms, psi): braking 1.5 s and 5.5 s in, letting off in between
+fn brake_at_1_5_and_5_5_s(live_run: &mut LiveRun, run_id: i32) {
+    for (time_ms, psi) in [
+        (1400.0, 0.0),
+        (1500.0, 400.0),
+        (2000.0, 0.0),
+        (5400.0, 0.0),
+        (5500.0, 400.0),
+    ] {
+        live_run.push_brake(run_id, time_ms, psi);
+    }
+}
+
+#[test]
+fn each_lap_has_the_braking_points_in_it_and_the_live_lap_those_so_far() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+
+    brake_at_1_5_and_5_5_s(&mut live_run, 3);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    assert_eq!(
+        braking_on(&live_run, 7),
+        [vec![braking_point(1500.0)], vec![]]
+    );
+    assert_eq!(
+        live_run.run_laps(6000.0).live[&7].braking_points,
+        [braking_point(5500.0)]
+    );
+}
+
+#[test]
+fn setting_the_tracks_places_the_braking_so_far_in_the_laps_they_time() {
+    let mut live_run = LiveRun::default();
+    brake_at_1_5_and_5_5_s(&mut live_run, 3);
+    push_seconds(&mut live_run, 3, &[0, 2, 4]);
+
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+
+    assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
+    assert_eq!(braking_on(&live_run, 7), [vec![braking_point(1500.0)]]);
 }
 
 #[test]
@@ -316,6 +381,32 @@ fn the_lap_being_driven_is_measured_so_far() {
 }
 
 #[test]
+fn each_lap_and_the_lap_being_driven_have_their_speed_in_km_h_and_power_along_them() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    for (time_ms, mph) in [
+        (900.0, 10.0),
+        (1900.0, 20.0),
+        (2900.0, 30.0),
+        (4950.0, 40.0),
+        (5950.0, 50.0),
+    ] {
+        live_run.push_speed(3, time_ms, mph);
+    }
+    push_power(&mut live_run, 3, 0, 6000);
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    // the first lap reaches 0 and 10 m along a tenth of the way from one reading to the next, and 20 m in a gap; the lap
+    // being driven reaches 0 m between two and 10 m just after the newest
+    let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
+    assert_eq!(laps[0].profile.speed_kmh, [Some(18), Some(34), None]);
+    let live = &live_run.run_laps(6000.0).live[&7];
+    assert_eq!(live.profile.speed_kmh, [Some(65), Some(80)]);
+    assert_eq!(live.profile.hv_power_kw, [Some(29); 2]);
+}
+
+#[test]
 fn a_new_run_starts_its_laps_and_every_reading_over() {
     let [mut live_run, mut fresh] = [(); 2].map(|()| {
         let mut live_run = LiveRun::default();
@@ -323,8 +414,10 @@ fn a_new_run_starts_its_laps_and_every_reading_over() {
         live_run
     });
     push_power(&mut live_run, 3, 0, 4000);
+    brake_at_1_5_and_5_5_s(&mut live_run, 3);
     live_run.push_pack_temp(3, 2000.0, 50.0);
     live_run.push_soc(3, 2000.0, 0.6);
+    live_run.push_speed(3, 900.0, 10.0);
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     // no lap yet, then one with the same times as run 3's first
@@ -769,8 +862,14 @@ async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
         [(INPUT_VOLTAGE_TOPIC, VOLTS), (DC_CURRENT_TOPIC, AMPS)]
             .map(|(topic, value)| client_data(topic, vec![value as f32], time_ms))
     });
-    let others = [(PACK_TEMP_TOPIC, 36.5, 1500), (SOC_TOPIC, 0.625, 1500)]
-        .map(|(topic, value, time_ms)| client_data(topic, vec![value], time_ms));
+    let others = [
+        (PACK_TEMP_TOPIC, 36.5, 1500),
+        (SOC_TOPIC, 0.625, 1500),
+        (SPEED_TOPIC, 10.0, 900),
+        (BRAKE_PRESSURE_TOPIC, 0.0, 1400),
+        (BRAKE_PRESSURE_TOPIC, 400.0, 1500),
+    ]
+    .map(|(topic, value, time_ms)| client_data(topic, vec![value], time_ms));
     let data = power.chain(others).chain([0, 2, 4].map(gps_data));
 
     let live_run = live_run_after(ArgosPoolHandle::default(), data).await;
@@ -782,6 +881,8 @@ async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
     assert_eq!(laps[0].energy_wh, Some(16.0));
     assert_eq!(laps[0].max_pack_temp_c, Some(36.5));
     assert_eq!(laps[0].soc_end_pct, Some(62.5));
+    assert_eq!(laps[0].profile.speed_kmh[0], Some(16));
+    assert_eq!(laps[0].braking_points, [braking_point(1500.0)]);
 }
 
 #[tokio::test]

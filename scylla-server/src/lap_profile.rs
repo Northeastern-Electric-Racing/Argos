@@ -1,6 +1,7 @@
-//! How far along a lap the car had come, and the lap's profile: its time, energy and pack temperature every
-//! [`PROFILE_STEP_M`] along it. The same point on two laps is the same distance from the start line, so the map page's
-//! Compare reads a past lap at the live lap's distance from its profile. It's worked out here, beside lap timing,
+//! How far along a lap the car had come, and the lap's profile: its time, energy, pack temperature, speed and HV power
+//! every [`PROFILE_STEP_M`] along it. The same point on two laps is the same distance from the start line, so the map
+//! page's Compare reads a past lap at the live lap's distance from its profile; Color by colors a lap's line by its
+//! speed or HV power, and the hover readout reads all three at a point. It's worked out here, beside lap timing,
 //! because only scylla has every GPS fix and the motor controller's readings at their full rate.
 
 use serde::Serialize;
@@ -16,6 +17,10 @@ use crate::{
 pub const PROFILE_STEP_M: f64 = 10.0;
 /// The BMS sends its average temperature about every second, so one older than this at a point is out of date
 const PACK_TEMP_MAX_AGE_MS: f64 = 5_000.0;
+/// The VCU sends the car's speed about 4 times a second, so readings further apart than this have a gap between them
+const SPEED_MAX_GAP_MS: f64 = 1_000.0;
+/// Slower than this is standing still: it would read as 0 km/h
+const STOPPED_KMH: f64 = 0.5;
 /// A fix adds to the distance only once the car is this far from the last fix counted. A stopped car's GPS wanders up
 /// to ±1.5 m east and north, so two of its fixes are at most 4.2 m apart: with any less, a car waiting in the pits
 /// would gain meters every few fixes
@@ -35,6 +40,13 @@ pub struct LapProfile {
     /// The newest pack temperature read in the lap up to there, if a recent one
     #[serde(rename = "packTempC")]
     pub pack_temp_c: Vec<Option<f64>>,
+    /// The speed there, between the readings either side of it, or 0 if the car stopped nearer there than any other
+    /// sample: a stop is one point along the lap, which samples every `step_m` would miss
+    #[serde(rename = "speedKmh")]
+    pub speed_kmh: Vec<Option<i32>>,
+    /// The power the motor controller drew there, negative under regen; none in a gap in its readings
+    #[serde(rename = "hvPowerKw")]
+    pub hv_power_kw: Vec<Option<i32>>,
 }
 
 impl LapProfile {
@@ -112,8 +124,13 @@ impl LapPath {
 
     /// The lap sampled every [`PROFILE_STEP_M`], from its start to as far as it went
     #[must_use]
-    pub fn profile(&self, energy: &EnergyMeter, pack_temp: &Readings) -> LapProfile {
-        let start_ms = self.marks[0].0;
+    pub fn profile(
+        &self,
+        energy: &EnergyMeter,
+        pack_temp: &Readings,
+        speed: &Readings,
+    ) -> LapProfile {
+        let (start_ms, end_ms) = (self.marks[0].0, self.marks[self.marks.len() - 1].0);
         let times_ms: Vec<f64> = (0..)
             .map_while(|step| self.time_at(f64::from(step) * PROFILE_STEP_M))
             .collect();
@@ -125,6 +142,23 @@ impl LapPath {
                 .iter()
                 .map(|&time_ms| at(time_ms).map(|value| (value * scale).round() / scale))
                 .collect()
+        };
+        // In whole units, as the hover readout shows them, and as integers, as serde writes a whole f64 with its ".0"
+        let whole = |at: &dyn Fn(usize, f64) -> Option<f64>| -> Vec<Option<i32>> {
+            (0..)
+                .zip(&times_ms)
+                .map(|(step, &time_ms)| at(step, time_ms).map(|value| value.round() as i32))
+                .collect()
+        };
+        let stopped_near = |step: usize| {
+            let along_m = step as f64 * PROFILE_STEP_M;
+            let from_ms = self.time_at(along_m - PROFILE_STEP_M / 2.0);
+            let to_ms = self.time_at(along_m + PROFILE_STEP_M / 2.0);
+            speed.fell_below(
+                STOPPED_KMH,
+                from_ms.unwrap_or(start_ms),
+                to_ms.unwrap_or(end_ms),
+            )
         };
         LapProfile {
             step_m: PROFILE_STEP_M,
@@ -139,6 +173,16 @@ impl LapPath {
                 },
                 1,
             ),
+            // A reading from just before the start crossing counts, as it still tells how fast the car crossed the
+            // line. The pack temperature's doesn't, as Compare takes the hottest of the lap's
+            speed_kmh: whole(&|step, time_ms| {
+                if stopped_near(step) {
+                    Some(0.0)
+                } else {
+                    speed.at(time_ms, SPEED_MAX_GAP_MS)
+                }
+            }),
+            hv_power_kw: whole(&|_, time_ms| energy.kw_at(time_ms)),
         }
     }
 

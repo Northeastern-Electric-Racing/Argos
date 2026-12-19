@@ -51,7 +51,11 @@ fn assert_near_options(actual: &[Option<f64>], expected: &[Option<f64>]) {
 }
 
 fn profile(path: &LapPath) -> LapProfile {
-    path.profile(&EnergyMeter::default(), &Readings::default())
+    path.profile(
+        &EnergyMeter::default(),
+        &Readings::default(),
+        &Readings::default(),
+    )
 }
 
 #[test]
@@ -115,7 +119,9 @@ fn the_profiles_energy_takes_regen_back_and_is_null_from_a_gap_on() {
     let path = LapPath::new(&drive(0.0, 60.0, 0.0), 0.0, 5000.0);
 
     assert_near_options(
-        &path.profile(&energy, &Readings::default()).energy_wh,
+        &path
+            .profile(&energy, &Readings::default(), &Readings::default())
+            .energy_wh,
         &[Some(0.0), Some(1.0), Some(2.0), Some(1.1), None, None],
     );
 }
@@ -128,7 +134,7 @@ fn the_profiles_pack_temperature_is_the_newest_reading_there_and_null_without_a_
     let path = LapPath::new(&drive(0.0, 95.0, 0.0), 0.0, 9500.0);
 
     assert_eq!(
-        path.profile(&EnergyMeter::default(), &pack_temp)
+        path.profile(&EnergyMeter::default(), &pack_temp, &Readings::default())
             .pack_temp_c,
         [
             Some(30.0),
@@ -173,7 +179,7 @@ fn the_profiles_pack_temperature_is_only_ever_one_read_in_the_lap() {
     let path = LapPath::new(&drive(0.0, 40.0, 0.0), 0.0, 4000.0);
 
     assert_eq!(
-        path.profile(&EnergyMeter::default(), &pack_temp)
+        path.profile(&EnergyMeter::default(), &pack_temp, &Readings::default())
             .pack_temp_c,
         [None, None, Some(31.0), Some(31.0), Some(31.0)]
     );
@@ -181,7 +187,7 @@ fn the_profiles_pack_temperature_is_only_ever_one_read_in_the_lap() {
 
 #[test]
 fn the_profile_is_rounded_to_the_digits_the_map_needs() {
-    // 1 Wh a second from a start 0.3 ms after a fix, and the pack temperature an f32, as the car sends it
+    // 1 Wh a second from a start 0.3 ms after a fix, and the pack temperature and speed f32s, as the car sends them
     let mut energy = EnergyMeter::default();
     for time_ms in (0..=3000).step_by(100) {
         energy.push_voltage(f64::from(time_ms), 360.0);
@@ -189,15 +195,93 @@ fn the_profile_is_rounded_to_the_digits_the_map_needs() {
     }
     let mut pack_temp = Readings::default();
     pack_temp.push(0.3, f64::from(31.3_f32));
+    let mut speed = Readings::default();
+    for time_ms in [0.3, 900.0, 1900.0] {
+        speed.push(time_ms, f64::from(36.1_f32) * 1.609_344);
+    }
     let path = LapPath::new(&drive(0.0, 30.0, 0.0), 0.3, 3000.0);
 
     assert_eq!(
-        path.profile(&energy, &pack_temp),
+        path.profile(&energy, &pack_temp, &speed),
         LapProfile {
             step_m: 10.0,
             elapsed_ms: vec![0, 1000, 2000],
             energy_wh: vec![Some(0.0), Some(1.0), Some(2.0)],
             pack_temp_c: vec![Some(31.3); 3],
+            speed_kmh: vec![Some(58); 3],
+            hv_power_kw: vec![Some(4); 3],
         }
+    );
+}
+
+#[test]
+fn the_profiles_speed_is_between_the_readings_either_side_and_null_in_a_gap() {
+    // read every 500 ms until 2 s, from before the lap's start, then not for over a second
+    let mut speed = Readings::default();
+    for (time_ms, kmh) in [
+        (-100.0, 30.0),
+        (400.0, 35.0),
+        (900.0, 36.0),
+        (1400.0, 38.0),
+        (1900.0, 40.0),
+    ] {
+        speed.push(time_ms, kmh);
+    }
+    speed.push(3600.0, 41.0);
+    let path = LapPath::new(&drive(0.0, 40.0, 0.0), 0.0, 4000.0);
+
+    assert_eq!(
+        path.profile(&EnergyMeter::default(), &Readings::default(), &speed)
+            .speed_kmh,
+        // at 0, 1, 2, 3 and 4 s
+        [Some(31), Some(36), None, None, Some(41)]
+    );
+}
+
+#[test]
+fn a_stop_between_two_samples_reads_0_at_the_nearer_one_only() {
+    // 36 km/h to 23 m, five seconds stood there, then on; the speed read every 250 ms
+    let mut fixes = drive(0.0, 23.0, 0.0);
+    fixes.extend(drive(23.0, 60.0, 7300.0));
+    let mut speed = Readings::default();
+    for time_ms in (0..=11_000).step_by(250).map(f64::from) {
+        let stopped = (2300.0..=7300.0).contains(&time_ms);
+        speed.push(time_ms, if stopped { 0.0 } else { 36.0 });
+    }
+    let speeds = |to_ms: f64| {
+        LapPath::new(&fixes, 0.0, to_ms)
+            .profile(&EnergyMeter::default(), &Readings::default(), &speed)
+            .speed_kmh
+    };
+
+    assert_eq!(speeds(11_000.0), [36, 36, 0, 36, 36, 36].map(Some));
+    // the lap being driven, while it stands there
+    assert_eq!(speeds(5000.0), [36, 36, 0].map(Some));
+}
+
+#[test]
+fn the_profiles_hv_power_is_the_motor_controllers_newest_less_regen_and_null_in_a_gap() {
+    // 36 kW until 2 s, regen from 2.1 s, then no readings from 3.4 to 4.1 s
+    let mut energy = EnergyMeter::default();
+    for (from_ms, to_ms, amps) in [(0, 2000, 100.0), (2100, 3400, -100.0), (4100, 6000, 100.0)] {
+        for time_ms in (from_ms..=to_ms).step_by(100) {
+            energy.push_voltage(f64::from(time_ms), 360.0);
+            energy.push_current(f64::from(time_ms), amps);
+        }
+    }
+    let path = LapPath::new(&drive(0.0, 60.0, 0.0), 0.0, 6000.0);
+
+    assert_eq!(
+        path.profile(&energy, &Readings::default(), &Readings::default())
+            .hv_power_kw,
+        [
+            Some(36),
+            Some(36),
+            Some(36),
+            Some(-36),
+            None,
+            Some(36),
+            Some(36)
+        ]
     );
 }

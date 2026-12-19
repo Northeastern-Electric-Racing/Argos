@@ -54,6 +54,22 @@ fn a_gap_in_the_readings_leaves_the_energy_across_it_unknown() {
 }
 
 #[test]
+fn the_power_is_the_newest_readings_and_unknown_inside_a_gap_as_the_energy_is() {
+    let mut meter = EnergyMeter::default();
+    metered(&mut meter, 0, 1000, AMPS);
+    metered(&mut meter, 2000, 3000, -AMPS);
+
+    assert_eq!(meter.kw_at(950.0), Some(3.6));
+    // within half a second of the reading before the gap, but in the gap
+    assert_eq!(meter.kw_at(1200.0), None);
+    assert_eq!(meter.kw_at(2000.0), Some(-3.6));
+    // past the newest reading, which may still be arriving, until it's a gap old
+    assert_eq!(meter.kw_at(3400.0), Some(-3.6));
+    assert_eq!(meter.kw_at(3600.0), None);
+    assert_eq!(meter.kw_at(-100.0), None);
+}
+
+#[test]
 fn a_few_missed_readings_are_bridged() {
     let mut meter = EnergyMeter::default();
     metered(&mut meter, 0, 1000, AMPS);
@@ -108,6 +124,7 @@ fn readings_stamped_far_ahead_dont_stop_the_metering_after_them() {
     metered(&mut meter, 1100, 2000, AMPS);
 
     assert_wh(meter.energy_wh(0.0, 2000.0), 2.0);
+    assert_eq!(meter.kw_at(1500.0), Some(3.6));
     // a fix a moment newer than the newest reading before the ones stamped ahead
     assert_wh(meter.energy_so_far_wh(0.0, 2050.0), 2.0);
     assert_eq!(meter.energy_so_far_wh(0.0, 2600.0), None);
