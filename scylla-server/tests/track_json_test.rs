@@ -49,7 +49,16 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                         elapsed_ms: vec![0, 900],
                         energy_wh: vec![Some(0.0), None],
                         pack_temp_c: vec![Some(35.5), None],
+                        speed_kmh: vec![Some(58), None],
+                        hv_power_kw: vec![Some(-12), None],
                     },
+                    braking_points: vec![GpsFix {
+                        point: GeoPoint {
+                            lat: 42.2,
+                            lon: -84.3,
+                        },
+                        time_ms: 1_712_345_700_000.5,
+                    }],
                     soc_end_pct: Some(59.5),
                 },
                 MeteredLap {
@@ -62,7 +71,10 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                         elapsed_ms: vec![0],
                         energy_wh: vec![None],
                         pack_temp_c: vec![None],
+                        speed_kmh: vec![None],
+                        hv_power_kw: vec![None],
                     },
+                    braking_points: Vec::new(),
                     soc_end_pct: None,
                 },
             ],
@@ -77,6 +89,15 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                 delta_best_ms: Some(-180.5),
                 max_pack_temp_c: Some(35.5),
                 untimed: false,
+                braking_points: Vec::new(),
+                profile: LapProfile {
+                    step_m: 10.0,
+                    elapsed_ms: vec![0],
+                    energy_wh: vec![Some(0.0)],
+                    pack_temp_c: vec![Some(35.5)],
+                    speed_kmh: vec![Some(42)],
+                    hv_power_kw: vec![Some(20)],
+                },
             },
         )]),
     };
@@ -97,16 +118,24 @@ fn the_tracks_and_laps_messages_are_camel_case() {
             "laps": { "7": [
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5, "socEndPct": 59.5
+                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5,
+                    "brakingPoints": [{ "lat": 42.2, "lon": -84.3, "timeMs": 1_712_345_700_000.5 }],
+                    "socEndPct": 59.5
                 },
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null, "socEndPct": null
+                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null,
+                    "brakingPoints": [],
+                    "socEndPct": null
                 }
             ] },
             "live": { "7": {
                 "startMs": 1_712_345_751_005.5, "lastFixMs": 1_712_345_760_000.0, "energyWh": -2.5,
-                "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5, "untimed": false
+                "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5, "untimed": false, "brakingPoints": [],
+                "profile": {
+                    "stepM": 10.0, "elapsedMs": [0], "energyWh": [0.0], "packTempC": [35.5], "speedKmh": [42],
+                    "hvPowerKw": [20]
+                }
             } }
         })
     );
@@ -127,6 +156,8 @@ fn a_laps_detail_is_camel_case() {
             elapsed_ms: vec![0, 900],
             energy_wh: vec![Some(0.0), None],
             pack_temp_c: vec![Some(35.5), None],
+            speed_kmh: vec![Some(58), None],
+            hv_power_kw: vec![Some(-12), None],
         },
     };
 
@@ -135,7 +166,8 @@ fn a_laps_detail_is_camel_case() {
         json!({
             "path": [{ "lat": 42.1, "lon": -84.2, "timeMs": 1_712_345_678_901.25 }],
             "profile": {
-                "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null]
+                "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null],
+                "speedKmh": [58, null], "hvPowerKw": [-12, null]
             }
         })
     );

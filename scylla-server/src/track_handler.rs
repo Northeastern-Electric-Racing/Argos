@@ -13,6 +13,7 @@ use tracing::{debug, info, trace, warn};
 
 use crate::{
     ArgosPoolHandle, ClientData,
+    braking::{BRAKE_PRESSURE_TOPIC, BrakeOnsets},
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
     lap_profile::{LapPath, LapProfile},
@@ -39,6 +40,9 @@ pub const SOC_TOPIC: &str = "BMS/Pack/SoC";
 /// than an old one. The rate the firmware sends it at is unconfirmed; at one a second, this rides out a few lost
 /// readings
 const SOC_MAX_AGE_MS: f64 = 5_000.0;
+/// The car's speed, which the VCU sends in mph; the map shows km/h
+pub const SPEED_TOPIC: &str = "VCU/CarState/speed";
+const KMH_PER_MPH: f64 = 1.609_344;
 
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
@@ -51,7 +55,7 @@ const GPS_JITTER_M: f64 = 2.0;
 /// dropping it whole would cost seconds of fixes to spare a few meters
 const JUMP_M: f64 = 10.0;
 /// A fix this far ahead of the one before it has a bad clock, and kept, it would hold back every fix after it
-const MAX_TIME_JUMP_MS: f64 = 60_000.0;
+pub const MAX_TIME_JUMP_MS: f64 = 60_000.0;
 
 /// Wakes the track handler to reload the tracks after a route changes them
 #[derive(Clone, Default)]
@@ -79,6 +83,9 @@ pub struct MeteredLap {
     /// a ticked lap's [`LapDetail`]
     #[serde(skip)]
     pub profile: LapProfile,
+    /// Where the car was as each braking began, oldest first
+    #[serde(rename = "brakingPoints")]
+    pub braking_points: Vec<GpsFix>,
     /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
     /// browser only has the readings since it opened
     #[serde(rename = "socEndPct")]
@@ -90,7 +97,7 @@ pub struct MeteredLap {
 pub struct LapDetail {
     /// The lap's GPS fixes, with the one either side of it, as it starts and ends between two
     pub path: Vec<GpsFix>,
-    /// The lap at each distance along it, for Compare
+    /// The lap at each distance along it, for Compare, Color by and the hover readout
     pub profile: LapProfile,
 }
 
@@ -116,6 +123,11 @@ pub struct LiveLap {
     pub max_pack_temp_c: Option<f64>,
     /// The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess
     pub untimed: bool,
+    /// As a completed lap's, so far
+    #[serde(rename = "brakingPoints")]
+    pub braking_points: Vec<GpsFix>,
+    /// As a completed lap's, so far: Color by colors the live lap's line from it
+    pub profile: LapProfile,
 }
 
 /// The current run's laps on each track, as sent to the client
@@ -130,7 +142,8 @@ pub struct RunLaps {
 }
 
 /// The current run's GPS fixes and the laps they time on each track with a start line, with the readings each lap is
-/// measured by: the energy it used, its pack temperatures, and the state of charge it ended at
+/// measured by: the energy it used, its pack temperatures and speeds, where the driver braked, and the state of charge
+/// it ended at
 #[derive(Default)]
 pub struct LiveRun {
     run_id: i32,
@@ -140,6 +153,9 @@ pub struct LiveRun {
     in_jump: bool,
     energy: EnergyMeter,
     pack_temp: Readings,
+    /// The car's speed in km/h, for the lap profiles
+    speed: Readings,
+    braking: BrakeOnsets,
     soc: Readings,
     lines: Vec<(i32, TimingLine, Option<TimingLine>)>,
     timers: BTreeMap<i32, LapTimer>,
@@ -205,6 +221,18 @@ impl LiveRun {
         self.soc.push(time_ms, charge * 100.0);
     }
 
+    /// Takes a speed reading of `run_id` in mph, as the VCU sends it, starting over when a new run begins
+    pub fn push_speed(&mut self, run_id: i32, time_ms: f64, mph: f64) {
+        self.follow(run_id);
+        self.speed.push(time_ms, mph * KMH_PER_MPH);
+    }
+
+    /// Takes a front brake pressure reading of `run_id`, starting over when a new run begins
+    pub fn push_brake(&mut self, run_id: i32, time_ms: f64, psi: f64) {
+        self.follow(run_id);
+        self.braking.push(time_ms, psi);
+    }
+
     #[must_use]
     pub fn run_id(&self) -> i32 {
         self.run_id
@@ -245,8 +273,11 @@ impl LiveRun {
         let end = self.fixes.partition_point(|fix| fix.time_ms < end_ms);
         Some(LapDetail {
             path: self.fixes[first.saturating_sub(1)..self.fixes.len().min(end + 1)].to_vec(),
-            profile: LapPath::new(&self.fixes, start_ms, end_ms)
-                .profile(&self.energy, &self.pack_temp),
+            profile: LapPath::new(&self.fixes, start_ms, end_ms).profile(
+                &self.energy,
+                &self.pack_temp,
+                &self.speed,
+            ),
         })
     }
 
@@ -293,6 +324,8 @@ impl LiveRun {
             delta_best_ms: best_ms.map(|best_ms| last_fix_ms - start_ms - best_ms),
             max_pack_temp_c: self.pack_temp.max_in(start_ms, last_fix_ms),
             untimed,
+            braking_points: self.braking.points(&self.fixes, start_ms, last_fix_ms),
+            profile: path.profile(&self.energy, &self.pack_temp, &self.speed),
         })
     }
 
@@ -304,7 +337,8 @@ impl LiveRun {
             energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
             distance_m: path.distance_m(),
             max_pack_temp_c: self.pack_temp.max_in(lap.start_ms, lap.end_ms),
-            profile: path.profile(&self.energy, &self.pack_temp),
+            profile: path.profile(&self.energy, &self.pack_temp, &self.speed),
+            braking_points: self.braking.points(&self.fixes, lap.start_ms, lap.end_ms),
             soc_end_pct: self.soc.latest_in(lap.end_ms - SOC_MAX_AGE_MS, lap.end_ms),
         }
     }
@@ -350,6 +384,8 @@ fn push_reading(topic: &str) -> Option<PushReading> {
         DC_CURRENT_TOPIC => Some(LiveRun::push_current),
         INPUT_VOLTAGE_TOPIC => Some(LiveRun::push_voltage),
         PACK_TEMP_TOPIC => Some(LiveRun::push_pack_temp),
+        SPEED_TOPIC => Some(LiveRun::push_speed),
+        BRAKE_PRESSURE_TOPIC => Some(LiveRun::push_brake),
         SOC_TOPIC => Some(LiveRun::push_soc),
         _ => None,
     }
@@ -374,8 +410,8 @@ fn out_of_reach_m(from: GpsFix, to: GpsFix) -> f64 {
 }
 
 /// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor
-/// controller's readings, and sends the clients the tracks and the laps each second and whenever the tracks change (see
-/// [`send`])
+/// controller's readings, finds where the driver braked from the front brake pressure, and sends the clients the tracks
+/// and the laps each second and whenever the tracks change (see [`send`])
 pub async fn track_handler(
     cancel_token: CancellationToken,
     mut data_channel: broadcast::Receiver<ClientData>,
