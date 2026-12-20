@@ -102,6 +102,8 @@ export type LapDetail = {
   // Its GPS fixes, with the one either side, as a lap starts and ends between two
   path: Fix[];
   profile: LapProfile;
+  // Where the car was as each braking began, by the front brake pressure; oldest first.
+  brakingPoints: Fix[];
 };
 
 /** The lap being driven on a track: from its start crossing to the newest GPS fix */
@@ -118,6 +120,7 @@ export type LiveLap = {
   // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
   untimed: boolean;
   // So far, as a completed lap's
+  brakingPoints: Fix[];
   profile: LapProfile;
 };
 

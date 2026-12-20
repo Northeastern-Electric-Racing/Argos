@@ -78,13 +78,18 @@ export const gradientStops = (trace: Fix[], color: (fix: Fix) => string): (numbe
   return stops;
 };
 
-/** The point, if there is one, with the properties its layer's paint reads */
-export const pointGeoJson = (point: Coordinate | null, properties = {}) => ({
+/** The points, each with the properties their layer's paint reads */
+export const pointsGeoJson = (points: Coordinate[], properties = {}) => ({
   type: 'FeatureCollection' as const,
-  features: point
-    ? [{ type: 'Feature' as const, properties, geometry: { type: 'Point' as const, coordinates: toLngLat(point) } }]
-    : []
+  features: points.map((point) => ({
+    type: 'Feature' as const,
+    properties,
+    geometry: { type: 'Point' as const, coordinates: toLngLat(point) }
+  }))
 });
+
+/** The point, if there is one, with the properties its layer's paint reads */
+export const pointGeoJson = (point: Coordinate | null, properties = {}) => pointsGeoJson(point ? [point] : [], properties);
 
 export const linesGeoJson = (track: Track | null) => ({
   type: 'FeatureCollection' as const,

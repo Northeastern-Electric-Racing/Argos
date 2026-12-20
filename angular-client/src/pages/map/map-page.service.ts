@@ -83,6 +83,7 @@ const GPS_TICK_MS = 250;
 const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
 const NOT_SENT_COMPLETED = { socEndPct: null };
 const NOT_SENT_LIVE = {
+  brakingPoints: [],
   profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [], speedKmh: [], hvPowerKw: [] }
 };
 

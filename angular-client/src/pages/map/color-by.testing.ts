@@ -1,17 +1,14 @@
 import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
-import { LapDetail, LapProfile, LapRanges, LiveLap, TimedLap } from 'src/utils/types.utils';
+import { LapProfile, LapRanges, LiveLap } from 'src/utils/types.utils';
 import { vi } from 'vitest';
 import { ColorBy, MapPageService } from './map-page.service';
-import { fix, json, lap, lapDetail, liveLap, pending, placed, settle, tick } from './map.testing';
+import { DrivenLap, answerLaps, fix, json, lap, liveLap, placed, settle, tick } from './map.testing';
 
 /**
  * Fixtures for the specs of what Color by changes (its scale, the lines, the map key and its menu): laps on track 7
  * whose profiles have speeds and HV powers, and the map page with them ticked.
  */
-
-/** A completed lap with what scylla sends of it only once it's ticked */
-type DrivenLap = TimedLap & Partial<LapDetail>;
 
 /** A profile sampled each second, with these speeds and HV powers */
 export const profile = (speedKmh: (number | null)[], hvPowerKw = speedKmh): LapProfile => ({
@@ -55,12 +52,11 @@ export const setup = async ({
   liveLapNow?: LiveLap;
   loaded?: boolean;
 }) => {
-  const trace = seconds.map(fix);
-  vi.spyOn(window, 'fetch').mockImplementation((url) => {
-    if (String(url).endsWith('/trace/1')) return Promise.resolve(json(trace));
-    const lap = runLaps.find(({ startMs, endMs }) => String(url).endsWith(`/laps/1/${startMs}/${endMs}`));
-    return lap && loaded ? Promise.resolve(json({ ...lapDetail(trace), ...lap })) : pending;
-  });
+  const path = seconds.map(fix);
+  const answer = answerLaps(loaded ? runLaps.map((lap) => ({ path, ...lap })) : []);
+  vi.spyOn(window, 'fetch').mockImplementation((url) =>
+    String(url).endsWith('/trace/1') ? Promise.resolve(json(path)) : answer(String(url))
+  );
   TestBed.configureTestingModule({ providers: [MapPageService] });
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);

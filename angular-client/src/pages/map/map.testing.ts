@@ -39,12 +39,20 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   deltaBestMs: null,
   maxPackTempC: null,
   untimed: false,
+  brakingPoints: [],
   profile: startProfile
 });
 /** The car `second`s into the run, heading north the same way each second */
 export const fix = (second: number): Fix => ({ lat: 42 + second / 10_000, lon: -84, timeMs: second * 1000 });
 /** What scylla answers for a ticked lap along `path` */
-export const lapDetail = (path: Fix[] = []): LapDetail => ({ path, profile: startProfile });
+export const lapDetail = (path: Fix[] = []): LapDetail => ({ path, profile: startProfile, brakingPoints: [] });
+/** A completed lap with what scylla sends of it only once it's ticked */
+export type DrivenLap = TimedLap & Partial<LapDetail>;
+/** scylla's answers for run 1's `laps`, as the page asks for each once it's ticked; anything else it asks for never comes */
+export const answerLaps = (laps: DrivenLap[]) => (url: string) => {
+  const lap = laps.find(({ startMs, endMs }) => url.endsWith(`/laps/1/${startMs}/${endMs}`));
+  return lap ? Promise.resolve(json({ ...lapDetail(), ...lap })) : pending;
+};
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
   values: [String(lat), '-84'],

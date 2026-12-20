@@ -13,7 +13,21 @@ import MapComponent from './map.component';
 import { OPTIONAL_COLUMNS } from './laps-columns';
 import { MapPageService } from './map-page.service';
 import { loadView, saveView } from './saved-view';
-import { failed, json, lap, laps, liveFix, liveLap, pending, placed, settle, showing, tick, track } from './map.testing';
+import {
+  answerLaps,
+  failed,
+  json,
+  lap,
+  laps,
+  liveFix,
+  liveLap,
+  pending,
+  placed,
+  settle,
+  showing,
+  tick,
+  track
+} from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 
@@ -591,6 +605,29 @@ describe('MapComponent sidebar', () => {
 
     expect(document.activeElement).toBe(outside);
     outside.remove();
+  });
+
+  it("shows the map key with its braking point entry while the focus lap's braking points are drawn, and no key otherwise", async () => {
+    const braked = { ...laps[0], startMs: 72_500, endMs: 145_000, brakingPoints: [fix(42, 80_000)] };
+    const { page, storage, fixture } = await shown([placed], 7, answerLaps([laps[0], braked]));
+    const key = () => fixture.nativeElement.querySelector('map-canvas ~ map-key')?.textContent?.trim() || null;
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [laps[0], braked] }, live: {} });
+
+    expect(key()).toBeNull();
+
+    // a lap without braking points, as from a scylla without them or a car not sending the brake pressure
+    tick(page, [0]);
+    await fixture.whenStable();
+
+    expect(key()).toBeNull();
+
+    tick(page, [0, 72_500]);
+    await fixture.whenStable();
+    await settle();
+    await fixture.whenStable();
+
+    expect(key()).toBe('Braking point');
   });
 
   it('hides the map key while a line is placed, as the banner that says what to click goes there', async () => {
