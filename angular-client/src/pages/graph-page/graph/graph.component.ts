@@ -98,10 +98,13 @@ export default class CustomGraphComponent implements OnDestroy {
   /** Emits how long each redraw of the saved chart took. */
   savedChartDrawn = output<SavedChartDraw>();
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
+  /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
+  readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
-    onDraw: (draw) => this.savedChartDrawn.emit(draw)
+    onDraw: (draw) => this.savedChartDrawn.emit(draw),
+    onMisaligned: () => this.savedChartMisaligned.set(true)
   });
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */

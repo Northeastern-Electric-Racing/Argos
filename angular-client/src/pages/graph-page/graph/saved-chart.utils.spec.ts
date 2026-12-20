@@ -1,4 +1,12 @@
-import { sameView, seriesExtent, thinToColumns, visibleSlice } from './saved-chart.utils';
+import {
+  AlignedChart,
+  measureAlignment,
+  measurePlacement,
+  sameView,
+  seriesExtent,
+  thinToColumns,
+  visibleSlice
+} from './saved-chart.utils';
 
 const times = (...values: number[]) => Float64Array.from(values);
 
@@ -96,5 +104,71 @@ describe('sameView', () => {
     expect(sameView(base, [0, 0, 600, 300, 1, 1000, 1500, 'y', -5, 5])).toBe(false);
     expect(sameView(base, base.slice(0, -2))).toBe(false);
     expect(sameView(undefined, base)).toBe(false);
+  });
+});
+
+describe('measureAlignment', () => {
+  /** A linear scale over [min, max], drawn from pixel `from` to pixel `to`. */
+  const scale = (min: number, max: number, from: number, to: number) => ({
+    min,
+    max,
+    getPixelForValue: (value: number) => from + ((value - min) / (max - min)) * (to - from)
+  });
+  const chart = ({ left = 40, yMin = -10 } = {}): AlignedChart => ({
+    chartArea: { left, top: 10, right: 500, bottom: 250 },
+    scales: { x: scale(0, 1000, left, 500), y: scale(yMin, 10, 250, 10) }
+  });
+  const measures = (live: AlignedChart, saved: AlignedChart) => measureAlignment(live, saved).map(({ measure }) => measure);
+
+  it('finds nothing when both charts put the plot area and every axis end on the same pixels', () => {
+    expect(measureAlignment(chart(), chart())).toEqual([]);
+  });
+
+  it('allows up to half a pixel', () => {
+    expect(measureAlignment(chart(), chart({ left: 40.5 }))).toEqual([]);
+  });
+
+  it('reports a plot area off by more than half a pixel, with both values', () => {
+    expect(measureAlignment(chart(), chart({ left: 41 }))).toEqual([
+      { measure: 'chartArea.left', live: 40, saved: 41 },
+      { measure: 'x.getPixelForValue(min)', live: 40, saved: 41 }
+    ]);
+  });
+
+  it("reports an axis with another range, by where each chart draws the live axis's ends", () => {
+    // From -20 rather than -10: the saved chart draws -10 at 170 px, above the plot's bottom at 250 px
+    expect(measureAlignment(chart(), chart({ yMin: -20 }))).toEqual([
+      { measure: 'y.getPixelForValue(min)', live: 250, saved: expect.closeTo(170, 9) }
+    ]);
+  });
+
+  it('reports a scale that gives NaN pixels, as a broken one would', () => {
+    const saved = chart();
+    saved.scales['y'] = { min: -10, max: 10, getPixelForValue: () => NaN };
+
+    expect(measures(chart(), saved)).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
+  });
+
+  it('reports a saved axis the live chart lacks', () => {
+    const saved = chart();
+    saved.scales['y1'] = scale(0, 1, 250, 10);
+
+    expect(measures(chart(), saved)).toEqual(['scale y1 (missing from the live chart)']);
+  });
+});
+
+describe('measurePlacement', () => {
+  const box = ({ left = 0, width = 600 } = {}) => ({ left, top: 0, width, height: 300 });
+
+  it('finds nothing for canvases in the same box, to within half a pixel', () => {
+    expect(measurePlacement(box(), box({ left: 0.4 }))).toEqual([]);
+  });
+
+  it('reports a canvas offset on the page', () => {
+    expect(measurePlacement(box(), box({ left: 3 }))).toEqual([{ measure: 'canvas.left', live: 0, saved: 3 }]);
+  });
+
+  it('reports a canvas of another size', () => {
+    expect(measurePlacement(box(), box({ width: 500 }))).toEqual([{ measure: 'canvas.width', live: 600, saved: 500 }]);
   });
 });

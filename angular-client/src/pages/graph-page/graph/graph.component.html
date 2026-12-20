@@ -10,6 +10,12 @@
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
   </div>
+  @if (savedChartMisaligned() && savedGraph().length) {
+    <!-- The saved chart stays hidden rather than draw its lines in the wrong place (see createSavedChart) -->
+    <div role="alert" class="mb-1 flex-none rounded-md border border-danger bg-panel px-3 py-2 text-sm text-fg">
+      Saved graph couldn't line up with live data — please reload.
+    </div>
+  }
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
     @if (savedGraph().length) {

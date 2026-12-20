@@ -1,6 +1,6 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject } from 'rxjs';
-import { Chart } from 'chart.js';
+import { Chart, type Plugin } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
@@ -860,6 +860,153 @@ describe('CustomGraphComponent (Chart.js)', () => {
       fixture.destroy();
 
       expect(Chart.getChart(canvas)).toBeUndefined();
+    });
+
+    describe('alignment guard', () => {
+      const BANNER = "Saved graph couldn't line up with live data — please reload.";
+      const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
+      const isSaved = (chart: Chart) => chart.canvas.dataset['layer'] === 'saved';
+      const quietErrors = () => vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      /** How to put saved charts out of line, as a Chart.js bug might: all of them, or only the first one created. */
+      let fault: { kind: 'plotArea' | 'xMin'; onlyFirst: boolean } | undefined;
+      /** The saved charts created, in order: a second one is a rebuild. */
+      let created: Chart[];
+      /** The saved canvas's visibility as the rebuilt chart was created. */
+      let visibilityAtRebuild: string | undefined;
+      let errors: ReturnType<typeof quietErrors>;
+
+      const isBroken = (chart: Chart, kind: string) =>
+        fault?.kind === kind && isSaved(chart) && (!fault.onlyFirst || chart === created[0]);
+      const faults: Plugin = {
+        id: 'alignmentFaults',
+        afterInit(chart) {
+          if (!isSaved(chart)) return;
+          created.push(chart);
+          if (created.length === 2) visibilityAtRebuild = chart.canvas.style.visibility;
+        },
+        // A wrong scale min: the saved chart maps every x value 5 s off
+        afterDataLimits(chart, { scale }) {
+          if (isBroken(chart, 'xMin') && scale.id === 'x') scale.min -= 5_000;
+        },
+        // Wrong padding: the saved plot area starts 3 px right of the live one
+        afterLayout(chart) {
+          if (isBroken(chart, 'plotArea')) chart.chartArea.left += 3;
+        }
+      };
+
+      /** Lays the canvases out as a browser would, the saved one `offsetPx` to the right; counts reads of their boxes. */
+      function placeCanvases(offsetPx = 0) {
+        const reads = { count: 0 };
+        vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+          const { width, height } = CHART_SIZE;
+          if (this instanceof HTMLCanvasElement) {
+            reads.count++;
+            return new DOMRect(this.dataset['layer'] === 'saved' ? offsetPx : 0, 0, width, height);
+          }
+          return this.querySelector(':scope > canvas') !== null ? new DOMRect(0, 0, width, height) : new DOMRect();
+        });
+        return reads;
+      }
+
+      beforeEach(() => {
+        fault = undefined;
+        created = [];
+        visibilityAtRebuild = undefined;
+        errors = quietErrors();
+        Chart.register(faults);
+      });
+
+      afterEach(() => {
+        Chart.unregister(faults);
+        errors.mockRestore();
+      });
+
+      it('keeps a saved chart in line visible, without a rebuild, an error or the banner', async () => {
+        placeCanvases();
+        const { c } = await renderOverlay();
+
+        fixture.componentInstance.zoomBy(1.5);
+        c.resize(500, 250);
+        await settle();
+
+        expect(savedCanvas()!.style.visibility).toBe('');
+        expect(created.length).toBe(1);
+        expect(errors).not.toHaveBeenCalled();
+        expect(banner()).toBeNull();
+      });
+
+      it('hides a saved chart with wrong padding at once, logs why, and shows its rebuild that lines up', async () => {
+        fault = { kind: 'plotArea', onlyFirst: true };
+        await renderOverlay();
+        await settle();
+
+        expect(visibilityAtRebuild).toBe('hidden');
+        expect(created.length).toBe(2);
+        expect(Chart.getChart(savedCanvas()!)).toBe(created[1]);
+        expect(errors).toHaveBeenCalledTimes(1);
+        expect(errors.mock.calls[0][1]).toContainEqual(expect.objectContaining({ measure: 'chartArea.left' }));
+        expect(savedCanvas()!.style.visibility).toBe('');
+        expect(banner()).toBeNull();
+      });
+
+      it('hides a saved chart with a wrong x min for good, with the banner, when its rebuild fails too', async () => {
+        fault = { kind: 'xMin', onlyFirst: false };
+        await renderOverlay();
+        await settle();
+
+        expect(created.length).toBe(2);
+        expect(errors).toHaveBeenCalledTimes(2);
+        expect(errors.mock.calls[0][1]).toContainEqual(expect.objectContaining({ measure: 'x.getPixelForValue(min)' }));
+        expect(savedCanvas()!.style.visibility).toBe('hidden');
+        expect(Chart.getChart(savedCanvas()!)).toBeUndefined();
+        expect(banner()?.textContent?.trim()).toBe(BANNER);
+      });
+
+      it('does not retry after giving up, however the view changes', async () => {
+        fault = { kind: 'xMin', onlyFirst: false };
+        const { c } = await renderOverlay();
+
+        fixture.componentInstance.zoomBy(1.5);
+        fixture.componentInstance.panBy(10_000);
+        c.resize(500, 250);
+        await settle();
+
+        expect(created.length).toBe(2);
+        expect(errors).toHaveBeenCalledTimes(2);
+        expect(savedCanvas()!.style.visibility).toBe('hidden');
+        expect(banner()?.textContent?.trim()).toBe(BANNER);
+      });
+
+      it('finds a saved canvas offset on the page when the saved chart is created', async () => {
+        placeCanvases(3);
+        await renderOverlay();
+        await settle();
+
+        expect(created.length).toBe(2);
+        expect(errors).toHaveBeenCalledTimes(2);
+        expect(errors.mock.calls[0][1]).toContainEqual({ measure: 'canvas.left', live: 0, saved: 3 });
+        expect(savedCanvas()!.style.visibility).toBe('hidden');
+        expect(banner()?.textContent?.trim()).toBe(BANNER);
+      });
+
+      it('reads the canvas boxes only on creation and resize, not on live frames, zoom or pan', async () => {
+        const reads = placeCanvases();
+        const { c, voltage } = await renderOverlay();
+        const afterCreation = reads.count;
+
+        voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+        fixture.componentInstance.zoomBy(1.5);
+        fixture.componentInstance.panBy(10_000);
+
+        expect(afterCreation).toBeGreaterThan(0);
+        expect(reads.count).toBe(afterCreation);
+
+        c.resize(500, 250);
+
+        expect(reads.count).toBeGreaterThan(afterCreation);
+      });
     });
   });
 });

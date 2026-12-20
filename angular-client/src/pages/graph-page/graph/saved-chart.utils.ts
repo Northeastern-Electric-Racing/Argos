@@ -83,6 +83,55 @@ export function sameView(a: readonly unknown[] | undefined, b: readonly unknown[
   return a !== undefined && a.length === b.length && a.every((value, i) => value === b[i]);
 }
 
+/** How far apart (CSS px) the saved and live charts may draw the same thing before it counts as out of line. */
+export const ALIGNMENT_TOLERANCE_PX = 0.5;
+
+/** One number the two charts disagree on: what was measured, and its value in each. */
+export type Mismatch = { measure: string; live: number; saved: number };
+
+/** What alignment is read from, as a Chart.js chart has it (a plain object in tests). */
+export type AlignedChart = {
+  chartArea: { left: number; top: number; right: number; bottom: number };
+  scales: Record<string, { min: number; max: number; getPixelForValue(value: number): number }>;
+};
+
+/** A canvas's box on the page, as getBoundingClientRect() gives it. */
+export type Box = { left: number; top: number; width: number; height: number };
+
+/** No mismatch when the two values are within ALIGNMENT_TOLERANCE_PX. Written so that NaN (a broken scale) fails. */
+function compare(measure: string, live: number, saved: number): Mismatch[] {
+  return Math.abs(saved - live) <= ALIGNMENT_TOLERANCE_PX ? [] : [{ measure, live, saved }];
+}
+
+const SIDES = ['left', 'top', 'right', 'bottom'] as const;
+
+/**
+ * Where the saved chart is out of line with the live one, from numbers Chart.js already holds (no DOM layout read):
+ * the plot area's four sides, and, on each of the saved chart's axes, the pixel each chart puts the live axis's min
+ * and max at. About ten numbers; empty when every one is within ALIGNMENT_TOLERANCE_PX.
+ */
+export function measureAlignment(live: AlignedChart, saved: AlignedChart): Mismatch[] {
+  const mismatches = SIDES.flatMap((side) => compare(`chartArea.${side}`, live.chartArea[side], saved.chartArea[side]));
+  for (const [id, savedScale] of Object.entries(saved.scales)) {
+    const liveScale = live.scales[id];
+    if (!liveScale) {
+      mismatches.push({ measure: `scale ${id} (missing from the live chart)`, live: NaN, saved: NaN });
+      continue;
+    }
+    for (const end of ['min', 'max'] as const) {
+      const value = liveScale[end];
+      const measure = `${id}.getPixelForValue(${end})`;
+      mismatches.push(...compare(measure, liveScale.getPixelForValue(value), savedScale.getPixelForValue(value)));
+    }
+  }
+  return mismatches;
+}
+
+/** Where the saved canvas sits out of line with the live one on the page: their boxes' left, top, width and height. */
+export function measurePlacement(live: Box, saved: Box): Mismatch[] {
+  return (['left', 'top', 'width', 'height'] as const).flatMap((side) => compare(`canvas.${side}`, live[side], saved[side]));
+}
+
 /** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
 type SavedLine = { series: SavedSeries; axisId: string; color: string };
 
@@ -158,13 +207,22 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
  * hidden axes, the live x and y ranges as exact scale bounds, and the saved lines thinned to the plot's width. A live
  * frame that moves no scale leaves the saved chart alone. `fitY` fits the live y-axes to the saved lines in view too,
  * so the saved graph is never clipped and live points inside its range move no axis.
+ *
+ * After each redraw an alignment guard checks that the two charts really line up (see keepInLine). Out of line, the
+ * saved chart is hidden at once and rebuilt once; still out, it stays hidden for good and `onMisaligned` tells the
+ * page, rather than ever showing saved lines at the wrong times or values.
  */
 export function createSavedChart(source: {
   canvas: () => HTMLCanvasElement | undefined;
   series: () => readonly SavedSeries[];
   onDraw: (draw: SavedChartDraw) => void;
+  onMisaligned: (mismatches: Mismatch[]) => void;
 }) {
   let saved: Chart<'line', GraphData[]> | undefined;
+  /** At most one rebuild for the graph's lifetime, so a lasting fault can't make it retry forever. */
+  let rebuilt = false;
+  /** Set when the saved chart was still out of line after its rebuild: it isn't drawn again in this graph. */
+  let gaveUp = false;
   let drawnView: unknown[] | undefined;
   let extentBounds: Extent | undefined;
   const extents = new Map<string, Extent | undefined>();
@@ -236,8 +294,51 @@ export function createSavedChart(source: {
     return chartStart;
   }
 
+  /**
+   * Where the saved chart just drawn is out of line with the live one: always its plot area and scales (cheap); with
+   * `placed`, also the canvases' boxes, which forces a layout, so only for a new or resized saved chart.
+   */
+  function misalignment(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, placed: boolean): Mismatch[] {
+    const mismatches = measureAlignment(chart, target);
+    if (placed) {
+      mismatches.push(...measurePlacement(chart.canvas.getBoundingClientRect(), target.canvas.getBoundingClientRect()));
+    }
+    return mismatches;
+  }
+
+  /**
+   * The alignment guard, run after every redraw. In line: true. Out of line: hides the saved canvas at once (this runs
+   * inside the live chart's update, before the browser paints), logs the mismatches, and destroys and rebuilds the
+   * saved chart, once in the graph's lifetime. A rebuilt chart in line is shown again (true); otherwise the saved
+   * chart stays hidden and destroyed, and the page is told (false).
+   */
+  function keepInLine(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: SavedLine[], placed: boolean) {
+    let mismatches = misalignment(chart, target, placed);
+    if (mismatches.length === 0) return true;
+    const { canvas } = target;
+    canvas.style.visibility = 'hidden';
+    console.error('Saved graph is out of line with the live graph:', mismatches);
+    if (!rebuilt) {
+      rebuilt = true;
+      const rebuiltChart = create(canvas);
+      mirror(chart, rebuiltChart, lines);
+      mismatches = misalignment(chart, rebuiltChart, true);
+      if (mismatches.length === 0) {
+        canvas.style.visibility = '';
+        return true;
+      }
+      console.error('Saved graph is still out of line after a rebuild; hiding it:', mismatches);
+    }
+    gaveUp = true;
+    destroy();
+    source.onMisaligned(mismatches);
+    return false;
+  }
+
   /** The saved lines' value range on an axis in the x window being laid out; recomputed only when that moves. */
   function axisExtent(chart: Chart<'line'>, axisId: string): Extent | undefined {
+    // A saved graph that isn't shown doesn't stretch the live axes
+    if (gaveUp) return undefined;
     const bounds = xBoundsOf(chart);
     if (bounds.min !== extentBounds?.min || bounds.max !== extentBounds.max) {
       extents.clear();
@@ -262,18 +363,22 @@ export function createSavedChart(source: {
     afterUpdate(chart) {
       const series = source.series();
       const canvas = source.canvas();
-      if (!series.length || !canvas) {
+      if (gaveUp || !series.length || !canvas) {
         destroy();
         return;
       }
+      const fresh = saved?.canvas !== canvas;
       const target = saved?.canvas === canvas ? saved : create(canvas);
       const lines = linesOf(chart, series);
       const view = viewOf(chart, lines);
       if (sameView(drawnView, view)) return;
+      // The canvases' boxes on the page only change when the saved chart is new or resized
+      const placed = fresh || target.width !== chart.width || target.height !== chart.height;
       const start = performance.now();
       const chartStart = mirror(chart, target, lines);
-      drawnView = view;
       const end = performance.now();
+      if (!keepInLine(chart, target, lines, placed)) return;
+      drawnView = view;
       source.onDraw({ totalMs: end - start, chartMs: end - chartStart });
     },
     afterDestroy: destroy
