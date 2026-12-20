@@ -1,4 +1,5 @@
 import { setOverlay } from 'src/utils/map.utils';
+import { brakingPointsOverlay } from './braking-points.layer';
 import { carOverlay } from './car.layer';
 import { lapLinesOverlay } from './lap-lines.layer';
 import { Overlay } from './overlay';
@@ -11,7 +12,7 @@ import { traceOverlay } from './trace.layer';
  * the ghost's label) draw above every style layer, wherever they're listed, so anything that must stay under the car is
  * a style layer.
  */
-export const OVERLAYS: Overlay[] = [traceOverlay, lapLinesOverlay, timingLinesOverlay, carOverlay];
+export const OVERLAYS: Overlay[] = [traceOverlay, lapLinesOverlay, brakingPointsOverlay, timingLinesOverlay, carOverlay];
 
 /** Starts keeping each overlay drawn; MapComponent's constructor calls it, in the page's injection context */
 export const drawOverlays = () => OVERLAYS.forEach((overlay) => overlay.draw(setOverlay));

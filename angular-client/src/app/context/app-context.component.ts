@@ -47,7 +47,8 @@ const SVG_ICONS: Record<string, string> = {
   linked_camera: 'assets/icons/linked_camera.svg',
   more_horiz: 'assets/icons/more_horiz.svg',
   edit: 'assets/icons/edit.svg',
-  notifications: 'assets/icons/notifications.svg'
+  notifications: 'assets/icons/notifications.svg',
+  braking_point: 'assets/icons/braking_point.svg'
 };
 
 /**

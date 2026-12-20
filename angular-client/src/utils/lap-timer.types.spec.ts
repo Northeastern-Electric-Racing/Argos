@@ -10,6 +10,7 @@ const lap = (startMs: number, endMs: number): TimedLap => ({
   distanceM: 0,
   maxPackTempC: null,
   profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [], speedKmh: [], hvPowerKw: [] },
+  brakingPoints: [],
   socEndPct: null
 });
 

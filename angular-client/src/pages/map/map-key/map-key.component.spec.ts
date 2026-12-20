@@ -1,7 +1,9 @@
 import { TestBed } from '@angular/core/testing';
-import { lap1, lap2, lateBraking, setup, steady } from '../color-by.testing';
-import { tick } from '../map.testing';
+import { lap1, lap2, lateBraking, profile, setup, steady } from '../color-by.testing';
+import { fix, lap, tick } from '../map.testing';
 import MapKeyComponent from './map-key.component';
+
+const braked = lap(0, 4_000, { profile: profile([20, 60, 100]), brakingPoints: [fix(2)] });
 
 /** An element's words, each element's apart, as they read */
 const words = (element: HTMLElement) => {
@@ -57,5 +59,16 @@ describe('MapKeyComponent', () => {
     await fixture.whenStable();
 
     expect(text()).toBeNull();
+  });
+
+  it("keeps the braking point entry, on the scale's title line while there is one", async () => {
+    const { page, fixture, text } = await shown({ ticked: [braked.startMs], runLaps: [braked] });
+
+    expect(text()).toBe('Speed Braking point 0 25 50 75 100 km/h');
+
+    page.colorBy.set('off');
+    await fixture.whenStable();
+
+    expect(text()).toBe('Braking point');
   });
 });

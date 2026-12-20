@@ -1,9 +1,9 @@
 import { tw } from 'src/ui/recipes/tw';
 
 /**
- * The look shared by the readouts over the map (the placing banner and the cursor readout): a small panel with its
- * contents in a row. Page-local, as no other page draws over a map. Each readout sets its own place, padding and text
- * color.
+ * The look shared by the readouts over the map (the placing banner, the cursor readout and the map key): a small panel
+ * with its contents in a row. Page-local, as no other page draws over a map. Each readout sets its own place, padding
+ * and text color.
  */
 export const readoutClass = tw('flex items-center gap-1.5 rounded-md bg-panel text-xs');
 

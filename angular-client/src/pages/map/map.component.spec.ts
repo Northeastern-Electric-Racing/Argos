@@ -581,6 +581,27 @@ describe('MapComponent sidebar', () => {
     outside.remove();
   });
 
+  it("shows the map key with its braking point entry while the focus lap's braking points are drawn, and no key otherwise", async () => {
+    const { page, storage, fixture } = await shown([placed]);
+    const key = () => fixture.nativeElement.querySelector('map-canvas ~ map-key')?.textContent?.trim() || null;
+    const braked = { ...laps[0], startMs: 72_500, endMs: 145_000, brakingPoints: [fix(42, 80_000)] };
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [laps[0], braked] }, live: {} });
+
+    expect(key()).toBeNull();
+
+    // a lap without braking points, as from a scylla without them or a car not sending the brake pressure
+    tick(page, [0]);
+    await fixture.whenStable();
+
+    expect(key()).toBeNull();
+
+    tick(page, [0, 72_500]);
+    await fixture.whenStable();
+
+    expect(key()).toBe('Braking point');
+  });
+
   it('hides the map key while a line is placed, as the banner that says what to click goes there', async () => {
     const { page, fixture } = await shown([placed]);
     const key = () => fixture.nativeElement.querySelector('map-key');

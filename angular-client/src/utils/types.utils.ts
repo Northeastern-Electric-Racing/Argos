@@ -94,6 +94,8 @@ export type TimedLap = {
   distanceM: number;
   maxPackTempC: number | null;
   profile: LapProfile;
+  // Where the car was as each braking began, by the front brake pressure; oldest first.
+  brakingPoints: Fix[];
   // The newest BMS state of charge at or before the lap's end, no older than 5 s.
   socEndPct: number | null;
 };
@@ -112,6 +114,7 @@ export type LiveLap = {
   // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
   untimed: boolean;
   // So far, as a completed lap's
+  brakingPoints: Fix[];
   profile: LapProfile;
 };
 

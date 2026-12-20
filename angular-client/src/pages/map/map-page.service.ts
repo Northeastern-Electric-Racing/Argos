@@ -66,6 +66,7 @@ const NOT_SENT = {
   distanceM: 0,
   maxPackTempC: null,
   socEndPct: null,
+  brakingPoints: [],
   profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [], speedKmh: [], hvPowerKw: [] }
 };
 

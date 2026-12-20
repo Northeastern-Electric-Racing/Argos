@@ -27,6 +27,7 @@ export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}
   distanceM: 5,
   maxPackTempC: null,
   profile: startProfile,
+  brakingPoints: [],
   socEndPct: null,
   ...more
 });
@@ -40,6 +41,7 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   deltaBestMs: null,
   maxPackTempC: null,
   untimed: false,
+  brakingPoints: [],
   profile: startProfile
 });
 /** The car `second`s into the run, heading north the same way each second */
