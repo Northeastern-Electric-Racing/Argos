@@ -79,6 +79,9 @@ export type LapProfile = {
   // Used since the lap's start, less regen; null from a gap in the motor controller's data on.
   energyWh: (number | null)[];
   packTempC: (number | null)[];
+  // The speed there, and the newest HV power, which is negative under regen.
+  speedKmh: (number | null)[];
+  hvPowerKw: (number | null)[];
 };
 
 export type TimedLap = {
@@ -108,6 +111,8 @@ export type LiveLap = {
   maxPackTempC: number | null;
   // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
   untimed: boolean;
+  // So far, as a completed lap's
+  profile: LapProfile;
 };
 
 export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };

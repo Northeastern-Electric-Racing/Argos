@@ -14,7 +14,9 @@ const startProfile: LapProfile = {
   stepM: 10,
   elapsedMs: [0],
   energyWh: [0],
-  packTempC: [null]
+  packTempC: [null],
+  speedKmh: [null],
+  hvPowerKw: [null]
 };
 /** A completed lap from `startMs` to `endMs`, with `more` of its measures */
 export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}): TimedLap => ({
@@ -37,7 +39,8 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   distanceM: 0,
   deltaBestMs: null,
   maxPackTempC: null,
-  untimed: false
+  untimed: false,
+  profile: startProfile
 });
 /** The car `second`s into the run, heading north the same way each second */
 export const fix = (second: number): Fix => ({ lat: 42 + second / 10_000, lon: -84, timeMs: second * 1000 });

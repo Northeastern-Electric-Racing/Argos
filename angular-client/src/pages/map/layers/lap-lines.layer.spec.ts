@@ -4,8 +4,8 @@ import Storage from 'src/services/storage.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate } from 'src/utils/types.utils';
-import { fix, json, lap, liveLap, pending, placed, settle, tick } from '../map.testing';
-import { MapPageService } from '../map-page.service';
+import { setup as mapPage } from '../color-by.testing';
+import { fix, lap, liveLap, tick } from '../map.testing';
 import { LAP_LINES_REDRAW_MS, lapLinesOverlay } from './lap-lines.layer';
 import { traceOverlay } from './trace.layer';
 
@@ -21,25 +21,17 @@ const live = liveLap(7_500, 10_000);
  * apart; MapLibre's markers go into `container`, standing in for its canvas container.
  */
 const setup = async (ticked: number[]) => {
-  const stored = Array.from({ length: 11 }, (_, second) => fix(second));
-  vi.spyOn(window, 'fetch').mockImplementation((url) =>
-    String(url).endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending
-  );
-  TestBed.configureTestingModule({ providers: [MapPageService] });
+  const page = await mapPage({ ticked, runLaps: [lap1, lap2], liveLapNow: live });
   const storage = TestBed.inject(Storage);
-  storage.setCurrentRunId(1);
-  storage.setTracks([placed]);
-  storage.setLiveLaps({ runId: 1, laps: { 7: [lap1, lap2] }, live: { 7: live } });
-  const page = TestBed.inject(MapPageService);
-  page.selectedTrackId.set(7);
-  tick(page, ticked);
-  TestBed.tick();
-  await settle();
+  const setPaintProperty = vi.fn();
+  const onSourceData = vi.fn();
   const map = {
     project: ({ lat, lon }: Coordinate) => ({ x: lon * 100_000, y: -lat * 100_000 }),
     getBounds: () => ({ contains: () => true }),
     getZoom: () => 17,
-    fitBounds: () => undefined
+    fitBounds: () => undefined,
+    on: (_: 'sourcedata', listener: (event: unknown) => void) => onSourceData.mockImplementation(listener),
+    setPaintProperty
   } as unknown as MapLibreMap;
   page.map.set(map);
   const container = document.body.appendChild(document.createElement('div'));
@@ -103,10 +95,15 @@ const setup = async (ticked: number[]) => {
       seconds.forEach(arrive);
     },
     redraws: () => fills('lap-focus').length,
+    /** The map has tiles of `source`, and with the last of them, the lines as last drawn */
+    tileLoads: (source: string, last = true) => onSourceData({ sourceId: source, tile: {}, isSourceLoaded: last }),
+    /** The focus line's gradient as last set */
+    gradient: () =>
+      setPaintProperty.mock.calls.filter(([layer, name]) => layer === 'lap-focus' && name === 'line-gradient').at(-1)?.[2],
     trace: () => drawn('trace').geometry.coordinates,
-    /** The focus's line and the ghost's, in the parts their GPS gaps leave */
+    /** The focus's line, and the ghost's in the parts its GPS gaps leave */
     lines: () => ({
-      focus: drawn('lap-focus').geometry.coordinates,
+      focus: drawn('lap-focus').features[0]?.geometry.coordinates,
       ghost: drawn('lap-ghost').geometry.coordinates
     })
   };
@@ -122,13 +119,13 @@ describe('lap lines', () => {
     const { trace, lines } = await setup([]);
 
     expect(trace()).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(at)]);
-    expect(lines()).toEqual({ focus: [], ghost: [] });
+    expect(lines()).toEqual({ focus: undefined, ghost: [] });
   });
 
   it('draws a ticked lap as the focus, from where the car crossed the start line to where it next did, in place of the trace', async () => {
     const { trace, lines } = await setup([lap1.startMs]);
 
-    expect(lines()).toEqual({ focus: [[at(1.5), at(2), at(3), at(4), at(4.5)]], ghost: [] });
+    expect(lines()).toEqual({ focus: [at(1.5), at(2), at(3), at(4), at(4.5)], ghost: [] });
     expect(trace()).toEqual([]);
   });
 
@@ -136,16 +133,52 @@ describe('lap lines', () => {
     const { lines } = await setup([lap1.startMs, lap2.startMs]);
 
     expect(lines()).toEqual({
-      focus: [[at(4.5), at(5), at(6), at(7), at(7.5)]],
+      focus: [at(4.5), at(5), at(6), at(7), at(7.5)],
       ghost: [[at(1.5), at(2), at(3), at(4), at(4.5)]]
     });
+  });
+
+  it("colors the focus line along its length by Color by's gradient, gray where its laps have no values to color by", async () => {
+    const { gradient, tileLoads } = await setup([lap1.startMs]);
+    tileLoads('lap-focus');
+
+    expect(gradient()).toEqual([
+      'interpolate',
+      ['linear'],
+      ['line-progress'],
+      0,
+      '#a3a3a3',
+      expect.closeTo(1 / 6, 9),
+      '#a3a3a3',
+      expect.closeTo(1 / 2, 9),
+      '#a3a3a3',
+      expect.closeTo(5 / 6, 9),
+      '#a3a3a3',
+      1,
+      '#a3a3a3'
+    ]);
+  });
+
+  it("changes the gradient only once the map has the new lines, so the last lap isn't painted in the next one's colors", async () => {
+    const { gradient, tickOnly, tileLoads } = await setup([lap1.startMs]);
+    tileLoads('lap-focus');
+    const first = gradient();
+    tickOnly(123);
+    tileLoads('trace');
+    tileLoads('lap-focus', false);
+
+    expect(gradient()).toBe(first);
+
+    tileLoads('lap-focus');
+
+    expect(gradient()).toBeUndefined();
   });
 
   it('draws the live lap up to the latest fix', async () => {
     const { lines } = await setup([live.startMs, lap2.startMs]);
 
     expect(lines()).toEqual({
-      focus: [[at(7.5), at(8), at(9), at(10)]],
+      focus: [at(7.5), at(8), at(9), at(10)],
       ghost: [[at(4.5), at(5), at(6), at(7), at(7.5)]]
     });
   });
@@ -225,6 +258,6 @@ describe('lap lines', () => {
     const { trace, lines } = await setup([123]);
 
     expect(trace()).toEqual([[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map(at)]);
-    expect(lines()).toEqual({ focus: [], ghost: [] });
+    expect(lines()).toEqual({ focus: undefined, ghost: [] });
   });
 });
