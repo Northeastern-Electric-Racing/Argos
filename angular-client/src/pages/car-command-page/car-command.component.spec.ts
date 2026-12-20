@@ -5,7 +5,7 @@ const json = (body: unknown, ok = true) =>
   Promise.resolve({ ok, statusText: ok ? 'OK' : 'Unauthorized', json: () => Promise.resolve(body) } as Response);
 
 const datatypes = [
-  { name: 'Calypso/Bidir/Command/Launch/torque', unit: 'Nm' },
+  { name: 'CMD_STATE/Launch/torque', unit: 'Nm' },
   { name: 'BMS/Pack/Voltage', unit: 'V' }
 ];
 const settings = {

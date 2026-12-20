@@ -17,7 +17,7 @@ class CarCommandPage extends ConsumerWidget {
         ?.values
         .where(
           (NetFieldCapture<(List<double>, DateTime)> val) =>
-              val.topic.startsWith('Calypso/Bidir/State/'),
+              val.topic.startsWith(cmdStatePrefix),
         )
         .toList();
 
@@ -217,10 +217,13 @@ Future<bool?> _confirmationDialog(BuildContext context, String key) async =>
       ),
     );
 
+/// Root of the car command acknowledgements, as Scylla names them
+const String cmdStatePrefix = 'CMD_STATE/';
+
 extension GetKeys on String {
   String getKey() => substring(
-    'Calypso/Bidir/State/'.length,
-    indexOf('/', 'Calypso/Bidir/State/'.length + 1),
+    cmdStatePrefix.length,
+    indexOf('/', cmdStatePrefix.length + 1),
   );
 
   String getSubKey() => split('/').last;

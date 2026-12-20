@@ -12,9 +12,6 @@ use crate::{
     SirenSendable, error::ScyllaError, proto::command_data, zenoh_processor::ZenohSessionOpen,
 };
 
-/// the prefix for the calypso topic, so topic of cmd is this plus the key appended on
-pub const CALYPSO_BIDIR_CMD_PREFIX: &str = "Calypso/Bidir/Command/";
-
 #[derive(Deserialize, Debug)]
 pub struct ConfigRequest {
     pub data: Option<Vec<f32>>,
@@ -55,7 +52,7 @@ pub async fn send_config_command(
     if send_siren
         .send(SirenSendable {
             command_data: payload,
-            topic: format!("{CALYPSO_BIDIR_CMD_PREFIX}{key}"),
+            topic: format!("NER_CMD/{key}/REQ"),
         })
         .await
         .is_err()
@@ -131,9 +128,6 @@ mod tests {
 
         let _ = send_fan_command(send, session_open).await.unwrap();
 
-        assert_eq!(
-            recv.try_recv().unwrap().topic,
-            format!("{CALYPSO_BIDIR_CMD_PREFIX}fan")
-        );
+        assert_eq!(recv.try_recv().unwrap().topic, "NER_CMD/fan/REQ");
     }
 }

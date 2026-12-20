@@ -124,7 +124,7 @@ async fn the_zenoh_processor_forwards_data_once_its_router_comes_up() {
     let received = tokio::time::timeout(Duration::from_secs(20), async {
         loop {
             router
-                .put("BMS/Pack/Voltage", payload.clone())
+                .put("NER_DATA/BMS/Pack/Voltage", payload.clone())
                 .wait()
                 .unwrap();
             if let Ok(Ok(data)) =
