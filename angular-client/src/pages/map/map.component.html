@@ -2,8 +2,12 @@
   <sidebar-toggle class="w-full" />
 }
 <div class="flex min-h-0 flex-1 max-md:flex-col">
-  <div class="relative min-h-[60vh] flex-1">
+  <div class="@container relative min-h-[60vh] flex-1">
     <map-canvas class="absolute inset-0" (loaded)="onMapLoaded($event)" />
+    <!-- The banner that says what to click takes its place -->
+    @if (!page.placing()) {
+      <map-key class="absolute top-2.5 left-2.5" />
+    }
     <map-context-menu />
     @if (page.placing(); as spec) {
       <div [class]="readoutClass" class="absolute top-5 left-1/2 -translate-x-1/2 px-3 py-1.5 text-fg">
@@ -12,7 +16,7 @@
       </div>
     }
     @if (page.cursor(); as cursor) {
-      <!-- Near the corner and small, as a laptop's map has little room to spare -->
+      <!-- As near the corner as the key is to its own, and small, as a laptop's map has little room to spare -->
       <div
         [class]="readoutClass"
         class="pointer-events-none absolute bottom-2.5 left-2.5 px-2 py-1 whitespace-nowrap text-fg"
@@ -53,8 +57,10 @@
         <div ngTab value="track" [class]="tabClass">Track</div>
         <div ngTab value="laps" [class]="tabClass">Laps</div>
       </div>
-      <!-- At the right end, in line with the sections' content below -->
-      <map-columns-menu class="mr-2.5 ml-auto self-center" />
+      <!-- At the right end, in line with the sections' content below. Topics' host stays when its button hides, so View
+           options doesn't move -->
+      <map-columns-menu class="mr-1.5 ml-auto self-center" />
+      <map-view-options class="mr-2.5 self-center" />
     </div>
     <map-stale-banner />
     <div ngTabPanel value="track" [preserveContent]="true" [class]="tabPanel">

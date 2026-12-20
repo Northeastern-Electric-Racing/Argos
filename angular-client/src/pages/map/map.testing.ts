@@ -1,4 +1,4 @@
-import { Fix, LapDetail, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
+import { Fix, LapDetail, LapProfile, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
 import { MapPageService } from './map-page.service';
 
@@ -9,6 +9,15 @@ import { MapPageService } from './map-page.service';
  */
 export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
 export const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
+/** The profile of a lap under 10 m long: only its start */
+const startProfile: LapProfile = {
+  stepM: 10,
+  elapsedMs: [0],
+  energyWh: [0],
+  packTempC: [null],
+  speedKmh: [null],
+  hvPowerKw: [null]
+};
 /** A completed lap from `startMs` to `endMs`, with `more` of its measures */
 export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}): TimedLap => ({
   startMs,
@@ -29,15 +38,13 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   distanceM: 0,
   deltaBestMs: null,
   maxPackTempC: null,
-  untimed: false
+  untimed: false,
+  profile: startProfile
 });
 /** The car `second`s into the run, heading north the same way each second */
 export const fix = (second: number): Fix => ({ lat: 42 + second / 10_000, lon: -84, timeMs: second * 1000 });
-/** What scylla answers for a ticked lap along `path`, with only its start sampled, as a lap under 10 m long has */
-export const lapDetail = (path: Fix[] = []): LapDetail => ({
-  path,
-  profile: { stepM: 10, elapsedMs: [0], energyWh: [0], packTempC: [null] }
-});
+/** What scylla answers for a ticked lap along `path` */
+export const lapDetail = (path: Fix[] = []): LapDetail => ({ path, profile: startProfile });
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
   values: [String(lat), '-84'],

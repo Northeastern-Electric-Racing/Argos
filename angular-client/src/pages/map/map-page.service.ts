@@ -49,16 +49,20 @@ import {
 } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LapDetail, LiveLap, RunLaps, TimedLap, TimingLine, Track } from 'src/utils/types.utils';
+import { colorScale } from './color-by';
 import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
 import { loadView, saveView } from './saved-view';
 
-const FIT_PADDING = 60;
+// Framed below the map key, which lies over the map's top
+const FIT_PADDING = { top: 150, right: 60, bottom: 60, left: 60 };
 // As close as the map frames a car that has stood still, or a track's lines, a few meters long: about 450 m across, so
 // that the course around shows where they are
 const MAX_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
+// How far down the map its key reaches. A car driving above that is behind it
+const KEY_FOOT_PX = 110;
 // The least the map keeps as the sidebar widens
 const MIN_MAP_PX = 360;
 // How much of the trace is drawn while no lap is ticked: a whole lap of a course and the drive back from it. All of a
@@ -78,6 +82,9 @@ const GPS_TICK_MS = 250;
 // and no live laps.
 const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
 const NOT_SENT_COMPLETED = { socEndPct: null };
+const NOT_SENT_LIVE = {
+  profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [], speedKmh: [], hvPowerKw: [] }
+};
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -95,16 +102,22 @@ type Tickable = {
 };
 /** The laps table's order, by a column title; the directions are aria-sort's */
 type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
+/** What the focus lap's line is colored by, as View options' Color by picks */
+export type ColorBy = 'off' | 'speed' | 'hv';
 /**
  * A ticked lap, numbered as the Laps table numbers it: a completed lap, with its detail once that has loaded, or the lap
- * being driven so far
+ * being driven so far, which comes with its own
  */
 export type TickedLap = { number: number } & (
   | { live: false; lap: TimedLap; detail: LapDetail | null }
-  | { live: true; lap: LiveLap }
+  | { live: true; lap: LiveLap; detail: LiveLap }
 );
 /** Whether it's the live lap with a GPS gap: its distance is then a guess, so it matches no point on another lap */
 export const untimed = (ticked: TickedLap) => ticked.live && ticked.lap.untimed;
+
+// Off the map, or behind its key
+const outOfSight = (map: MapLibreMap, point: Coordinate) =>
+  !map.getBounds().contains(point) || map.project(point).y < KEY_FOOT_PX;
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
@@ -122,8 +135,8 @@ const LEFT = new InjectionToken<{
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
  * selected one's laps, which of them are ticked, the line being placed, and the writes to scylla (the backend), one at
- * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map and
- * Compare follow it. MapComponent provides it, so each map page has its own.
+ * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map, Compare
+ * and the map key follow it. MapComponent provides it, so each map page has its own.
  *
  * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
  * out from them is compared with the last, so an unchanged copy redraws nothing. A completed lap's path and samples are
@@ -180,6 +193,11 @@ export class MapPageService {
     },
     { equal: sameJson }
   );
+  /** The lowest and highest speed and HV power of those laps, which have their samples only once ticked */
+  ranges = computed(() => {
+    const track = this.selectedTrack();
+    return track && this.runLaps()?.ranges?.[track.id];
+  });
   /** The selected track's lap being driven. Apart from `laps`, as it changes every second and they mustn't */
   live = computed<ShownLiveLap | null>(
     () => {
@@ -276,7 +294,9 @@ export class MapPageService {
   tickedLaps = computed((): TickedLap[] => {
     const [laps, live, ticked] = [this.laps(), this.live(), this.ticked()];
     return [
-      ...(live && ticked.includes(live.startMs) ? [{ number: laps.length + 1, live: true as const, lap: live }] : []),
+      ...(live && ticked.includes(live.startMs)
+        ? [{ number: laps.length + 1, live: true as const, lap: live, detail: live }]
+        : []),
       ...laps
         .map((lap, index) => ({ number: index + 1, live: false as const, lap, detail: this.asked(lap)?.detail ?? null }))
         .filter(({ lap }) => ticked.includes(lap.startMs))
@@ -330,6 +350,10 @@ export class MapPageService {
   readonly connected = toSignal(this.storage.getCurrentRunId().pipe(map((runId) => runId !== undefined)));
   /** Whether GPS is stale: the car grays, and the live lap's Δ best is paused */
   readonly gpsStale = computed(() => this.gpsStaleForMs() > GPS_STALE_MS);
+  /** View options' Color by (color-by.ts) */
+  colorBy = signal(this.saved.colorBy);
+  /** The scale the focus lap's line is colored on, which the line and the map key share */
+  readonly colorScale = computed(() => colorScale(this));
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
@@ -341,7 +365,8 @@ export class MapPageService {
       saveView({
         trackId: this.selectedTrackId(),
         columns: this.columns(),
-        sidebarPx: this.askedPx()
+        sidebarPx: this.askedPx(),
+        colorBy: this.colorBy()
       })
     );
     // Frames the track's lines once there's a map and a track, whichever comes last: scylla sends the tracks up to a
@@ -395,13 +420,13 @@ export class MapPageService {
     const live = Object.entries(runLaps.live ?? {}).map(([trackId, lap]) => {
       const startedAt = Math.min(this.liveStarts.get(lap.startMs) ?? Infinity, now - (lap.lastFixMs - lap.startMs));
       starts.set(lap.startMs, startedAt);
-      return [trackId, { ...NOT_SENT, ...lap, startedAt }] as const;
+      return [trackId, { ...NOT_SENT, ...NOT_SENT_LIVE, ...lap, startedAt }] as const;
     });
     this.liveStarts = starts;
     const laps = Object.entries(runLaps.laps).map(
       ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...NOT_SENT_COMPLETED, ...lap }))] as const
     );
-    return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
+    return { ...runLaps, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
   }
 
   /** Ticks or unticks a lap by its start; a third lap stays unticked, as its box is disabled */
@@ -542,8 +567,7 @@ export class MapPageService {
         this.traceFixes.update((trace) => [...trace.filter((fix) => fix.timeMs >= point.timeMs - MAX_LAP_MS), point]);
         const map = this.map();
         if (this.trace().length === 1) this.fit(this.trace());
-        else if (map && this.followCar && !map.getBounds().contains(point))
-          this.fit(this.trace(), map.getZoom() - REFIT_ZOOM_STEP);
+        else if (map && this.followCar && outOfSight(map, point)) this.fit(this.trace(), map.getZoom() - REFIT_ZOOM_STEP);
       })
     );
   }

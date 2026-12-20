@@ -3,11 +3,11 @@ import { showing } from './map.testing';
 import { SavedView, loadView, saveView } from './saved-view';
 
 const KEY = 'argos.mapView';
-const firstVisit: SavedView = { trackId: null, columns: DEFAULT_COLUMNS, sidebarPx: SIDEBAR_PX };
+const firstVisit: SavedView = { trackId: null, columns: DEFAULT_COLUMNS, sidebarPx: SIDEBAR_PX, colorBy: 'speed' };
 
 describe('saved view', () => {
   it('loads what was saved', () => {
-    const view: SavedView = { trackId: 7, columns: showing('maxPackTemp').reverse(), sidebarPx: 500 };
+    const view: SavedView = { trackId: 7, columns: showing('maxPackTemp').reverse(), sidebarPx: 500, colorBy: 'hv' };
     saveView(view);
 
     expect(loadView()).toEqual(view);
@@ -17,7 +17,7 @@ describe('saved view', () => {
     ['nothing', null],
     ['no JSON', 'not json'],
     ['null', 'null'],
-    ['values it no longer knows', JSON.stringify({ trackId: 'x', columns: [null, 3], sidebarPx: '9' })]
+    ['values it no longer knows', JSON.stringify({ trackId: 'x', columns: [null, 3], sidebarPx: '9', colorBy: 'tires' })]
   ])('is as on a first visit with %s saved', (_, saved) => {
     if (saved) localStorage.setItem(KEY, saved);
 

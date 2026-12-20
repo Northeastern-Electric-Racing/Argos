@@ -79,6 +79,9 @@ export type LapProfile = {
   // Used since the lap's start, less regen; null from a gap in the motor controller's data on.
   energyWh: (number | null)[];
   packTempC: (number | null)[];
+  // The speed there, and the newest HV power, which is negative under regen.
+  speedKmh: (number | null)[];
+  hvPowerKw: (number | null)[];
 };
 
 export type TimedLap = {
@@ -114,9 +117,21 @@ export type LiveLap = {
   maxPackTempC: number | null;
   // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
   untimed: boolean;
+  // So far, as a completed lap's
+  profile: LapProfile;
 };
 
-export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };
+/** The lowest and highest of every sample in a track's completed laps, or null without any */
+export type LapRanges = { speedKmh: [number, number] | null; hvPowerKw: [number, number] | null };
+
+/** Each by track id */
+export type RunLaps = {
+  runId: number;
+  laps: Record<number, TimedLap[]>;
+  // Missing from an older scylla
+  ranges?: Record<number, LapRanges>;
+  live: Record<number, LiveLap>;
+};
 
 export type GraphData = {
   x: number;
