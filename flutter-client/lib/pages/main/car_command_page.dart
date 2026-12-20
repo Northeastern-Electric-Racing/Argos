@@ -221,10 +221,8 @@ Future<bool?> _confirmationDialog(BuildContext context, String key) async =>
 const String cmdStatePrefix = 'CMD_STATE/';
 
 extension GetKeys on String {
-  String getKey() => substring(
-    cmdStatePrefix.length,
-    indexOf('/', cmdStatePrefix.length + 1),
-  );
+  String getKey() =>
+      substring(cmdStatePrefix.length, indexOf('/', cmdStatePrefix.length + 1));
 
   String getSubKey() => split('/').last;
 }
