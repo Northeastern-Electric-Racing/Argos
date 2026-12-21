@@ -6,8 +6,8 @@ import { ColorBy, MapPageService } from './map-page.service';
 import { fix, json, lap, liveLap, pending, placed, settle, tick } from './map.testing';
 
 /**
- * Fixtures for the specs of what Color by changes (its scale, the lines, the map key and its menu): laps on track 7
- * whose profiles have speeds and HV powers, and the map page with them ticked.
+ * Fixtures for the specs of what Color by changes (its scale, the lines, the map key, the hover readout and its menu):
+ * laps on track 7 whose profiles have speeds and HV powers, and the map page with them ticked.
  */
 
 /** A profile sampled each second, with these speeds and HV powers */
