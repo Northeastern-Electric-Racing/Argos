@@ -129,13 +129,13 @@ export const colorAt = (stops: ColorScale['stops'], value: number): string => {
  * Whether the car has driven on past what scylla has measured of the live lap: its fixes come 10 times a second, its
  * profile once
  */
-const unmeasured = ({ live, lap }: TickedLap, timeMs: number) => live && timeMs > lap.lastFixMs;
+export const unmeasured = ({ live, lap }: TickedLap, timeMs: number) => live && timeMs > lap.lastFixMs;
 
 /**
  * How far into its profile a lap was `sinceStartMs` into it, as a fractional index: between the samples either side,
  * and at the last for a time past it, less than one step on
  */
-const profileIndexAt = (profile: LapProfile, sinceStartMs: number): number => {
+export const profileIndexAt = (profile: LapProfile, sinceStartMs: number): number => {
   const { elapsedMs } = profile;
   const after = elapsedMs.findIndex((ms) => ms > sinceStartMs);
   if (after === -1) return elapsedMs.length - 1;
@@ -144,7 +144,7 @@ const profileIndexAt = (profile: LapProfile, sinceStartMs: number): number => {
 };
 
 /** A series at a fractional index, between the samples either side; null in a gap or past its end */
-const valueAt = (series: Series, index: number): number | null => {
+export const valueAt = (series: Series, index: number): number | null => {
   const [from, to] = [series[Math.floor(index)] ?? null, series[Math.ceil(index)] ?? null];
   return from === null || to === null ? null : from + (to - from) * (index - Math.floor(index));
 };

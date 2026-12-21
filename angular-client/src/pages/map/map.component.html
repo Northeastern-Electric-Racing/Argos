@@ -3,11 +3,13 @@
 }
 <div class="flex min-h-0 flex-1 max-md:flex-col">
   <div class="@container relative min-h-[60vh] flex-1">
-    <map-canvas class="absolute inset-0" (loaded)="onMapLoaded($event)" />
+    <!-- Its own stacking context, so the hover readout's z-index keeps it over other markers, not over the hints below -->
+    <map-canvas class="absolute inset-0 isolate" (loaded)="onMapLoaded($event)" />
     <!-- The banner that says what to click takes its place -->
     @if (!page.placing()) {
       <map-key class="absolute top-2.5 left-2.5" />
     }
+    <map-hover-readout />
     <map-context-menu />
     @if (page.placing(); as spec) {
       <div [class]="readoutClass" class="absolute top-5 left-1/2 -translate-x-1/2 px-3 py-1.5 text-fg">
