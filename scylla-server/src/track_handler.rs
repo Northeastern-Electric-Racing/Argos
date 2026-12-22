@@ -227,7 +227,7 @@ impl LiveRun {
     }
 
     /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map cuts the
-    /// laps' lines from them, so leaving any out would cut the corners
+    /// laps' lines from them and places the faults along them, so leaving any out would cut the corners
     #[must_use]
     pub fn trace(&self, run_id: i32) -> Vec<GpsFix> {
         if run_id != self.run_id {
