@@ -19,23 +19,38 @@
   <div ngMenu [class]="panelClass" #viewMenu="ngMenu" (itemSelected)="select($event)">
     <!-- The items render with the menu, not deferred (ngMenuContent), so the overlay measures the whole menu and opens it
          above the button when there's no room below, as on a phone -->
-    <div role="group" aria-labelledby="map-color-by">
-      <div id="map-color-by" [class]="groupLabelClass">Color by</div>
-      @for (choice of colorBys; track choice.value) {
-        <div
-          ngMenuItem
-          role="menuitemradio"
-          [attr.aria-checked]="choice.value === page.colorBy()"
-          [value]="choice.value"
-          [searchTerm]="choice.label"
-          [class]="radioClass"
-        >
-          {{ choice.label }}
-          @if (choice.value === page.colorBy()) {
-            <ui-icon name="check" size="xs" class="ml-auto" />
-          }
-        </div>
-      }
+    <!-- Color by only while a lap is ticked: there's no line to color otherwise -->
+    @if (page.tickedLaps().length) {
+      <div role="group" aria-labelledby="map-color-by">
+        <div id="map-color-by" [class]="groupLabelClass">Color by</div>
+        @for (choice of colorBys; track choice.value) {
+          <div
+            ngMenuItem
+            role="menuitemradio"
+            [attr.aria-checked]="choice.value === page.colorBy()"
+            [value]="choice.value"
+            [searchTerm]="choice.label"
+            [class]="radioClass"
+          >
+            {{ choice.label }}
+            @if (choice.value === page.colorBy()) {
+              <ui-icon name="check" size="xs" class="ml-auto" />
+            }
+          </div>
+        }
+      </div>
+      <div role="separator" [class]="separatorClass"></div>
+    }
+    <!-- Argos's checkbox draws the box; inert, so the item is the one control and takes a click on the box too -->
+    <div
+      ngMenuItem
+      role="menuitemcheckbox"
+      [attr.aria-checked]="page.faultPins()"
+      [class]="itemClass"
+      value="fault-pins"
+      searchTerm="Fault pins"
+    >
+      <input type="checkbox" inert [class]="checkboxClass" [checked]="page.faultPins()" />Fault pins
     </div>
   </div>
 </ng-template>

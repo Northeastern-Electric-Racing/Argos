@@ -1066,7 +1066,7 @@ describe('MapComponent map', () => {
     expect(page.cursor()).toEqual({ point: { lat: 42.0005, lon: -84 }, fix: null });
   });
 
-  it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {
+  it('has no cursor on the map once the map moves under it or the pointer is over a marker, such as a fault pin', () => {
     const { map, page } = selected([track(7)]);
     const handlers = new Map<string, (event: unknown) => void>();
     map.onMapLoaded(fakeMap({ on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler) }));
