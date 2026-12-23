@@ -7,6 +7,7 @@ import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { tw } from 'src/ui/recipes/tw';
 import { fromLngLat } from 'src/utils/map.utils';
+import FaultPinsComponent from './fault-pins/fault-pins.component';
 import HoverReadoutComponent from './hover-readout/hover-readout.component';
 import LapsPanelComponent from './laps-panel/laps-panel.component';
 import { drawOverlays } from './layers/overlays';
@@ -25,8 +26,8 @@ import ViewOptionsComponent from './view-options/view-options.component';
 /**
  * The map page: the run's trace on the offline map, and a sidebar with two tabs, Track to set up the track's timing
  * lines and Laps to see and compare its laps. The page's state is MapPageService's, which every part reads. What the
- * map draws is in layers/, one file per overlay; the hover readout, the right-click menu and the map key are components
- * over it.
+ * map draws is in layers/, one file per overlay; the fault pins, the hover readout, the right-click menu and the map
+ * key are components over it.
  */
 @Component({
   selector: 'map',
@@ -35,6 +36,7 @@ import ViewOptionsComponent from './view-options/view-options.component';
   imports: [
     SidebarToggleComponent,
     MapCanvasComponent,
+    FaultPinsComponent,
     MapKeyComponent,
     HoverReadoutComponent,
     MapContextMenuComponent,
@@ -92,7 +94,7 @@ export default class MapComponent {
     map.on('resize', () => this.page.mapResized());
     map.on('click', (event) => this.page.placeEnd(fromLngLat(event.lngLat)));
     map.on('mousemove', (event) => {
-      // A marker, such as a timing line's end, takes the pointer from the line under it
+      // A marker, such as a fault pin, takes the pointer from the line under it
       const { target } = event.originalEvent;
       const onMarker = target instanceof Element && !!target.closest('.maplibregl-marker');
       this.page.cursor.set(onMarker ? null : this.page.cursorAt(map, fromLngLat(event.lngLat)));

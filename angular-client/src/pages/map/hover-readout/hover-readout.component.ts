@@ -37,8 +37,8 @@ const FOOT_PX = 42;
  * The point is the nearest on a ticked line to the cursor (MapPageService's cursorAt). Its time into the lap places it
  * in the lap's profile, which gives the distance and the values, so they agree with the line's colors (color-by.ts).
  *
- * It gives way to a timing line being placed and the right-click menu. It's a MapLibre marker, so it stays on its point
- * as the map moves, and the pointer passes through it.
+ * It gives way to a timing line being placed, the right-click menu and a fault pin's popover. It's a MapLibre marker,
+ * so it stays on its point as the map moves, and the pointer passes through it.
  */
 @Component({
   selector: 'map-hover-readout',
@@ -55,7 +55,7 @@ export default class HoverReadoutComponent {
 
   protected readonly readout = computed(() => {
     const [fix, ticked] = [this.page.cursor()?.fix, this.page.tickedLaps()];
-    if (!fix || this.page.placing() || this.page.contextMenu()) return null;
+    if (!fix || this.page.placing() || this.page.contextMenu() || this.page.openPin()) return null;
     // The lap whose line it's on, by time, as the lines are cut from the trace by time
     const hovered = ticked.find(({ live, lap }) => lap.startMs <= fix.timeMs && (live || fix.timeMs <= lap.endMs));
     if (!hovered || hovered.lap.profile.elapsedMs.length === 0 || unmeasured(hovered, fix.timeMs)) return null;
@@ -83,9 +83,9 @@ export default class HoverReadoutComponent {
     };
   });
 
-  // The hovered point: a light dot in a dark ring, so it shows on any color of line, over the map's other markers
+  // The hovered point: a light dot in a dark ring, so it shows on any color of line, over the fault pins (z-1, z-2)
   protected readonly pointClass = tw(
-    'pointer-events-none z-1 size-3.75 rounded-full border-3 border-solid border-surface-1 bg-fg'
+    'pointer-events-none z-3 size-3.75 rounded-full border-3 border-solid border-surface-1 bg-fg'
   );
   // The panel, GAP_PX off the point; the constructor's effect places it.
   // font-sans, as MapLibre sets a font of its own on what's in the map

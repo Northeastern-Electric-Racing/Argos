@@ -226,7 +226,7 @@ describe('MapComponent live trace and laps', () => {
     expect(page.trace()).toEqual([fix(42, 1000), fix(42.00002, 2000), fix(42.00004, 71_000)]);
   });
 
-  // It would draw a spike. scylla drops it too, so its laps don't have it
+  // It would draw a spike, and pin a fault there. scylla drops it too, so its laps don't have it
   it('skips a GPS jump, further than the car could have come, and the fix back from it', () => {
     const { storage, fixture, page } = setup();
     storage.setCurrentRunId(1);
@@ -265,7 +265,7 @@ describe('MapComponent live trace and laps', () => {
     expect(page.trace().map(({ timeMs }) => timeMs)).toEqual([0, 100, 200, 300, 400, 600, 700, 800, 900]);
   });
 
-  // Leaving any out would draw the laps with their corners cut
+  // Leaving any out would draw the laps with their corners cut, and place the faults on those lines
   it('keeps every fix, however long the run', async () => {
     const stored = Array.from({ length: 20_000 }, (_, index) => fix(42, index));
     const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
@@ -1008,7 +1008,7 @@ describe('MapComponent map', () => {
     expect(page.cursor()).toEqual({ point: { lat: 42.0005, lon: -84 }, fix: null });
   });
 
-  it("has no cursor on the map once the map moves under it or the pointer is over a marker, such as a timing line's end", () => {
+  it('has no cursor on the map once the map moves under it or the pointer is over a marker, such as a fault pin', () => {
     const { map, page } = selected([track(7)]);
     const handlers = new Map<string, (event: unknown) => void>();
     map.onMapLoaded(fakeMap({ on: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler) }));

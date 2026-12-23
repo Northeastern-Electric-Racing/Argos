@@ -14,6 +14,7 @@ import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl'
 import { EMPTY, distinctUntilChanged, filter, first, from, fromEvent, interval, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
+import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
@@ -35,7 +36,8 @@ import { colorScale } from './color-by';
 import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
 import { loadView, saveView } from './saved-view';
 
-// Framed below the map key, which lies over the map's top
+// Framed below the map key, which lies over the map's top, and by enough that a fault pin on the lap's top edge clears it
+// too
 const FIT_PADDING = { top: 150, right: 60, bottom: 60, left: 60 };
 const MAX_FIT_ZOOM = 19;
 // The same for a track's lines alone, a few meters long: far enough out that the roads around show where they are
@@ -107,8 +109,8 @@ const outOfSight = (map: MapLibreMap, point: Coordinate) =>
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 /**
- * The ticks, the sort and the live laps' starts as the page was last left, for coming back to it. In memory only:
- * they're about one run's laps.
+ * The ticks, the sort and the live laps' starts as the page was last left, for coming back to it, as from a fault's link
+ * to the Faults page. In memory only: they're about one run's laps.
  */
 const LEFT = new InjectionToken<{
   ticks?: { source: Tickable; value: number[] };
@@ -123,7 +125,7 @@ const LEFT = new InjectionToken<{
  * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map, Compare
  * and the map key follow it. MapComponent provides it, so each map page has its own.
  *
- * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
+ * scylla resends the tracks, live laps and faults every second, and the completed laps when one changes. What's worked
  * out from them is compared with the last, so an unchanged copy redraws nothing.
  *
  * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. The live lap is the one being
@@ -140,6 +142,7 @@ export class MapPageService {
   private saved = loadView();
   private left = inject(LEFT);
   readonly map = signal<MapLibreMap | undefined>(undefined);
+  readonly faults = toSignal(inject(FaultService).getFaults(), { initialValue: [] });
   private traceFixes = signal<Fix[]>([]);
   readonly trace = this.traceFixes.asReadonly();
   /** The end of the trace, as drawn while no lap is ticked */
@@ -306,8 +309,12 @@ export class MapPageService {
   readonly connected = toSignal(this.storage.getCurrentRunId().pipe(map((runId) => runId !== undefined)));
   /** Whether GPS is stale: the car grays, and the live lap's Δ best is paused */
   readonly gpsStale = computed(() => this.gpsStaleForMs() > GPS_STALE_MS);
+  /** View options' Fault pins; on to start, so no fault is missed */
+  faultPins = signal(true);
   /** View options' Color by (color-by.ts) */
   colorBy = signal(this.saved.colorBy);
+  /** The fault pin whose popover is open, by its key: the hover readout gives way to it */
+  openPin = signal<string | null>(null);
   /** The scale the focus lap's line is colored on, which the line and the map key share */
   readonly colorScale = computed(() => colorScale(this));
 
