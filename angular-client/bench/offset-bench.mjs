@@ -69,11 +69,10 @@ function findLaunches(climbPx) {
     });
     const first = tops.findIndex((top) => top !== null);
     const idle = tops.slice(first, first + 20 * scale).sort((a, b) => a - b)[Math.round(10 * scale)];
-    const isUp = (x) => tops[x] !== null && idle - tops[x] > climbPx * scale;
-    const launch = tops.findIndex((_, x) => {
-      for (let ahead = 0; ahead < 30 * scale; ahead++) if (!isUp(x + ahead)) return false;
-      return true;
-    });
+    const isUp = (top) => idle - top > climbPx * scale;
+    // Columns where another line covers the green one, or a steep stretch is too faint, say nothing either way
+    const staysUp = (x) => tops.slice(x, x + 30 * scale).every((top) => top === null || isUp(top));
+    const launch = tops.findIndex((top, x) => top !== null && isUp(top) && staysUp(x));
     // The middle of the line, not its edge
     return launch < 0 ? null : left + launch / scale + lineWidth / 2;
   };
