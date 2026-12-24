@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { SavedSeries } from './saved-chart.utils';
+import { formatShift } from './saved-shift.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -862,6 +863,295 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(Chart.getChart(canvas)).toBeUndefined();
     });
 
+    describe('slid along the time axis', () => {
+      const TWO_LINES = [
+        saved('V 0', SAVED_POINTS),
+        saved('I 0', [
+          [10_000, 20],
+          [90_000, -20]
+        ])
+      ];
+      const graph = () => fixture.componentInstance;
+      const lane = () => (fixture.nativeElement as HTMLElement).querySelector<HTMLElement>('[role="slider"]');
+      /** Where every point of every saved line is drawn, in px. */
+      const drawnAt = () =>
+        savedChart()
+          .data.datasets.map((_, i) => savedChart().getDatasetMeta(i).data)
+          .map((points) => points.map(({ x, y }) => [x, y]));
+      const pxPerMs = (c: Chart) => (c.chartArea.right - c.chartArea.left) / (c.scales['x'].max - c.scales['x'].min);
+
+      /** One step of a pointer gesture on `target`, at canvas x (the spec's canvas is at the page's left). */
+      function point(target: EventTarget, type: string, x: number, init: PointerEventInit = {}): PointerEvent {
+        const event = new PointerEvent(type, {
+          pointerId: 1,
+          pointerType: 'mouse',
+          isPrimary: true,
+          button: 0,
+          clientX: x,
+          clientY: 100,
+          bubbles: true,
+          cancelable: true,
+          ...init
+        });
+        target.dispatchEvent(event);
+        return event;
+      }
+      /** Ends a gesture as a browser does: the pointer comes up, then the element loses its capture. */
+      function release(target: EventTarget, x: number): void {
+        point(target, 'pointerup', x);
+        point(target, 'lostpointercapture', x);
+      }
+
+      beforeEach(() => {
+        // jsdom has no pointer capture
+        Element.prototype.setPointerCapture = vi.fn();
+      });
+
+      it('moves every line together, by as much as the shift, and changes none of their points', async () => {
+        const before = TWO_LINES.map(({ times, values }) => [Array.from(times), Array.from(values)]);
+        const { c } = await renderOverlay(undefined, TWO_LINES);
+        const at = drawnAt();
+
+        graph().shiftSavedGraph(5_000);
+        await settle();
+
+        const moved = 5_000 * pxPerMs(c);
+        expect(drawnAt()).toEqual(at.map((line) => line.map(([x, y]) => [expect.closeTo(x + moved, 6), y])));
+        // Neither the saved graph's own buffers nor the points handed to its chart
+        expect(TWO_LINES.map(({ times, values }) => [Array.from(times), Array.from(values)])).toEqual(before);
+        const handed = savedChart().data.datasets.map(({ data }) => data);
+        expect(handed[0]).toEqual(SAVED_POINTS.map(([x, y]) => ({ x, y })));
+      });
+
+      it('leaves the live lines and their x window where they were', async () => {
+        const { c } = await renderOverlay();
+        const live = c.getDatasetMeta(0).data[0].x;
+
+        graph().shiftSavedGraph(5_000);
+        await settle();
+
+        expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+        expect(c.getDatasetMeta(0).data[0].x).toBe(live);
+        expect(graph().zoomed()).toBe(false);
+      });
+
+      it('is put back exactly where it was', async () => {
+        await renderOverlay(undefined, TWO_LINES);
+        const at = drawnAt();
+        expect(toolbarButton('Reset Shift').disabled).toBe(true);
+
+        graph().shiftSavedGraph(-12_345);
+        await settle();
+        expect(drawnAt()).not.toEqual(at);
+        toolbarButton('Reset Shift').click();
+        await settle();
+
+        expect(graph().savedShift()).toBe(0);
+        expect(drawnAt()).toEqual(at);
+        // The button that was pressed is disabled now, so focus goes to the lane rather than the page's body
+        expect(document.activeElement).toBe(lane());
+      });
+
+      it('passes the alignment guard, and redraws once per shift', async () => {
+        const errors = vi.spyOn(console, 'error');
+        const { drawn } = await renderOverlay();
+
+        graph().shiftSavedGraph(5_000);
+        await settle();
+        graph().zoomBy(1.5);
+
+        expect(drawn).toHaveBeenCalledTimes(2);
+        expect(errors).not.toHaveBeenCalled();
+        expect(savedCanvas()!.style.visibility).toBe('');
+      });
+
+      it('fits the y-axis to the part of the saved graph the shift brings into view', async () => {
+        const { c } = await renderOverlay();
+
+        graph().shiftSavedGraph(-50_000); // its last half, from -50 up to 0, now fills the window
+        await settle();
+
+        expect(c.scales['y'].min).toBeLessThanOrEqual(-50);
+        expect(c.scales['y'].max).toBeLessThan(50);
+      });
+
+      it('starts back at no shift with another saved graph', async () => {
+        await renderOverlay();
+        graph().shiftSavedGraph(5_000);
+
+        fixture.componentRef.setInput('savedGraph', [saved('V 0', SAVED_POINTS)]);
+        await settle();
+
+        expect(graph().savedShift()).toBe(0);
+      });
+
+      it('keeps its shift when the live data is cleared or the topics change', async () => {
+        await renderOverlay();
+        graph().shiftSavedGraph(5_000);
+
+        fixture.componentRef.setInput('clearGraph', 1);
+        fixture.componentRef.setInput('valuesSubject', [topic('W', [{ x: 2_000, y: 2 }])]);
+        await settle();
+
+        expect(graph().savedShift()).toBe(5_000);
+      });
+
+      it('has a lane to drag only with a saved graph', async () => {
+        await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+        expect(lane()).toBeNull();
+        expect(toolbarButton('Reset Shift')).toBeUndefined();
+
+        fixture.componentRef.setInput('savedGraph', SAVED);
+        await settle();
+
+        expect(lane()).not.toBeNull();
+        expect(lane()!.getAttribute('aria-valuetext')).toBe('Not shifted');
+      });
+
+      it('follows a drag of its lane, keeping the time grabbed under the pointer, and says how far it is', async () => {
+        const { c } = await renderOverlay();
+        const from = c.chartArea.left + 100;
+
+        point(lane()!, 'pointerdown', from);
+        point(lane()!, 'pointermove', from + 30);
+        await settle();
+
+        const shift = Math.round(30 / pxPerMs(c));
+        expect(graph().savedShift()).toBe(shift);
+        const grabbed = c.scales['x'].getValueForPixel(from)!;
+        expect(savedChart().scales['x'].getPixelForValue(grabbed)).toBeCloseTo(from + 30, 0);
+        const readout = (fixture.nativeElement as HTMLElement).querySelector('[data-testid="slide-readout"]')!;
+        expect(readout.textContent!.trim()).toBe(formatShift(shift));
+        expect(+lane()!.getAttribute('aria-valuenow')!).toBe(shift / 1000);
+
+        release(lane()!, from + 40);
+        await settle();
+
+        expect(graph().savedShift()).toBe(Math.round(40 / pxPerMs(c)));
+        expect((fixture.nativeElement as HTMLElement).querySelector('[data-testid="slide-readout"]')).toBeNull();
+      });
+
+      it('adds a second drag to the first', async () => {
+        const { c } = await renderOverlay();
+        for (const by of [30, -10]) {
+          point(lane()!, 'pointerdown', 200);
+          point(lane()!, 'pointermove', 200 + by);
+          release(lane()!, 200 + by);
+          await settle();
+        }
+
+        expect(graph().savedShift()).toBeCloseTo(20 / pxPerMs(c), -1);
+      });
+
+      it('follows an alt-drag on the plot, which neither zooms nor pans', async () => {
+        const { c } = await renderOverlay();
+        const from = c.chartArea.left + 100;
+
+        const down = point(c.canvas, 'pointerdown', from, { altKey: true });
+        point(c.canvas, 'pointermove', from - 50, { altKey: true });
+        release(c.canvas, from - 50);
+        await settle();
+
+        // A cancelled pointerdown gets no mousedown, so the zoom plugin's drag never starts
+        expect(down.defaultPrevented).toBe(true);
+        expect(graph().savedShift()).toBe(Math.round(-50 / pxPerMs(c)));
+        expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+        expect(graph().zoomed()).toBe(false);
+      });
+
+      it.each([
+        ['a plain drag, which zooms', {}],
+        ['a shift-drag, which pans', { shiftKey: true }],
+        ['alt with shift', { altKey: true, shiftKey: true }],
+        ['the right button', { altKey: true, button: 2 }]
+      ])('leaves %s on the plot to the live chart', async (_, init) => {
+        const { c } = await renderOverlay();
+
+        const down = point(c.canvas, 'pointerdown', 200, init);
+        point(c.canvas, 'pointermove', 260, init);
+        release(c.canvas, 260);
+
+        expect(down.defaultPrevented).toBe(false);
+        expect(graph().savedShift()).toBe(0);
+      });
+
+      it('does not take an alt-drag for itself without a saved graph', async () => {
+        const c = await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+
+        expect(point(c.canvas, 'pointerdown', 200, { altKey: true }).defaultPrevented).toBe(false);
+      });
+
+      it('stays put for a click, and a double-click on the lane puts it back', async () => {
+        await renderOverlay();
+        graph().shiftSavedGraph(5_000);
+
+        point(lane()!, 'pointerdown', 200);
+        point(lane()!, 'pointermove', 202);
+        release(lane()!, 202);
+        expect(graph().savedShift()).toBe(5_000);
+
+        lane()!.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+        expect(graph().savedShift()).toBe(0);
+      });
+
+      it.each(['Escape', 'pointercancel'])('goes back to where the drag took hold on %s', async (how) => {
+        await renderOverlay();
+        graph().shiftSavedGraph(5_000);
+
+        point(lane()!, 'pointerdown', 200);
+        point(lane()!, 'pointermove', 260);
+        expect(graph().savedShift()).not.toBe(5_000);
+        if (how === 'Escape') document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        else point(lane()!, 'pointercancel', 260);
+        point(lane()!, 'pointermove', 300);
+
+        expect(graph().savedShift()).toBe(5_000);
+      });
+
+      it('ignores a second finger mid-drag', async () => {
+        await renderOverlay();
+
+        point(lane()!, 'pointerdown', 200, { pointerId: 1 });
+        point(lane()!, 'pointerdown', 300, { pointerId: 2, isPrimary: false });
+        point(lane()!, 'pointermove', 400, { pointerId: 2, isPrimary: false });
+
+        expect(graph().savedShift()).toBe(0);
+      });
+
+      it('holds the live window still while it is dragged, then lets it follow the live data again', async () => {
+        const voltage = topic('V', [{ x: 90_000, y: 1 }]);
+        const c = await render({ valuesSubject: [voltage], realTime: true, savedGraph: SAVED });
+        const window = [c.scales['x'].min, c.scales['x'].max];
+
+        point(lane()!, 'pointerdown', 200);
+        point(lane()!, 'pointermove', 230);
+        voltage.updates.next([[{ x: 95_000, y: 2 }]]);
+        await settle();
+        expect([c.scales['x'].min, c.scales['x'].max]).toEqual(window);
+
+        release(lane()!, 230);
+        await settle();
+        expect(c.scales['x'].max).toBe(95_000);
+      });
+
+      it('is nudged from the keyboard on its lane', async () => {
+        await renderOverlay();
+        const press = (key: string, init: KeyboardEventInit = {}) => {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...init });
+          lane()!.dispatchEvent(event);
+          expect(event.defaultPrevented).toBe(true);
+          return graph().savedShift();
+        };
+
+        expect(lane()!.tabIndex).toBe(0);
+        expect(press('ArrowRight')).toBe(100);
+        expect(press('ArrowLeft', { shiftKey: true })).toBe(-900);
+        expect(press('PageUp')).toBe(9_100);
+        await settle();
+        expect(lane()!.getAttribute('aria-valuetext')).toBe('9.10 seconds later');
+      });
+    });
+
     describe('alignment guard', () => {
       const BANNER = "Saved graph couldn't line up with live data — please reload.";
       const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
@@ -961,6 +1251,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(savedCanvas()!.style.visibility).toBe('hidden');
         expect(Chart.getChart(savedCanvas()!)).toBeUndefined();
         expect(banner()?.textContent?.trim()).toBe(BANNER);
+        // Nothing is drawn, so there is nothing to slide
+        expect((fixture.nativeElement as HTMLElement).querySelector('[role="slider"]')).toBeNull();
       });
 
       it('does not retry after giving up, however the view changes', async () => {

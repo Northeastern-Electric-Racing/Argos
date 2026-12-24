@@ -1,7 +1,9 @@
 import {
   Component,
+  computed,
   effect,
   input,
+  linkedSignal,
   OnDestroy,
   ChangeDetectionStrategy,
   untracked,
@@ -23,12 +25,15 @@ import {
   LinearScale,
   LineController,
   LineElement,
+  type Plugin,
   PointElement,
   Tooltip
 } from 'chart.js';
 import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
+import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
+import { tw } from 'src/ui/recipes/tw';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
@@ -37,6 +42,7 @@ import {
   buildYScales,
   cursorPlugin,
   cursorPositioner,
+  hideCursor,
   MIN_X_RANGE_MS,
   nearestPerSeries,
   SERIES_COLORS,
@@ -44,10 +50,21 @@ import {
   yAxisIdFor
 } from './graph-chart.utils';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { SavedGraphLaneComponent } from './saved-graph-lane.component';
+import { formatShift, PlotView, toShift } from './saved-shift.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
+
+/** How far a press on the saved graph moves before it is a drag, so a click with a little jitter leaves it be. */
+const SLIDE_THRESHOLD_PX = 3;
+
+/**
+ * A drag of the saved graph along the time axis: the pointer dragging it, where that is and began (canvas px), the time
+ * it took hold of and the shift the graph had then.
+ */
+type Slide = { pointerId: number; x: number; fromX: number; fromTime: number; fromShift: number; moved: boolean };
 
 /** Saves a URL's content as argos-graph-<time>.<extension>. */
 function download(href: string, extension: string): void {
@@ -62,15 +79,16 @@ function download(href: string, extension: string): void {
 @Component({
   selector: 'graph',
   templateUrl: './graph.component.html',
-  // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
-  host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, SavedGraphLaneComponent],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
       registerables: [LineController, LineElement, PointElement, LinearScale, Tooltip, Legend, Decimation, zoomPlugin]
     })
   ],
+  // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit.
+  // Escape lets go of the saved graph mid-drag, as it does a drag-zoom, wherever the focus is.
+  host: { class: 'block min-h-0 min-w-0', '(document:keydown.escape)': 'cancelSlide()' },
   changeDetection: ChangeDetectionStrategy.OnPush
 })
 export default class CustomGraphComponent implements OnDestroy {
@@ -100,11 +118,36 @@ export default class CustomGraphComponent implements OnDestroy {
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
+  /**
+   * How far the saved graph is slid along the time axis, in ms (later for positive): one number for all its lines, kept
+   * beside its points, which never change. Back to 0, where the graph was saved to start, with each new saved graph.
+   */
+  readonly savedShift = linkedSignal({ source: this.savedGraph, computation: () => 0 });
+  /** The drag sliding the saved graph, if any; one never carries over to another saved graph. */
+  readonly slide = linkedSignal<readonly SavedSeries[], Slide | undefined>({
+    source: this.savedGraph,
+    computation: () => undefined
+  });
+  /** Where the live chart's plot is and the times it shows, for the lane to line up with; set by its updates. */
+  readonly plotView = signal<PlotView | undefined>(undefined);
+  readonly slideReadout = computed(() => formatShift(this.savedShift()));
+  private altOnPlot = signal(false);
+  /** A crosshair over the zoomable plot; a hand where a drag would slide the saved graph. */
+  readonly plotCursor = computed(() => {
+    if (this.slide()) return tw('cursor-grabbing');
+    return this.altOnPlot() ? tw('cursor-grab') : tw('cursor-crosshair');
+  });
+  private lane = viewChild(SavedGraphLaneComponent, { read: ElementRef<HTMLElement> });
+  private focusAfterRender = injectFocusAfterRender();
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
+    shift: () => this.savedShift(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
-    onMisaligned: () => this.savedChartMisaligned.set(true)
+    onMisaligned: () => {
+      this.savedChartMisaligned.set(true);
+      this.slide.set(undefined);
+    }
   });
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
@@ -120,7 +163,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin];
+  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin, this.lanePlugin()];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -242,8 +285,9 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!multipleYAxes) scales['y']!.display = hasData;
 
     // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
-    // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
-    if (!this.zoomed() && !chart.isZoomingOrPanning()) {
+    // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release, and
+    // where the saved graph is dragged to a live moment that would otherwise slide away from the pointer.
+    if (!this.zoomed() && !chart.isZoomingOrPanning() && !this.slide()) {
       const bounds = this.xWindow() ?? this.dataWindow(series);
       x.min = bounds?.min;
       x.max = bounds?.max;
@@ -354,6 +398,97 @@ export default class CustomGraphComponent implements OnDestroy {
     this.zoomed.set(this.hasData());
     // The plugin pans by pixels, the other way to the drag
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
+  }
+
+  /** Slides the saved graph to `ms` along the time axis from where it was saved to start, all its lines together. */
+  shiftSavedGraph(ms: number): void {
+    this.savedShift.set(toShift(ms));
+    this.updateChart();
+  }
+
+  resetShift = (): void => {
+    this.shiftSavedGraph(0);
+    // The button just disabled itself
+    this.focusAfterRender(() => this.lane()?.nativeElement);
+  };
+
+  /** Takes hold of the saved graph, by its lane or (see grabOnPlot) the plot; it follows the pointer until released. */
+  grabSavedGraph(event: PointerEvent): void {
+    const { chart } = this;
+    if (!chart || !event.isPrimary || event.button !== 0) return;
+    (event.currentTarget as Element).setPointerCapture(event.pointerId);
+    const { x, time } = this.pointerOn(chart, event);
+    this.slide.set({
+      pointerId: event.pointerId,
+      x,
+      fromX: x,
+      fromTime: time,
+      fromShift: this.savedShift(),
+      moved: false
+    });
+  }
+
+  /** Alt-drag on the plot takes hold of the saved graph there; every other press is the live chart's. */
+  grabOnPlot(event: PointerEvent): void {
+    const { chart } = this;
+    const altOnly = event.altKey && !event.shiftKey && !event.ctrlKey && !event.metaKey;
+    if (!chart || !altOnly || event.button !== 0 || !this.savedGraph().length) return;
+    if (!chart.isPointInArea(this.pointerOn(chart, event))) return;
+    // No mouse events follow a cancelled pointerdown, so the zoom plugin starts no drag-zoom
+    event.preventDefault();
+    hideCursor(chart);
+    this.grabSavedGraph(event);
+  }
+
+  moveOnPlot(event: PointerEvent): void {
+    this.altOnPlot.set(event.altKey && this.savedGraph().length > 0);
+    this.slideSavedGraph(event);
+  }
+
+  /** Slides the saved graph so the time taken hold of stays under the pointer. */
+  slideSavedGraph(event: PointerEvent): void {
+    const { chart } = this;
+    const slide = this.slide();
+    if (!chart || !slide || event.pointerId !== slide.pointerId) return;
+    const { x, time } = this.pointerOn(chart, event);
+    if (!slide.moved && Math.abs(x - slide.fromX) < SLIDE_THRESHOLD_PX) return;
+    this.slide.set({ ...slide, x, moved: true });
+    this.shiftSavedGraph(slide.fromShift + time - slide.fromTime);
+  }
+
+  /** Lets go of the saved graph where it is; the live window follows the data again. */
+  endSlide(): void {
+    this.slide.set(undefined);
+    this.updateChart();
+  }
+
+  /** Lets go of the saved graph, back where the drag took hold of it. */
+  cancelSlide(): void {
+    const slide = this.slide();
+    if (!slide) return;
+    this.shiftSavedGraph(slide.fromShift);
+    this.endSlide();
+  }
+
+  /** Where the pointer is on the live canvas (it may be off it, mid-drag), and the time the live x-axis has there. */
+  private pointerOn(chart: Chart<'line', GraphData[]>, event: PointerEvent): { x: number; y: number; time: number } {
+    const { left, top } = chart.canvas.getBoundingClientRect();
+    const x = event.clientX - left;
+    return { x, y: event.clientY - top, time: chart.scales['x'].getValueForPixel(x)! };
+  }
+
+  /** Reads where the plot is after each update of the live chart, for the saved graph's lane above it. */
+  private lanePlugin(): Plugin<'line'> {
+    return {
+      id: 'savedGraphLane',
+      afterUpdate: ({ chartArea: { left, right, bottom }, scales }) => {
+        if (!this.savedGraph().length) return;
+        const { min, max } = scales['x'];
+        const last = this.plotView();
+        const same = last && left === last.left && right === last.right && bottom === last.bottom;
+        if (!same || min !== last.min || max !== last.max) this.plotView.set({ left, right, bottom, min, max });
+      }
+    };
   }
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
