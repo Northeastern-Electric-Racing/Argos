@@ -29,12 +29,7 @@
               <td [class]="numCellClass(lap)">{{ lap.number }}</td>
               <td [class]="cells.mono">{{ formatLapMs(lap.durationMs) }}</td>
               @if (isBestLap(lap)) {
-                <td [class]="cells.mono">
-                  <span class="inline-flex items-center gap-1 font-semibold text-battery-high">
-                    <ui-icon name="flag" size="xs" /><span class="sr-only">Best lap</span>
-                    —
-                  </span>
-                </td>
+                <td [class]="cells.best"><span class="sr-only">Best lap </span>{{ formatLapMs(0) }}</td>
               } @else {
                 <td [class]="cells.slower">{{ formatLapDelta(lap) }}</td>
               }

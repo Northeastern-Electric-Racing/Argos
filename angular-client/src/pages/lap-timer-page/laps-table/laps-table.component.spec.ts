@@ -34,12 +34,6 @@ describe('LapsTableComponent', () => {
     await fixture.whenStable();
   }
   const text = (el: Element) => el.textContent?.replace(/\s+/g, ' ').trim();
-  /** What a screen reader reads: the text without aria-hidden parts (the flag icon's ligature). */
-  const spoken = (el: Element) => {
-    const copy = el.cloneNode(true) as Element;
-    copy.querySelectorAll('[aria-hidden="true"]').forEach((e) => e.remove());
-    return text(copy);
-  };
   const rows = () => Array.from<HTMLTableRowElement>(fixture.nativeElement.querySelectorAll('tbody tr'));
 
   it('says so when there is no session, then when the session has no laps yet', async () => {
@@ -70,7 +64,7 @@ describe('LapsTableComponent', () => {
     expect(rows().map((r) => text(r.cells[0]))).toEqual(['3', '2', '1']);
     expect(rows().map((r) => text(r.cells[1]))).toEqual(['01:30.00', '01:10.00', '01:20.00']);
     expect(text(rows()[0].cells[2])).toBe('+00:20.00');
-    expect(spoken(rows()[1].cells[2])).toBe('Best lap —');
+    expect(text(rows()[1].cells[2])).toBe('Best lap 00:00.00');
     expect(text(rows()[2].cells[2])).toBe('+00:10.00');
   });
 });

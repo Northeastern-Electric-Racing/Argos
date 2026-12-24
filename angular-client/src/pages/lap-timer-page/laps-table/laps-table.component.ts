@@ -1,6 +1,5 @@
 import { ChangeDetectionStrategy, Component, computed, inject, Signal } from '@angular/core';
 import { DatePipe, DecimalPipe } from '@angular/common';
-import { UiIconComponent } from 'src/ui/icon/icon.component';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import TypographyComponent from 'src/components/typography/typography.component';
 import LapTimerService from 'src/services/lap-timer.service';
@@ -23,7 +22,7 @@ const edges = {
   templateUrl: './laps-table.component.html',
   changeDetection: ChangeDetectionStrategy.OnPush,
   host: { class: 'flex h-full w-full' },
-  imports: [DatePipe, DecimalPipe, UiIconComponent, InfoBackgroundComponent, TypographyComponent]
+  imports: [DatePipe, DecimalPipe, InfoBackgroundComponent, TypographyComponent]
 })
 export default class LapsTableComponent {
   readonly timer = inject(LapTimerService);
@@ -40,8 +39,16 @@ export default class LapsTableComponent {
     run: cx(lightHeaderCellClass({ align: 'right' }), tw('w-16')),
     stat: cx(lightHeaderCellClass({ align: 'right' }), tw('w-25'))
   };
-  /** A slower lap's delta to the best is positive: red text (accent-fg, AA on the card). */
-  protected readonly cells = { plain, mono, slower: cx(mono, tw('text-accent-fg')) };
+  /**
+   * The best lap's delta is a green zero. The others are gray, not red: every lap but one is slower, so red would mark
+   * nearly all of them. The worst has its red edge.
+   */
+  protected readonly cells = {
+    plain,
+    mono,
+    best: cx(mono, tw('text-battery-high')),
+    slower: cx(mono, tw('text-fg-label'))
+  };
 
   numCellClass(lap: Lap): string {
     return cx(plain, this.isBestLap(lap) && edges.best, this.isWorstLap(lap) && edges.worst);
