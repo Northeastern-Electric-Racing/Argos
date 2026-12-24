@@ -1015,6 +1015,35 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(drawnAt()).toEqual(pixelsAt(c, 0));
       });
 
+      it('slides from the graph itself with the arrow keys, as after a drag-zoom, which takes focus there', async () => {
+        const { c } = await renderOverlay();
+        const press = (key: string) => {
+          const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+          c.canvas.dispatchEvent(event);
+          return event;
+        };
+        expect(c.canvas.tabIndex).toBe(0);
+        expect(c.canvas.getAttribute('aria-label')).toContain('Arrow keys slide the saved graph.');
+
+        expect(press('ArrowRight').defaultPrevented).toBe(true);
+        expect(press('ArrowDown').defaultPrevented).toBe(true);
+        expect(press('Tab').defaultPrevented).toBe(false);
+        await settle();
+
+        expect(fixture.componentInstance.savedOffsetMs()).toBe(90);
+        expect(drawnAt()).toEqual(pixelsAt(c, 90));
+      });
+
+      it('leaves the arrow keys and focus alone without a saved graph', async () => {
+        const c = await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+        const event = new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true });
+        c.canvas.dispatchEvent(event);
+
+        expect(event.defaultPrevented).toBe(false);
+        expect(c.canvas.hasAttribute('tabindex')).toBe(false);
+        expect(c.canvas.getAttribute('aria-label')).not.toContain('saved graph');
+      });
+
       it('goes back to 0 for another saved graph', async () => {
         await renderOverlay();
         await offsetBy(4_000);

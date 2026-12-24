@@ -1,5 +1,6 @@
 import {
   Component,
+  computed,
   effect,
   input,
   OnDestroy,
@@ -46,6 +47,7 @@ import {
 } from './graph-chart.utils';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
 import SavedOffsetComponent from './saved-offset/saved-offset.component';
+import { clampOffset, nudgeForKey } from './saved-offset.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -110,6 +112,7 @@ export default class CustomGraphComponent implements OnDestroy {
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
+  protected readonly savedGraphShown = computed(() => this.savedGraph().length > 0 && !this.savedChartMisaligned());
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
@@ -371,6 +374,14 @@ export default class CustomGraphComponent implements OnDestroy {
     this.zoomed.set(this.hasData());
     // The plugin pans by pixels, the other way to the drag
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
+  }
+
+  /** Slides the saved graph with the arrow keys while the graph has focus, as in its controls (saved-offset). */
+  protected nudgeSavedGraph(event: KeyboardEvent): void {
+    const nudge = this.savedGraphShown() ? nudgeForKey(event) : undefined;
+    if (nudge === undefined) return;
+    event.preventDefault();
+    this.savedOffsetMs.update((offset) => clampOffset(offset + nudge));
   }
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */

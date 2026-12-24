@@ -1,7 +1,7 @@
 <div class="flex size-full flex-col">
   <!-- Above the canvas, so it never covers the plot, an axis or a tooltip; wraps where it doesn't fit (phones) -->
   <div class="flex flex-none flex-wrap items-center justify-end gap-x-6 gap-y-1.5 pb-1">
-    @if (savedGraph().length && !savedChartMisaligned()) {
+    @if (savedGraphShown()) {
       <saved-offset class="mr-auto" [(offsetMs)]="savedOffsetMs" />
     }
     <div
@@ -29,17 +29,22 @@
       <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
     }
     <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
-         saved chart. -->
+         saved chart. With a saved graph it takes focus, so the arrow keys still slide that after a drag-zoom. -->
     <canvas
       baseChart
       type="line"
-      class="relative cursor-crosshair"
+      class="relative cursor-crosshair rounded-sm focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-control-border focus-visible:outline-solid"
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"
       role="img"
-      aria-label="Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset."
+      [attr.aria-label]="
+        'Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset.' +
+        (savedGraphShown() ? ' Arrow keys slide the saved graph.' : '')
+      "
+      [attr.tabindex]="savedGraphShown() ? 0 : null"
       (dblclick)="resetZoom()"
+      (keydown)="nudgeSavedGraph($event)"
     ></canvas>
     @if (!hasData()) {
       <p class="pointer-events-none absolute inset-0 m-0 flex items-center justify-center text-md text-fg-muted">
