@@ -40,7 +40,7 @@ const THEME_OUTLINE = Theme.secondaryBorder; // light blue
 type ScaleConfig = NonNullable<ChartOptions<'line'>['scales']>[string];
 
 /** A series' name for people: a single-value topic's series is "<topic> 0", so it goes by the topic alone. */
-function seriesTitle(key: string): string {
+export function seriesTitle(key: string): string {
   return key.replace(/ 0$/, '');
 }
 
@@ -131,6 +131,9 @@ const MAX_X_TICKS = 6;
 const MAX_DAY_TICKS = 8;
 /** The narrowest x window: a lone point gets this much axis, and zooming stops here. */
 export const MIN_X_RANGE_MS = SECOND_MS;
+
+/** How far (px) a press must move to be a drag, which zooms, rather than a click. */
+export const DRAG_THRESHOLD_PX = 10;
 
 const TIME_STEPS_MS = [
   ...[1, 2, 5, 10, 20, 50, 100, 200, 500],
@@ -286,7 +289,7 @@ export function hoverSample(points: readonly GraphData[], x: number, snap = 0): 
 /** A series' dataset, carrying its full-resolution samples: decimation swaps `data` for the points it draws. */
 export type SeriesDataset = ChartDataset<'line', GraphData[]> & { samples?: GraphData[] };
 
-function samplesOf(chart: Chart, datasetIndex: number): GraphData[] {
+export function samplesOf(chart: Chart, datasetIndex: number): GraphData[] {
   const dataset = chart.data.datasets[datasetIndex] as unknown as SeriesDataset;
   return dataset.samples ?? dataset.data;
 }
@@ -571,7 +574,7 @@ export function buildBaseOptions(callbacks: { onZoom: () => void }): ChartOption
       zoom: {
         zoom: {
           // The plugin's default drag threshold is 0 px, so a click with a little jitter zoomed to a sliver
-          drag: { enabled: true, threshold: 10, backgroundColor: `${THEME_OUTLINE}40` },
+          drag: { enabled: true, threshold: DRAG_THRESHOLD_PX, backgroundColor: `${THEME_OUTLINE}40` },
           wheel: { enabled: true, modifierKey: 'ctrl' },
           pinch: { enabled: true },
           mode: 'x',

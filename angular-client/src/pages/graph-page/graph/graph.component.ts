@@ -30,6 +30,7 @@ import {
 import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
+import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
@@ -44,6 +45,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { createMatchPoints } from './match-points.utils';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
@@ -111,8 +113,22 @@ export default class CustomGraphComponent implements OnDestroy {
     series: () => this.savedGraph(),
     shiftMs: () => this.savedShiftMs(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
-    onMisaligned: () => this.savedChartMisaligned.set(true)
+    onMisaligned: () => {
+      this.savedChartMisaligned.set(true);
+      this.matching.cancel();
+    }
   });
+
+  /** Slides the saved graph so that two clicked moments, one on each graph, meet. */
+  readonly matching = createMatchPoints({
+    chart: () => this.chart,
+    series: this.savedGraph,
+    shiftMs: this.savedShiftMs,
+    savedPoints: (key) => this.savedChart.drawnPoints(key),
+    redraw: () => this.updateChart()
+  });
+  private matchButton = viewChild('matchButton', { read: ElementRef<HTMLElement> });
+  private focusAfterRender = injectFocusAfterRender();
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -127,7 +143,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin];
+  readonly chartPlugins = [this.matching.plugin, cursorPlugin, this.savedChart.plugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -164,6 +180,12 @@ export default class CustomGraphComponent implements OnDestroy {
     effect(() => {
       this.savedShiftMs();
       untracked(() => this.updateChart());
+    });
+
+    effect(() => {
+      // The plot takes the focus while a point is being asked for, for its keys, and gives it back
+      if (this.matching.active()) this.focusAfterRender(() => this.chart?.canvas);
+      else if (this.chart?.canvas.matches(':focus')) this.focusMatchButton();
     });
 
     effect(() => {
@@ -254,8 +276,9 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!multipleYAxes) scales['y']!.display = hasData;
 
     // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
-    // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
-    if (!this.zoomed() && !chart.isZoomingOrPanning()) {
+    // within those. Held while zoomed, while a click is being asked for, or mid-gesture, where a drag-zoom box maps to
+    // the times under it on release.
+    if (!this.zoomed() && !this.matching.active() && !chart.isZoomingOrPanning()) {
       const bounds = this.xWindow() ?? this.dataWindow(series);
       x.min = bounds?.min;
       x.max = bounds?.max;
@@ -366,6 +389,23 @@ export default class CustomGraphComponent implements OnDestroy {
     this.zoomed.set(this.hasData());
     // The plugin pans by pixels, the other way to the drag
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
+  }
+
+  toggleMatching = () => (this.matching.active() ? this.matching.cancel() : this.matching.start());
+
+  resetShift = () => {
+    this.savedShiftMs.set(0);
+    this.focusMatchButton();
+  };
+
+  /** A double-click resets the zoom, and only that, even when its first click picked a point. */
+  doubleClick(): void {
+    this.matching.takeBack();
+    this.resetZoom();
+  }
+
+  private focusMatchButton(): void {
+    this.focusAfterRender(() => this.matchButton()?.nativeElement.querySelector('button'));
   }
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */

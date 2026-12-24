@@ -962,6 +962,298 @@ describe('CustomGraphComponent (Chart.js)', () => {
       });
     });
 
+    describe('matching a point on each graph', () => {
+      /** A line at 0 that steps to 50 at `at`, sampled ten times a second until `end` (ms). */
+      const step = (at: number, end: number): [number, number][] =>
+        Array.from({ length: end / 100 + 1 }, (_, i) => [i * 100, i * 100 < at ? 0 : 50]);
+      const asData = (points: [number, number][]): GraphData[] => points.map(([x, y]) => ({ x, y }));
+      /** The saved Run steps at 30 s, the live one at 45 s: 15 s apart. */
+      const SAVED_RUN = [saved('V 0', step(30_000, 100_000))];
+      const liveRun = () => topic('V', asData(step(45_000, 60_000)));
+
+      const host = () => fixture.nativeElement as HTMLElement;
+      const button = (label: string) =>
+        Array.from(host().querySelectorAll('button')).find(({ textContent }) => textContent?.trim() === label);
+      const press = async (label: string) => {
+        button(label)!.click();
+        await settle();
+      };
+      const prompt = () => host().querySelector('[role="status"]')?.textContent?.trim();
+      const shift = () => fixture.componentInstance.savedShiftMs();
+
+      type ClickOptions = { altKey?: boolean; detail?: number; from?: number };
+      /** A real click's events at a time and value, or a drag's when it starts `from` another time. */
+      async function click(c: Chart, time: number, value = 25, { from = time, detail = 1, ...keys }: ClickOptions = {}) {
+        const clientY = c.scales['y'].getPixelForValue(value);
+        const at = (t: number) => ({ clientX: c.scales['x'].getPixelForValue(t), clientY, bubbles: true, detail, ...keys });
+        const [start, end] = [at(from), at(time)];
+        c.canvas.dispatchEvent(new MouseEvent('pointerdown', start));
+        c.canvas.dispatchEvent(new MouseEvent('mousedown', start));
+        if (from !== time) document.dispatchEvent(new MouseEvent('mousemove', end));
+        c.canvas.dispatchEvent(new MouseEvent('mouseup', end));
+        c.canvas.dispatchEvent(new MouseEvent('click', end));
+        await settle();
+      }
+
+      it('is offered only over a saved graph', async () => {
+        await render({ valuesSubject: [liveRun()], realTime: true });
+        expect(button('Match Points')).toBeUndefined();
+
+        fixture.componentRef.setInput('savedGraph', SAVED_RUN);
+        await settle();
+        expect(button('Match Points')).toBeDefined();
+        expect(button('Reset Shift')!.disabled).toBe(true);
+      });
+
+      it('slides the saved graph so the two clicked moments meet, in one redraw, however roughly each is clicked', async () => {
+        const { c, drawn } = await renderOverlay(liveRun(), SAVED_RUN);
+
+        await press('Match Points');
+        expect(prompt()).toContain('saved graph');
+        await click(c, 30_900); // 5 px past the step
+        expect(prompt()).toContain('live graph');
+        expect(drawn).not.toHaveBeenCalled();
+        await click(c, 45_700);
+
+        expect(shift()).toBe(15_000);
+        expect(drawn).toHaveBeenCalledTimes(1);
+        expect(prompt()).toBe('Saved graph moved 15.000 s later');
+        expect(button('Match Points')).toBeDefined();
+      });
+
+      it('puts the saved graph back', async () => {
+        const { c, drawn } = await renderOverlay(liveRun(), SAVED_RUN);
+        await press('Match Points');
+        await click(c, 30_000);
+        await click(c, 45_000);
+
+        await press('Reset Shift');
+
+        expect(shift()).toBe(0);
+        expect(prompt()).toBe('Saved graph not moved');
+        expect(drawn).toHaveBeenCalledTimes(2);
+      });
+
+      it('matches again from where the saved graph is now', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+        fixture.componentInstance.savedShiftMs.set(5_000);
+        await settle();
+
+        await press('Match Points');
+        await click(c, 35_000); // the saved step, drawn 5 s later than its own time
+        await click(c, 45_000);
+
+        expect(shift()).toBe(15_000);
+      });
+
+      it('takes clicks at different zooms, so each can be as close as it needs', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+
+        await press('Match Points');
+        await click(c, 32_000, 25, { from: 28_000 }); // a drag, so a zoom and not a pick
+        expect(prompt()).toContain('saved graph');
+        const { min, max } = c.scales['x'];
+        expect(max - min).toBeLessThan(4_200);
+        await click(c, 30_030);
+        fixture.componentInstance.panBy(15_000); // the saved step is out of view now
+        await click(c, 45_030);
+
+        expect(shift()).toBe(15_000);
+        expectWindow(c, min + 15_000, max + 15_000);
+      });
+
+      it('picks exactly under the pointer with Alt held', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+
+        await press('Match Points');
+        await click(c, 31_000, 25, { altKey: true });
+        await click(c, 45_500, 25, { altKey: true });
+
+        // To the whole pixel (182 ms) that a mouse points at, off each step rather than on it
+        expect(Math.abs(shift() - 14_500)).toBeLessThan(182);
+        expect(shift()).not.toBe(15_000);
+      });
+
+      it('keeps to the topic clicked on the saved graph when another live line is nearer the pointer', async () => {
+        const c = await render({
+          valuesSubject: [
+            liveRun(),
+            topic(
+              'I',
+              asData(step(46_500, 60_000)).map(({ x, y }) => ({ x, y: y + 30 }))
+            )
+          ],
+          realTime: true,
+          xWindow: X_WINDOW,
+          savedGraph: SAVED_RUN
+        });
+
+        await press('Match Points');
+        await click(c, 30_000);
+        await click(c, 46_000, 80);
+
+        expect(shift()).toBe(15_000);
+      });
+
+      it('asks again when there is nothing to pick under the pointer', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+
+        await press('Match Points');
+        await click(c, 30_000);
+        await click(c, 90_000); // the live Run has only got to 60 s
+
+        expect(prompt()).toContain('No live data there');
+        expect(shift()).toBe(0);
+        await click(c, 45_000);
+        expect(shift()).toBe(15_000);
+      });
+
+      it('leaves double-click to reset the zoom, taking back the pick its first click made', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+        await press('Match Points');
+        await click(c, 32_000, 25, { from: 28_000 });
+        const doubleClick = async (time: number) => {
+          await click(c, time);
+          await click(c, time, 25, { detail: 2 });
+          c.canvas.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, detail: 2 }));
+          await settle();
+        };
+
+        await doubleClick(30_000);
+        expect(prompt()).toContain('saved graph');
+        expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+
+        await click(c, 30_000);
+        await doubleClick(45_000);
+        expect(prompt()).toContain('live graph');
+        expect(shift()).toBe(0);
+      });
+
+      it('holds a window that follows the live data still until the match is made', async () => {
+        const voltage = liveRun();
+        const c = await render({
+          valuesSubject: [voltage],
+          realTime: true,
+          graphConfig: { ...BASE_CONFIG, timeRangeMs: 60_000 },
+          savedGraph: SAVED_RUN
+        });
+
+        await press('Match Points');
+        voltage.updates.next([[{ x: 62_000, y: 50 }]]);
+        await settle();
+        expectWindow(c, 0, 60_000);
+        await click(c, 30_000);
+        await click(c, 45_000);
+
+        expect(shift()).toBe(15_000);
+        expectWindow(c, 2_000, 62_000);
+      });
+
+      it('is cancelled by Escape or its button, leaving the saved graph where it was', async () => {
+        const { c, drawn } = await renderOverlay(liveRun(), SAVED_RUN);
+
+        await press('Match Points');
+        expect(document.activeElement).toBe(c.canvas);
+        await click(c, 30_000);
+        c.canvas.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        await settle();
+        expect(document.activeElement).toBe(button('Match Points'));
+
+        await press('Match Points');
+        await press('Cancel Match');
+        await click(c, 45_000);
+
+        expect(shift()).toBe(0);
+        expect(prompt()).toBe('Saved graph not moved');
+        expect(drawn).not.toHaveBeenCalled();
+      });
+
+      it('traces the saved line being picked over the live chart, without redrawing the saved chart', async () => {
+        const { c, drawn } = await renderOverlay(liveRun(), SAVED_RUN);
+        type Draw = { type: string; props: { path: { type: string; props: { x: number; y: number } }[] } };
+        const ctx = c.ctx as unknown as { __getDrawCalls(): Draw[]; __clearDrawCalls(): void };
+        const points = savedChart().getDatasetMeta(0).data;
+        const [, second] = points;
+        /** Whether the last frame drew a line through the saved line's points on the live canvas. */
+        const traced = () =>
+          ctx
+            .__getDrawCalls()
+            .some(
+              ({ type, props: { path } }) =>
+                type === 'stroke' && path.some(({ props: p }) => p.x === second.x && p.y === second.y)
+            );
+        const moveTo = async (value: number) => {
+          ctx.__clearDrawCalls();
+          const [clientX, clientY] = [c.scales['x'].getPixelForValue(20_000), c.scales['y'].getPixelForValue(value)];
+          c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY, bubbles: true }));
+          await settle();
+        };
+
+        await press('Match Points');
+        await moveTo(40); // well above the saved line there, at 0
+        expect(traced()).toBe(false);
+        await moveTo(1);
+        expect(traced()).toBe(true);
+        await click(c, 30_000);
+        await moveTo(40);
+        expect(traced()).toBe(true);
+        expect(drawn).not.toHaveBeenCalled();
+      });
+
+      it('can be done from the keyboard', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+        const { x } = c.scales;
+        /** Moves the pointer from the middle of the plot to a time by arrow keys, ten pixels a press with Shift. */
+        const pick = async (from: number, to: number) => {
+          const px = Math.round(x.getPixelForValue(to) - x.getPixelForValue(from));
+          const arrow = px < 0 ? 'ArrowLeft' : 'ArrowRight';
+          const keys = [
+            ...Array.from({ length: Math.floor(Math.abs(px) / 10) }, () => ({ key: arrow, shiftKey: true })),
+            ...Array.from({ length: Math.abs(px) % 10 }, () => ({ key: arrow })),
+            { key: 'Enter' }
+          ];
+          for (const key of keys) {
+            c.canvas.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
+          }
+          await settle();
+        };
+
+        await press('Match Points');
+        await pick(50_000, 30_000);
+        await pick(30_000, 45_000);
+
+        expect(shift()).toBe(15_000);
+      });
+
+      it('shows no tooltip while matching', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+        const hover = async () => {
+          const [clientX, clientY] = [c.scales['x'].getPixelForValue(50_000), 100];
+          c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY, bubbles: true }));
+          await settle();
+          return c.tooltip!.getActiveElements().length;
+        };
+        expect(await hover()).toBe(1);
+
+        await press('Match Points');
+        expect(await hover()).toBe(0);
+        await press('Cancel Match');
+        expect(await hover()).toBe(1);
+      });
+
+      it('starts over with another saved graph', async () => {
+        const { c } = await renderOverlay(liveRun(), SAVED_RUN);
+        await press('Match Points');
+        await click(c, 30_000);
+
+        fixture.componentRef.setInput('savedGraph', SAVED);
+        await settle();
+
+        expect(button('Match Points')).toBeDefined();
+        expect(prompt()).toBe('Saved graph not moved');
+      });
+    });
+
     describe('alignment guard', () => {
       const BANNER = "Saved graph couldn't line up with live data — please reload.";
       const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');

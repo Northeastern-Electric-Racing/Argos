@@ -395,6 +395,11 @@ export function createSavedChart(source: {
 
   return {
     plugin,
+    /** A saved line's points as last drawn, in canvas pixels (the live canvas's too, as the two are in line). */
+    drawnPoints(key: string): readonly { x: number; y: number }[] {
+      const index = saved?.data.datasets.findIndex(({ label }) => label === key) ?? -1;
+      return index < 0 ? [] : saved!.getDatasetMeta(index).data;
+    },
     /** Forgets the drawn view and fitted ranges, so the next update redraws (the saved graph changed). */
     invalidate(): void {
       drawnView = undefined;
