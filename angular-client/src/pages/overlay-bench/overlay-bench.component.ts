@@ -1,9 +1,9 @@
-import { afterNextRender, ChangeDetectionStrategy, Component, DestroyRef, inject, viewChild } from '@angular/core';
+import { afterNextRender, ChangeDetectionStrategy, Component, DestroyRef, inject, signal, viewChild } from '@angular/core';
 import { ActivatedRoute } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import CustomGraphComponent from 'src/pages/graph-page/graph/graph.component';
-import { SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
+import { SavedChartDraw, SavedSeries } from 'src/pages/graph-page/graph/saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   BENCH_PERIOD_MS,
@@ -11,9 +11,12 @@ import {
   benchTopic,
   benchValue,
   buildSavedGraph,
+  buildSavedLaunch,
   dueTimes,
+  launchValue,
   misalignmentPx,
-  SAVED_DURATION_MS
+  SAVED_DURATION_MS,
+  SAVED_LAUNCH_MS
 } from './overlay-bench.utils';
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
@@ -31,7 +34,15 @@ type OverlayBench = {
    * far it is now, between redraws, as a live frame that moved the view without one would leave it.
    */
   savedLayerStats(reset?: boolean): SavedLayerStats;
+  /** Slides the saved graph along the time axis, as every graph-alignment spike's control does in the end. */
+  setOffset(ms: number): void;
+  /** The alignment task (?late=): where each Run's launch is drawn now, and how far apart they are (ms, saved - live). */
+  alignment(): Alignment | null;
 };
+
+/** A point on the page, in client px. */
+type PagePoint = { x: number; y: number };
+type Alignment = { offsetMs: number; errorMs: number; savedLaunch: PagePoint; liveLaunch: PagePoint };
 
 type SavedLayerStats = {
   drawMs: number[];
@@ -40,6 +51,9 @@ type SavedLayerStats = {
   misalignPx: number[];
   misalignNowPx?: number | null;
 };
+
+/** About half of the launch's 0.4 s rise: 1 - exp(-t / 0.4) = 0.5. */
+const HALF_RISE_MS = 277;
 
 const noStats = (): SavedLayerStats => ({ drawMs: [], scriptMs: [], lagsMs: [], misalignPx: [] });
 
@@ -61,6 +75,8 @@ declare global {
 /**
  * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099): the real graph in live mode, fed 10 synthetic
  * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`).
+ * `?late=<ms>` sets the alignment task (#1133-#1136): two Runs with a clear launch, the live one that much later into its
+ * graph than the saved one; `&blip=1` adds a throttle blip before the live launch.
  */
 @Component({
   selector: 'overlay-bench',
@@ -79,8 +95,12 @@ export default class OverlayBenchComponent {
     label: benchTopic(i),
     updates: new BehaviorSubject<GraphData[][]>([])
   }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  private readonly params = inject(ActivatedRoute).snapshot.queryParamMap;
+  private readonly lateMs = this.params.has('late') ? Number(this.params.get('late')) : undefined;
+  private readonly liveLaunch = this.start + SAVED_LAUNCH_MS + (this.lateMs ?? 0);
+  private readonly liveRun = { scale: 1.05, blip: this.params.get('blip') === '1' };
+  readonly savedOffsetMs = signal(0);
+  readonly savedGraph = this.buildSaved();
   // The saved graph's span, with or without it, so A/B runs plot the same axes
   readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
   readonly config = {
@@ -102,7 +122,9 @@ export default class OverlayBenchComponent {
       savedLayerStats: (reset = false) => {
         if (reset) this.stats = noStats();
         return { ...this.stats, misalignNowPx: misalignmentNow() };
-      }
+      },
+      setOffset: (ms) => this.savedOffsetMs.set(ms),
+      alignment: () => this.alignment()
     };
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
@@ -120,13 +142,43 @@ export default class OverlayBenchComponent {
     this.ready();
   }
 
+  private buildSaved(): SavedSeries[] {
+    if (this.lateMs !== undefined) return buildSavedLaunch(this.start);
+    return this.params.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  }
+
+  /** Each launch half way up T0's rise, where the eye matches the two, from the charts as drawn. */
+  private alignment(): Alignment | null {
+    const canvas = document.querySelector<HTMLCanvasElement>('graph canvas:not([data-layer])');
+    const chart = canvas && Chart.getChart(canvas);
+    if (this.lateMs === undefined || !chart) return null;
+    const { left, top } = canvas.getBoundingClientRect();
+    const { x, y } = chart.scales;
+    const offsetMs = this.savedOffsetMs();
+    const savedLaunch = this.start + SAVED_LAUNCH_MS + offsetMs;
+    const at = (launch: number) => ({
+      x: left + x.getPixelForValue(launch + HALF_RISE_MS),
+      y: top + y.getPixelForValue(launchValue(0, HALF_RISE_MS, { scale: 1, blip: false }))
+    });
+    return {
+      offsetMs,
+      errorMs: savedLaunch - this.liveLaunch,
+      savedLaunch: at(savedLaunch),
+      liveLaunch: at(this.liveLaunch)
+    };
+  }
+
+  private liveValue(i: number, t: number): number {
+    return this.lateMs === undefined ? benchValue(i, t) : launchValue(i, t - this.liveLaunch, this.liveRun);
+  }
+
   private ready(): void {
     document.body.dataset['ready'] = '1';
   }
 
   private feed(): void {
     for (const t of dueTimes(this.next, Date.now())) {
-      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: benchValue(i, t) }]]));
+      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: this.liveValue(i, t) }]]));
       this.next = t + BENCH_PERIOD_MS;
     }
   }

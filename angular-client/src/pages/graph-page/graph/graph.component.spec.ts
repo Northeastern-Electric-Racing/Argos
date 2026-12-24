@@ -823,6 +823,33 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expectInLine(c);
     });
 
+    it('slides along the time axis by its offset, in line with the live chart, without changing its samples', async () => {
+      const { c, drawn } = await renderOverlay();
+      const [{ times, values }] = SAVED;
+      const before = [Array.from(times), Array.from(values)];
+
+      fixture.componentRef.setInput('savedOffsetMs', 10_000);
+      await settle();
+
+      expect(drawn).toHaveBeenCalledTimes(1);
+      const points = savedChart().data.datasets[0].data as unknown as { x: number; y: number }[];
+      expect(points[0]).toEqual({ x: 10_000, y: 50 });
+      expectInLine(c);
+      expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+      expect([Array.from(times), Array.from(values)]).toEqual(before);
+    });
+
+    it('fits the y-axis to the saved lines the offset slides into view', async () => {
+      const { c } = await renderOverlay();
+
+      // Only the first sample (50) is left in the 0..100 s window
+      fixture.componentRef.setInput('savedOffsetMs', 60_000);
+      await settle();
+
+      expect(c.scales['y'].min).toBeGreaterThan(-50);
+      expect(c.scales['y'].max).toBeGreaterThanOrEqual(50);
+    });
+
     it('follows each saved line onto its live series axis with multiple y-axes', async () => {
       const current = topic('I', [{ x: 1_000, y: 1_000 }]);
       const c = await render({

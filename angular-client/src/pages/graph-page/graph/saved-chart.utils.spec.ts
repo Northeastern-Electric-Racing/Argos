@@ -56,6 +56,17 @@ describe('thinToColumns', () => {
     ]);
   });
 
+  it('slides the points drawn by the offset, leaving the saved times as they were', () => {
+    const t = times(0, 50, 100);
+    const v = Float64Array.from([1, 2, 3]);
+
+    expect(thinToColumns(t, v, 0, 2, view, 25)).toEqual([
+      { x: 25, y: 1 },
+      { x: 75, y: 2 }
+    ]);
+    expect(Array.from(t)).toEqual([0, 50, 100]);
+  });
+
   it('keeps each pixel column to its first, lowest, highest and last points, in time order', () => {
     // 10 points in one pixel column (x 10.0..10.9 ms)
     const t = Float64Array.from({ length: 10 }, (_, i) => 10 + i / 10);

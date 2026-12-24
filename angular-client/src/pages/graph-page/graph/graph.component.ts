@@ -2,6 +2,7 @@ import {
   Component,
   effect,
   input,
+  model,
   OnDestroy,
   ChangeDetectionStrategy,
   untracked,
@@ -93,6 +94,8 @@ export default class CustomGraphComponent implements OnDestroy {
   range = input<number | undefined>(undefined);
   /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
   savedGraph = input<readonly SavedSeries[]>([]);
+  /** How far (ms, later for positive) the saved graph is slid along the time axis. Its samples never change. */
+  savedOffsetMs = model(0);
   /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
@@ -103,6 +106,7 @@ export default class CustomGraphComponent implements OnDestroy {
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
+    offsetMs: () => this.savedOffsetMs(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -152,6 +156,11 @@ export default class CustomGraphComponent implements OnDestroy {
         this.savedChart.invalidate();
         this.updateChart();
       });
+    });
+
+    effect(() => {
+      this.savedOffsetMs();
+      untracked(() => this.updateChart());
     });
 
     effect(() => {

@@ -29,6 +29,36 @@ export function buildSavedGraph(start: number): SavedSeries[] {
   });
 }
 
+/** The alignment task's Runs: when each launches, in ms after its graph starts. */
+export const SAVED_LAUNCH_MS = 3_000;
+const LAUNCH_HEIGHT = 12;
+const BLIP = { beforeLaunchMs: 2_000, lengthMs: 400, height: 0.2 * LAUNCH_HEIGHT };
+
+/** What sets one alignment-task Run apart from another: how hard it launches, and a throttle blip on T0 before it. */
+export type LaunchRun = { scale: number; blip: boolean };
+
+/** Topic i's value `sinceLaunch` ms after a Run's launch (negative before it): level, then a sharp rise and a swing. */
+export function launchValue(i: number, sinceLaunch: number, { scale, blip }: LaunchRun): number {
+  const base = 20 * i + 0.1 * Math.sin((2 * Math.PI * sinceLaunch) / 137);
+  if (sinceLaunch < 0) {
+    const intoBlip = (sinceLaunch + BLIP.beforeLaunchMs) / BLIP.lengthMs;
+    const inBlip = blip && i === 0 && intoBlip > 0 && intoBlip < 1;
+    return base + (inBlip ? BLIP.height * Math.sin(Math.PI * intoBlip) : 0);
+  }
+  const seconds = sinceLaunch / 1000;
+  const swing = 0.6 + 0.4 * Math.cos((2 * Math.PI * seconds) / (4 + 0.3 * i));
+  return base + scale * LAUNCH_HEIGHT * (1 - Math.exp(-seconds / 0.4)) * swing;
+}
+
+/** The alignment task's saved graph: the same span and rate as buildSavedGraph, launching SAVED_LAUNCH_MS in. */
+export function buildSavedLaunch(start: number): SavedSeries[] {
+  return buildSavedGraph(start).map(({ key, times }, i) => ({
+    key,
+    times,
+    values: times.map((t) => launchValue(i, t - start - SAVED_LAUNCH_MS, { scale: 1, blip: false }))
+  }));
+}
+
 /** The sample times due from `next` up to `now`, every BENCH_PERIOD_MS, so a late timer catches up. */
 export function dueTimes(next: number, now: number): number[] {
   const times: number[] = [];

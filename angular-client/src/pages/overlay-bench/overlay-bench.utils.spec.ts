@@ -1,10 +1,13 @@
 import {
   benchValue,
   buildSavedGraph,
+  buildSavedLaunch,
   dueTimes,
+  launchValue,
   misalignmentPx,
   BENCH_TOPICS,
-  SAVED_DURATION_MS
+  SAVED_DURATION_MS,
+  SAVED_LAUNCH_MS
 } from './overlay-bench.utils';
 
 describe('benchValue', () => {
@@ -36,6 +39,32 @@ describe('buildSavedGraph', () => {
   it('is shifted 1 s from the live lines, so the two differ', () => {
     const { times, values } = saved.at(4)!;
     expect(values[500]).toBeCloseTo(benchValue(4, times[500] + 1_000), 12);
+  });
+});
+
+describe('launchValue', () => {
+  const clean = { scale: 1, blip: false };
+
+  it('is level before the launch, then rises sharply', () => {
+    expect(Math.abs(launchValue(0, -1_800, clean))).toBeLessThan(0.2);
+    expect(launchValue(0, 1_000, clean)).toBeGreaterThan(5);
+  });
+
+  it('blips on T0 only, before the launch, and well under its height', () => {
+    const blip = { scale: 1, blip: true };
+    expect(launchValue(0, -1_800, blip)).toBeCloseTo(launchValue(0, -1_800, clean) + 2.4, 9);
+    expect(launchValue(1, -1_800, blip)).toBe(launchValue(1, -1_800, clean));
+    expect(launchValue(0, 1_000, blip)).toBe(launchValue(0, 1_000, clean));
+  });
+});
+
+describe('buildSavedLaunch', () => {
+  it('launches SAVED_LAUNCH_MS into the saved graph', () => {
+    const [{ times, values }] = buildSavedLaunch(1_700_000_000_000);
+    const launch = SAVED_LAUNCH_MS / 10;
+    expect(times[launch] - times[0]).toBe(SAVED_LAUNCH_MS);
+    expect(Math.abs(values[launch - 1])).toBeLessThan(0.2);
+    expect(values[launch + 100]).toBeGreaterThan(5);
   });
 });
 

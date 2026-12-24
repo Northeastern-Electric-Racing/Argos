@@ -43,21 +43,23 @@ export function seriesExtent(times: Float64Array, values: Float64Array, min: num
  * The samples worth drawing from times[start..end), as Chart.js points at their own times: in each pixel column of a
  * plot `width` px wide showing [min, max], the first, lowest, highest and last samples, in time order (M4). Their
  * line rasterizes like the full-resolution one, so the saved chart gets a few thousand points a series, not 120k.
+ * `offsetMs` slides the points drawn along the time axis; `times` itself is only read.
  */
 export function thinToColumns(
   times: Float64Array,
   values: Float64Array,
   start: number,
   end: number,
-  { min, max, width }: { min: number; max: number; width: number }
+  { min, max, width }: { min: number; max: number; width: number },
+  offsetMs = 0
 ): GraphData[] {
   const out: GraphData[] = [];
   const scale = width / (max - min);
-  const columnOf = (i: number) => Math.floor((times[i] - min) * scale);
+  const columnOf = (i: number) => Math.floor((times[i] + offsetMs - min) * scale);
   let emitted = -1;
   const emit = (i: number) => {
     if (i <= emitted) return;
-    out.push({ x: times[i], y: values[i] });
+    out.push({ x: times[i] + offsetMs, y: values[i] });
     emitted = i;
   };
   for (let i = start; i < end; ) {
@@ -144,11 +146,11 @@ function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine
   });
 }
 
-/** What the saved chart is held to: the live chart's size, plot area, and each saved line's scale range and color. */
-function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
+/** What the saved chart is held to: the live chart's size, plot area, the offset, and each saved line's scale range and color. */
+function viewOf(chart: Chart<'line'>, lines: SavedLine[], offsetMs: number): unknown[] {
   const { chartArea, width, height, currentDevicePixelRatio, scales } = chart;
   const view: unknown[] = [chartArea.left, chartArea.top, chartArea.right, chartArea.bottom];
-  view.push(width, height, currentDevicePixelRatio, scales['x'].min, scales['x'].max);
+  view.push(width, height, currentDevicePixelRatio, scales['x'].min, scales['x'].max, offsetMs);
   for (const { axisId, color } of lines) view.push(axisId, scales[axisId].min, scales[axisId].max, color);
   return view;
 }
@@ -205,7 +207,8 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
  * plugin on the live chart reads its size, plot area and scales after every update and, only when they changed
  * (zoom, pan, resize, an axis range), holds the saved chart to them: the live plot area as layout padding around
  * hidden axes, the live x and y ranges as exact scale bounds, and the saved lines thinned to the plot's width. A live
- * frame that moves no scale leaves the saved chart alone. `fitY` fits the live y-axes to the saved lines in view too,
+ * frame that moves no scale leaves the saved chart alone. `offsetMs` slides the whole saved graph along the time axis
+ * (later for positive) without changing its samples. `fitY` fits the live y-axes to the saved lines in view too,
  * so the saved graph is never clipped and live points inside its range move no axis.
  *
  * After each redraw an alignment guard checks that the two charts really line up (see keepInLine). Out of line, the
@@ -215,6 +218,7 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
 export function createSavedChart(source: {
   canvas: () => HTMLCanvasElement | undefined;
   series: () => readonly SavedSeries[];
+  offsetMs: () => number;
   onDraw: (draw: SavedChartDraw) => void;
   onMisaligned: (mismatches: Mismatch[]) => void;
 }) {
@@ -267,6 +271,7 @@ export function createSavedChart(source: {
     };
     const targetScales: Record<string, ReturnType<typeof hiddenScale>> = { x: hiddenScale('x', x.min, x.max) };
     const view = { min: x.min, max: x.max, width: area.right - area.left };
+    const offsetMs = source.offsetMs();
     target.data.datasets = lines.map(({ series, axisId, color }) => {
       targetScales[axisId] ??= hiddenScale('y', scales[axisId].min, scales[axisId].max);
       let dataset = datasets.get(series.key);
@@ -274,8 +279,8 @@ export function createSavedChart(source: {
         dataset = { label: series.key, data: [] };
         datasets.set(series.key, dataset);
       }
-      const { start, end } = visibleSlice(series.times, x.min, x.max);
-      dataset.data = thinToColumns(series.times, series.values, start, end, view);
+      const { start, end } = visibleSlice(series.times, x.min - offsetMs, x.max - offsetMs);
+      dataset.data = thinToColumns(series.times, series.values, start, end, view, offsetMs);
       dataset.yAxisID = axisId;
       dataset.borderColor = color + SAVED_LINE.alpha;
       return dataset;
@@ -339,7 +344,10 @@ export function createSavedChart(source: {
   function axisExtent(chart: Chart<'line'>, axisId: string): Extent | undefined {
     // A saved graph that isn't shown doesn't stretch the live axes
     if (gaveUp) return undefined;
-    const bounds = xBoundsOf(chart);
+    const shown = xBoundsOf(chart);
+    const offsetMs = source.offsetMs();
+    // In the saved graph's own times
+    const bounds = { min: shown.min - offsetMs, max: shown.max - offsetMs };
     if (bounds.min !== extentBounds?.min || bounds.max !== extentBounds.max) {
       extents.clear();
       extentBounds = bounds;
@@ -370,7 +378,7 @@ export function createSavedChart(source: {
       const fresh = saved?.canvas !== canvas;
       const target = saved?.canvas === canvas ? saved : create(canvas);
       const lines = linesOf(chart, series);
-      const view = viewOf(chart, lines);
+      const view = viewOf(chart, lines, source.offsetMs());
       if (sameView(drawnView, view)) return;
       // The canvases' boxes on the page only change when the saved chart is new or resized
       const placed = fresh || target.width !== chart.width || target.height !== chart.height;
