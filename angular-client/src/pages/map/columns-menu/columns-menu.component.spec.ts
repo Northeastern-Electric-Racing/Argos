@@ -80,7 +80,7 @@ describe('ColumnsMenuComponent', () => {
     expect(trigger()).toBeNull();
   });
 
-  const names = ['Energy', 'Δ best', 'Wh/km', 'Avg kW', 'SoC at end', 'Max pack °C'];
+  const names = ['Energy', 'Δ best', 'Wh/km', 'Avg kW', 'SoC at end', 'Max pack °C', 'Faults'];
 
   it("lists the table's optional columns, Energy and Δ best ticked", async () => {
     const { read } = await setup();
@@ -91,11 +91,11 @@ describe('ColumnsMenuComponent', () => {
   it("shows a ticked column at once in its place in the table, whatever order they're ticked in, and hides an unticked one", async () => {
     const { page, choose } = await setup();
 
-    await choose('Max pack °C');
+    await choose('Faults');
     await choose('Wh/km');
     await choose('Energy');
 
-    expect(page.shownColumns()).toEqual(['delta', 'whPerKm', 'maxPackTemp']);
+    expect(page.shownColumns()).toEqual(['delta', 'whPerKm', 'faults']);
   });
 
   it('keeps its order when a column moves in the table, and shows the column there again once hidden', async () => {
@@ -114,7 +114,7 @@ describe('ColumnsMenuComponent', () => {
   it('stays open as columns are ticked, even as the page loses focus, until a click outside', async () => {
     const { fixture, open, panel, choose } = await setup();
 
-    await choose('Max pack °C');
+    await choose('Faults');
     await choose('Wh/km');
     expect(open()).toBe(true);
 

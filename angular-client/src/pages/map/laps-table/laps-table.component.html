@@ -72,6 +72,9 @@
               @default {
                 @if (row.cells[column.id]; as cell) {
                   <td [class]="cell.quiet ? classes.label : classes.cell" [attr.title]="cell.title">
+                    @if (cell.sign; as sign) {
+                      <ui-icon [name]="sign.glyph" size="xs" class="mr-1 align-middle" [class]="sign.color" />
+                    }
                     {{ cell.text }}
                   </td>
                 }

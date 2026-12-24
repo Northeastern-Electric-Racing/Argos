@@ -10,17 +10,19 @@ import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer
 import { topics } from 'src/utils/topic.utils';
 import { TimedLap } from 'src/utils/types.utils';
 import { ColumnDragDirective } from '../column-drag.directive';
+import { FAULT_KINDS, FaultTally, lapFaults, tally } from '../lap-faults';
 import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
 import { COLUMNS, END_GAP_PX, LapColumn, OptionalColumn, PINS_PX, isOptional } from '../laps-columns';
-import { MapPageService } from '../map-page.service';
+import { MapPageService, sameJson } from '../map-page.service';
 
 /** How often the live lap's time ticks, as the Lap Timer page's does */
 const TICK_MS = 100;
 /** How old the live lap's state of charge can be, as scylla's for a completed lap (its SOC_MAX_AGE_MS) */
 const SOC_MAX_AGE_MS = 5_000;
 
-// A quiet cell is dimmer, as the # and Δ best are: a value worked out from others, or a "—"
-type Cell = { text: string; title: string | null; quiet: boolean };
+// A quiet cell is dimmer, as the # and Δ best are: a value worked out from others, a "—", or no faults. A lap
+// with faults leads with the worst one's sign, as its pin has.
+type Cell = { text: string; title: string | null; quiet: boolean; sign?: { glyph: string; color: string } | null };
 type Cells = Record<Exclude<OptionalColumn, 'delta'>, Cell>;
 
 type LapRow = {
@@ -49,7 +51,7 @@ const read = (value: number | null, format: (value: number) => string, title: st
 
 type Measured = Pick<TimedLap, 'energyWh' | 'distanceM' | 'durationMs' | 'socEndPct' | 'maxPackTempC'>;
 /** A lap's cells, read as Compare reads them: a completed lap whole, the live one so far */
-const lapCells = (lap: Measured, noSoc = "No state of charge within 5 s of the lap's end."): Cells => {
+const lapCells = (lap: Measured, faults: FaultTally, noSoc = "No state of charge within 5 s of the lap's end."): Cells => {
   // With its energy known, a live lap's Wh/km and Avg kW are only missing until it has a distance and time to divide by
   const gap = lap.energyWh === null ? GAP_TITLE : null;
   return {
@@ -57,12 +59,19 @@ const lapCells = (lap: Measured, noSoc = "No state of charge within 5 s of the l
     whPerKm: read(whPerKm(lap.energyWh, lap.distanceM), formatWhPerKm, gap, true),
     avgKw: read(avgKw(lap.energyWh, lap.durationMs), formatKw, gap, true),
     socEnd: read(lap.socEndPct, (pct) => `${Math.round(pct)}%`, noSoc),
-    maxPackTemp: read(lap.maxPackTempC, formatCelsius, 'No pack temperature during this lap.')
+    maxPackTemp: read(lap.maxPackTempC, formatCelsius, 'No pack temperature during this lap.'),
+    // The glyph and the dimmer 0 make the laps with faults stand out down the column
+    faults: {
+      text: String(faults.count),
+      title: null,
+      quiet: faults.count === 0,
+      sign: faults.worst && FAULT_KINDS[faults.worst]
+    }
   };
 };
 
-// What each column sorts by, given a lap and its number; null is a "—". Δ best orders as Time does
-const sortKeys: Record<LapColumn, (lap: TimedLap, number: number) => number | null> = {
+// What each column sorts by, given a lap, its number and its fault count; null is a "—". Δ best orders as Time does
+const sortKeys: Record<LapColumn, (lap: TimedLap, number: number, faults: number) => number | null> = {
   number: (_, number) => number,
   time: (lap) => lap.durationMs,
   energy: (lap) => lap.energyWh,
@@ -70,7 +79,8 @@ const sortKeys: Record<LapColumn, (lap: TimedLap, number: number) => number | nu
   whPerKm: (lap) => whPerKm(lap.energyWh, lap.distanceM),
   avgKw: (lap) => avgKw(lap.energyWh, lap.durationMs),
   socEnd: (lap) => lap.socEndPct,
-  maxPackTemp: (lap) => lap.maxPackTempC
+  maxPackTemp: (lap) => lap.maxPackTempC,
+  faults: (_, __, faults) => faults
 };
 
 const header = tw(
@@ -129,7 +139,7 @@ export default class LapsTableComponent {
     if (!live) return null;
     const socEndPct = soc && live.lastFixMs - soc.timeMs <= SOC_MAX_AGE_MS ? soc.pct : null;
     const soFar = { ...live, durationMs: live.lastFixMs - live.startMs, socEndPct };
-    return lapCells(soFar, 'No recent state of charge.');
+    return lapCells(soFar, tally(lapFaults(this.page.faults(), live.startMs, Infinity)), 'No recent state of charge.');
   });
 
   /**
@@ -159,6 +169,7 @@ export default class LapsTableComponent {
    */
   private completed = computed(() => {
     const laps = this.page.laps();
+    const faults = this.faultCounts();
     const completed = lapTable(laps).map(
       ({ number, time, deltaToBest, isBest }): LapRow => ({
         startMs: laps[number - 1].startMs,
@@ -167,12 +178,12 @@ export default class LapsTableComponent {
         delta: isBest ? formatMs(0) : deltaToBest,
         tone: isBest ? 'good' : 'plain',
         live: false,
-        cells: lapCells(laps[number - 1])
+        cells: lapCells(laps[number - 1], faults[number - 1])
       })
     );
     const sort = this.page.lapSort();
     if (sort) {
-      const key = (row: LapRow) => sortKeys[sort.column](laps[row.number - 1], row.number);
+      const key = (row: LapRow) => sortKeys[sort.column](laps[row.number - 1], row.number, faults[row.number - 1].count);
       const sign = sort.direction === 'ascending' ? 1 : -1;
       completed.sort((a, b) => {
         const [x, y] = [key(a), key(b)];
@@ -249,6 +260,11 @@ export default class LapsTableComponent {
     const [focus, ghost] = this.page.tickedLaps();
     return ghost ? { [focus.lap.startMs]: 'focus', [ghost.lap.startMs]: 'ghost' } : {};
   });
+
+  private faultCounts = computed(
+    () => this.page.laps().map((lap) => tally(lapFaults(this.page.faults(), lap.startMs, lap.endMs))),
+    { equal: sameJson }
+  );
 
   // Titles a step smaller than the rows, and faint rules between them, so the numbers lead
   protected readonly classes = {
