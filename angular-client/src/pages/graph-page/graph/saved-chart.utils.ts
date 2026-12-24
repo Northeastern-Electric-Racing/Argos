@@ -108,9 +108,10 @@ const SIDES = ['left', 'top', 'right', 'bottom'] as const;
 /**
  * Where the saved chart is out of line with the live one, from numbers Chart.js already holds (no DOM layout read):
  * the plot area's four sides, and, on each of the saved chart's axes, the pixel each chart puts the live axis's min
- * and max at. About ten numbers; empty when every one is within ALIGNMENT_TOLERANCE_PX.
+ * and max at (on the x-axis, `offsetMs` earlier in the saved chart). About ten numbers; empty when every one is within
+ * ALIGNMENT_TOLERANCE_PX.
  */
-export function measureAlignment(live: AlignedChart, saved: AlignedChart): Mismatch[] {
+export function measureAlignment(live: AlignedChart, saved: AlignedChart, offsetMs = 0): Mismatch[] {
   const mismatches = SIDES.flatMap((side) => compare(`chartArea.${side}`, live.chartArea[side], saved.chartArea[side]));
   for (const [id, savedScale] of Object.entries(saved.scales)) {
     const liveScale = live.scales[id];
@@ -120,8 +121,9 @@ export function measureAlignment(live: AlignedChart, saved: AlignedChart): Misma
     }
     for (const end of ['min', 'max'] as const) {
       const value = liveScale[end];
+      const savedValue = id === 'x' ? value - offsetMs : value;
       const measure = `${id}.getPixelForValue(${end})`;
-      mismatches.push(...compare(measure, liveScale.getPixelForValue(value), savedScale.getPixelForValue(value)));
+      mismatches.push(...compare(measure, liveScale.getPixelForValue(value), savedScale.getPixelForValue(savedValue)));
     }
   }
   return mismatches;
@@ -144,11 +146,21 @@ function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine
   });
 }
 
-/** What the saved chart is held to: the live chart's size, plot area, and each saved line's scale range and color. */
-function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
+/**
+ * The saved graph's own times under a live x range, when it is drawn `offsetMs` later. This is all an offset does: the
+ * saved chart shows an earlier stretch of time over the same pixels, and its points keep their times.
+ */
+const savedRange = ({ min, max }: Extent, offsetMs: number): Extent => ({ min: min - offsetMs, max: max - offsetMs });
+
+/**
+ * What the saved chart is held to: the live chart's size, plot area, the saved graph's times under it (see savedRange),
+ * and each saved line's scale range and color.
+ */
+function viewOf(chart: Chart<'line'>, lines: SavedLine[], offsetMs: number): unknown[] {
   const { chartArea, width, height, currentDevicePixelRatio, scales } = chart;
+  const { min, max } = savedRange(scales['x'], offsetMs);
   const view: unknown[] = [chartArea.left, chartArea.top, chartArea.right, chartArea.bottom];
-  view.push(width, height, currentDevicePixelRatio, scales['x'].min, scales['x'].max);
+  view.push(width, height, currentDevicePixelRatio, min, max);
   for (const { axisId, color } of lines) view.push(axisId, scales[axisId].min, scales[axisId].max, color);
   return view;
 }
@@ -203,10 +215,11 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
 /**
  * A saved graph drawn by a second Chart.js chart, on its own canvas under the live chart's (transparent) one. A
  * plugin on the live chart reads its size, plot area and scales after every update and, only when they changed
- * (zoom, pan, resize, an axis range), holds the saved chart to them: the live plot area as layout padding around
- * hidden axes, the live x and y ranges as exact scale bounds, and the saved lines thinned to the plot's width. A live
- * frame that moves no scale leaves the saved chart alone. `fitY` fits the live y-axes to the saved lines in view too,
- * so the saved graph is never clipped and live points inside its range move no axis.
+ * (zoom, pan, resize, an axis range, the saved graph's offset), holds the saved chart to them: the live plot area as
+ * layout padding around hidden axes, the live x (less the offset) and y ranges as exact scale bounds, and the saved
+ * lines thinned to the plot's width. A live frame that moves no scale leaves the saved chart alone. `fitY` fits the
+ * live y-axes to the saved lines in view too, so the saved graph is never clipped and live points inside its range move
+ * no axis.
  *
  * After each redraw an alignment guard checks that the two charts really line up (see keepInLine). Out of line, the
  * saved chart is hidden at once and rebuilt once; still out, it stays hidden for good and `onMisaligned` tells the
@@ -215,6 +228,8 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
 export function createSavedChart(source: {
   canvas: () => HTMLCanvasElement | undefined;
   series: () => readonly SavedSeries[];
+  /** How much later (ms; negative for earlier) than its own times the whole saved graph is drawn. */
+  offsetMs: () => number;
   onDraw: (draw: SavedChartDraw) => void;
   onMisaligned: (mismatches: Mismatch[]) => void;
 }) {
@@ -257,7 +272,7 @@ export function createSavedChart(source: {
    */
   function mirror(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: SavedLine[]): number {
     const { chartArea: area, scales } = chart;
-    const { x } = scales;
+    const { min, max } = savedRange(scales['x'], source.offsetMs());
     const options = target.config.options!;
     // With no axis, legend or title shown, the plot area is the canvas less this padding: the live plot area exactly.
     // autoPadding would widen any side under half a line's width.
@@ -265,8 +280,8 @@ export function createSavedChart(source: {
       autoPadding: false,
       padding: { left: area.left, top: area.top, right: chart.width - area.right, bottom: chart.height - area.bottom }
     };
-    const targetScales: Record<string, ReturnType<typeof hiddenScale>> = { x: hiddenScale('x', x.min, x.max) };
-    const view = { min: x.min, max: x.max, width: area.right - area.left };
+    const targetScales: Record<string, ReturnType<typeof hiddenScale>> = { x: hiddenScale('x', min, max) };
+    const view = { min, max, width: area.right - area.left };
     target.data.datasets = lines.map(({ series, axisId, color }) => {
       targetScales[axisId] ??= hiddenScale('y', scales[axisId].min, scales[axisId].max);
       let dataset = datasets.get(series.key);
@@ -274,7 +289,7 @@ export function createSavedChart(source: {
         dataset = { label: series.key, data: [] };
         datasets.set(series.key, dataset);
       }
-      const { start, end } = visibleSlice(series.times, x.min, x.max);
+      const { start, end } = visibleSlice(series.times, min, max);
       dataset.data = thinToColumns(series.times, series.values, start, end, view);
       dataset.yAxisID = axisId;
       dataset.borderColor = color + SAVED_LINE.alpha;
@@ -299,7 +314,7 @@ export function createSavedChart(source: {
    * `placed`, also the canvases' boxes, which forces a layout, so only for a new or resized saved chart.
    */
   function misalignment(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, placed: boolean): Mismatch[] {
-    const mismatches = measureAlignment(chart, target);
+    const mismatches = measureAlignment(chart, target, source.offsetMs());
     if (placed) {
       mismatches.push(...measurePlacement(chart.canvas.getBoundingClientRect(), target.canvas.getBoundingClientRect()));
     }
@@ -335,11 +350,11 @@ export function createSavedChart(source: {
     return false;
   }
 
-  /** The saved lines' value range on an axis in the x window being laid out; recomputed only when that moves. */
+  /** The saved lines' value range on an axis in the x window being laid out; recomputed only when that or they move. */
   function axisExtent(chart: Chart<'line'>, axisId: string): Extent | undefined {
     // A saved graph that isn't shown doesn't stretch the live axes
     if (gaveUp) return undefined;
-    const bounds = xBoundsOf(chart);
+    const bounds = savedRange(xBoundsOf(chart), source.offsetMs());
     if (bounds.min !== extentBounds?.min || bounds.max !== extentBounds.max) {
       extents.clear();
       extentBounds = bounds;
@@ -370,7 +385,7 @@ export function createSavedChart(source: {
       const fresh = saved?.canvas !== canvas;
       const target = saved?.canvas === canvas ? saved : create(canvas);
       const lines = linesOf(chart, series);
-      const view = viewOf(chart, lines);
+      const view = viewOf(chart, lines, source.offsetMs());
       if (sameView(drawnView, view)) return;
       // The canvases' boxes on the page only change when the saved chart is new or resized
       const placed = fresh || target.width !== chart.width || target.height !== chart.height;

@@ -663,19 +663,25 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(c.scales['x'].min).toBeCloseTo(min, 3);
       expect(c.scales['x'].max).toBeCloseTo(max, 3);
     };
-    /** The saved chart has the live chart's plot area and x and y ranges, so a value lands on the same pixel in both. */
-    const expectInLine = (live: Chart, axisId = 'y') => {
+    /**
+     * The saved chart has the live chart's plot area and x and y ranges, so a value lands on the same pixel in both; a
+     * saved graph with an offset, a time that much earlier.
+     */
+    const expectInLine = (live: Chart, axisId = 'y', offsetMs = 0) => {
       const s = savedChart();
       for (const side of ['left', 'top', 'right', 'bottom'] as const) {
         expect(s.chartArea[side]).toBeCloseTo(live.chartArea[side], 9);
       }
-      for (const id of ['x', axisId]) {
-        expect(s.scales[id].min).toBe(live.scales[id].min);
-        expect(s.scales[id].max).toBe(live.scales[id].max);
+      for (const [id, offset] of [
+        ['x', offsetMs],
+        [axisId, 0]
+      ] as const) {
+        expect(s.scales[id].min + offset).toBe(live.scales[id].min);
+        expect(s.scales[id].max + offset).toBe(live.scales[id].max);
       }
       const { min, max } = live.scales['x'];
       for (const t of [min, (min + max) / 2, max]) {
-        expect(s.scales['x'].getPixelForValue(t)).toBeCloseTo(live.scales['x'].getPixelForValue(t), 6);
+        expect(s.scales['x'].getPixelForValue(t - offsetMs)).toBeCloseTo(live.scales['x'].getPixelForValue(t), 6);
       }
       for (const v of [live.scales[axisId].min, 0, live.scales[axisId].max]) {
         expect(s.scales[axisId].getPixelForValue(v)).toBeCloseTo(live.scales[axisId].getPixelForValue(v), 6);
@@ -862,6 +868,164 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(Chart.getChart(canvas)).toBeUndefined();
     });
 
+    describe('offset', () => {
+      /** Where the saved line's points are drawn, in pixels. */
+      const drawnAt = () =>
+        savedChart()
+          .getDatasetMeta(0)
+          .data.map(({ x }) => x);
+      /** Where the live chart puts each of the saved points' times, `offset` ms later. */
+      const pixelsAt = (c: Chart, offset: number) =>
+        SAVED_POINTS.map(([t]) => expect.closeTo(c.scales['x'].getPixelForValue(t + offset), 6));
+
+      async function offsetBy(ms: number) {
+        fixture.componentInstance.savedOffsetMs.set(ms);
+        await settle();
+      }
+
+      it('starts at 0, where live plotting starts', async () => {
+        const { c } = await renderOverlay();
+
+        expect(fixture.componentInstance.savedOffsetMs()).toBe(0);
+        expect(drawnAt()).toEqual(pixelsAt(c, 0));
+      });
+
+      it('draws the whole saved graph that much later or earlier, and back where it was at 0', async () => {
+        const { c } = await renderOverlay();
+
+        await offsetBy(12_340);
+        expect(drawnAt()).toEqual(pixelsAt(c, 12_340));
+        await offsetBy(-5_000);
+        expect(drawnAt()).toEqual(pixelsAt(c, -5_000));
+        await offsetBy(0);
+        expect(drawnAt()).toEqual(pixelsAt(c, 0));
+      });
+
+      it("never changes the saved graph's points: not the given series, nor the times and values drawn", async () => {
+        const [given] = SAVED;
+        const before = { times: given.times.slice(), values: given.values.slice() };
+        await renderOverlay();
+
+        for (const ms of [12_340, -5_000, 70, 0]) {
+          await offsetBy(ms);
+          expect(fixture.componentInstance.savedGraph()[0]).toBe(given);
+          expect(given.times).toEqual(before.times);
+          expect(given.values).toEqual(before.values);
+          expect(savedChart().data.datasets[0].data).toEqual(SAVED_POINTS.map(([x, y]) => ({ x, y })));
+        }
+      });
+
+      it('moves every line of the saved graph together', async () => {
+        const second = saved('I 0', SAVED_POINTS);
+        const { c } = await renderOverlay(undefined, [SAVED[0], second]);
+
+        await offsetBy(3_000);
+
+        for (const index of [0, 1]) {
+          const xs = savedChart()
+            .getDatasetMeta(index)
+            .data.map(({ x }) => x);
+          expect(xs).toEqual(pixelsAt(c, 3_000));
+        }
+      });
+
+      it('leaves the live chart alone: its lines, and the window it shows, zoomed or not', async () => {
+        const { c } = await renderOverlay();
+        const points = [...(c.data.datasets[0].data as GraphData[])];
+
+        await offsetBy(12_000);
+        expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+        fixture.componentInstance.zoomBy(1.5);
+        await offsetBy(20_000);
+
+        expectWindow(c, 25_000, 75_000);
+        expect(fixture.componentInstance.zoomed()).toBe(true);
+        expect(c.data.datasets[0].data).toEqual(points);
+      });
+
+      it('is kept through zoom, pan, reset zoom and live points', async () => {
+        const { c, voltage } = await renderOverlay();
+        await offsetBy(4_000);
+
+        fixture.componentInstance.zoomBy(1.5, 0);
+        expect(savedChart().scales['x'].getPixelForValue(0)).toBeCloseTo(c.scales['x'].getPixelForValue(4_000), 6);
+        fixture.componentInstance.panBy(10_000);
+        voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+        expect(savedChart().scales['x'].getPixelForValue(0)).toBeCloseTo(c.scales['x'].getPixelForValue(4_000), 6);
+        fixture.componentInstance.resetZoom();
+        await settle();
+
+        expect(fixture.componentInstance.savedOffsetMs()).toBe(4_000);
+        expect(drawnAt()).toEqual(pixelsAt(c, 4_000));
+      });
+
+      it('redraws the saved graph once a frame, however many nudges come in it', async () => {
+        const { drawn } = await renderOverlay();
+
+        for (let i = 1; i <= 5; i++) fixture.componentInstance.savedOffsetMs.set(i * 100);
+        await settle();
+        expect(drawn).toHaveBeenCalledTimes(1);
+
+        fixture.componentInstance.savedOffsetMs.set(500);
+        await settle();
+        expect(drawn).toHaveBeenCalledTimes(1);
+      });
+
+      it('fits the y-axis to the saved lines the offset leaves in view', async () => {
+        const { c } = await renderOverlay();
+
+        await offsetBy(60_000); // only the saved line's fall from 50 at 60 s stays in view, not its -50 at 110 s
+
+        expect(c.scales['y'].min).toBeGreaterThan(-50);
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(50);
+        expectInLine(c, 'y', 60_000);
+      });
+
+      it('slides right out of view and back without counting as out of line', async () => {
+        const { c } = await renderOverlay();
+
+        await offsetBy(-86_400_000);
+        expect(fixture.componentInstance.savedChartMisaligned()).toBe(false);
+        await offsetBy(0);
+
+        expect(drawnAt()).toEqual(pixelsAt(c, 0));
+      });
+
+      it('has its controls only while there is a saved graph to slide', async () => {
+        const controls = () => (fixture.nativeElement as HTMLElement).querySelector('[aria-label="Saved graph offset"]');
+        await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+        expect(controls()).toBeNull();
+
+        fixture.componentRef.setInput('savedGraph', SAVED);
+        await settle();
+        expect(controls()).not.toBeNull();
+      });
+
+      it('slides by exactly what the controls say, and Reset Offset puts it back', async () => {
+        const { c } = await renderOverlay();
+
+        toolbarButton('+10 s').click();
+        toolbarButton('−0.1 s').click();
+        await settle();
+        expect(drawnAt()).toEqual(pixelsAt(c, 9_900));
+
+        toolbarButton('Reset Offset').click();
+        await settle();
+        expect(drawnAt()).toEqual(pixelsAt(c, 0));
+      });
+
+      it('goes back to 0 for another saved graph', async () => {
+        await renderOverlay();
+        await offsetBy(4_000);
+
+        fixture.componentRef.setInput('savedGraph', [saved('V 0', SAVED_POINTS)]);
+        await settle();
+
+        expect(fixture.componentInstance.savedOffsetMs()).toBe(0);
+      });
+    });
+
     describe('alignment guard', () => {
       const BANNER = "Saved graph couldn't line up with live data — please reload.";
       const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
@@ -961,6 +1125,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(savedCanvas()!.style.visibility).toBe('hidden');
         expect(Chart.getChart(savedCanvas()!)).toBeUndefined();
         expect(banner()?.textContent?.trim()).toBe(BANNER);
+        // With no saved graph on show, there is nothing to nudge
+        expect(toolbarButton('+1 s')).toBeUndefined();
       });
 
       it('does not retry after giving up, however the view changes', async () => {

@@ -10,6 +10,7 @@ import {
   ElementRef,
   viewChild,
   signal,
+  linkedSignal,
   afterNextRender,
   output
 } from '@angular/core';
@@ -44,6 +45,7 @@ import {
   yAxisIdFor
 } from './graph-chart.utils';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import SavedOffsetComponent from './saved-offset/saved-offset.component';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -64,7 +66,7 @@ function download(href: string, extension: string): void {
   templateUrl: './graph.component.html',
   // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
   host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, SavedOffsetComponent],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
@@ -97,12 +99,21 @@ export default class CustomGraphComponent implements OnDestroy {
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
   savedChartDrawn = output<SavedChartDraw>();
+  /**
+   * How much later (ms; negative for earlier) than its own times the whole saved graph is drawn, to line up two Runs
+   * whose moments sit apart. Only where it sits changes, never its points; another saved graph starts back at 0.
+   */
+  readonly savedOffsetMs = linkedSignal<readonly SavedSeries[], number>({
+    source: this.savedGraph,
+    computation: () => 0
+  });
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
+    offsetMs: () => this.savedOffsetMs(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -152,6 +163,12 @@ export default class CustomGraphComponent implements OnDestroy {
         this.savedChart.invalidate();
         this.updateChart();
       });
+    });
+
+    effect(() => {
+      // Merged into one redraw per frame, however fast the nudges come (see updateChart)
+      this.savedOffsetMs();
+      untracked(() => this.updateChart());
     });
 
     effect(() => {
