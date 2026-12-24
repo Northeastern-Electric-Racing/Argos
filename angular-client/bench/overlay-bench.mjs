@@ -1,19 +1,20 @@
 // The graph-overlay benchmark (#842's spikes): opens /overlay-bench in Chromium for each scenario, measures frame
 // pacing, frames drawn, long tasks and heap in the page, and prints one JSON object.
 //
-//   node bench/overlay-bench.mjs <url> [--extra] [--headed]
+//   node bench/overlay-bench.mjs <url> [--extra] [--nudge] [--headed]
 //
 // <url> is the client's origin (http://localhost:4203) or its /overlay-bench URL. Scenarios: A without the saved
 // layer; B with it; C with it, zoomed 2x then panned -60 s / +60 s alternately every 2 s. --extra adds D, zoomed 2x
 // then panned 1 s every frame, turning every 2 s, as a continuous shift-drag would, and controls C0 and D0: C and D
-// without the saved layer, for the live chart's own cost of a zoom or pan. Each runs 5 s of warm-up, then 30 s
-// measured. Requests to other origins (a local scylla-server) are blocked. Progress goes to stderr.
+// without the saved layer, for the live chart's own cost of a zoom or pan. --nudge adds N, B with an arrow key held
+// down on the saved graph's offset (#1136), at a keyboard's 30 repeats a second and turning every 2 s, and NR, the same
+// on the shorter pair of Runs (?runs=clean). Each runs 5 s of warm-up, then 30 s measured. Requests to other origins (a
+// local scylla-server) are blocked. Progress goes to stderr.
 // Headless by default, at 1x on software rendering; BENCH_GPU=1 runs it on the GPU (ANGLE on Metal, macOS). --headed
 // opens Google Chrome in a visible window at the display's own pixel ratio and refresh rate, on the GPU unless BENCH_SW=1.
 // Frames come from a Chrome trace, one per vsync: fresh (the live chart moved on screen), stale (the screen updated
 // without the main thread's update), dropped (nothing presented for a vsync that had something to show).
-import { execSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { launch, openBench } from './browser.mjs';
 
 const WARM_UP_MS = 5_000;
 const MEASURE_MS = 30_000;
@@ -22,15 +23,8 @@ const SLOW_FRAME_MS = 20;
 /** How long after a zoom or pan its frames count towards afterChange. */
 const AFTER_CHANGE_MS = 250;
 
-/** Playwright isn't a dependency of the client; use a global install when the client doesn't have it. */
-async function loadPlaywright() {
-  try {
-    return await import('playwright');
-  } catch {
-    const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    return createRequire(`${root}/`)('playwright');
-  }
-}
+/** How often a held key repeats. */
+const KEY_REPEAT_MS = 33;
 
 const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
@@ -45,6 +39,12 @@ const scenarios = [
         { name: 'D', saved: 1, driver: 'drag' },
         { name: 'D0', saved: 0, driver: 'drag' }
       ]
+    : []),
+  ...(args.includes('--nudge')
+    ? [
+        { name: 'N', saved: 1, driver: 'nudge' },
+        { name: 'NR', runs: 'clean', driver: 'nudge' }
+      ]
     : [])
 ];
 
@@ -53,6 +53,11 @@ function startDriver(driver) {
   const changes = [];
   window.__benchChanges = changes;
   if (!driver) return;
+  if (driver === 'nudge') {
+    // Its keys are pressed from outside the page (see holdArrowKeys)
+    window.addEventListener('keydown', () => changes.push(performance.now()), true);
+    return;
+  }
   const bench = window.overlayBench;
   bench.zoom(2);
   changes.push(performance.now());
@@ -77,6 +82,28 @@ function startDriver(driver) {
     frame = requestAnimationFrame(step);
     window.__benchStopDriver = () => cancelAnimationFrame(frame);
   }
+}
+
+/** Holds an arrow key down with real key events, turning every 2 s so the saved graph stays about where it was. */
+function holdArrowKeys(page) {
+  let held = true;
+  const holding = (async () => {
+    await page.getByRole('button', { name: '+0.1 s' }).focus();
+    for (let key = 'ArrowRight'; held; key = key === 'ArrowRight' ? 'ArrowLeft' : 'ArrowRight') {
+      const until = Date.now() + 2_000;
+      while (held && Date.now() < until) {
+        const next = Date.now() + KEY_REPEAT_MS;
+        // Pressed again without being let go, which the page sees as a repeat
+        await page.keyboard.down(key);
+        await new Promise((resolve) => setTimeout(resolve, Math.max(0, next - Date.now())));
+      }
+      await page.keyboard.up(key);
+    }
+  })();
+  return async () => {
+    held = false;
+    await holding;
+  };
 }
 
 /** In the page: starts recording frames and long tasks, and clears what came before. */
@@ -158,35 +185,8 @@ function webglRenderer() {
   return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 }
 
-const { chromium } = await loadPlaywright();
 const headed = args.includes('--headed');
-// Headed: BENCH_SW=1 turns the GPU off (software compositing, SwiftShader for WebGL), and occluded-window throttling
-// is off so a covered window keeps drawing.
-const browser = await chromium.launch(
-  headed
-    ? {
-        channel: 'chrome',
-        headless: false,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          '--window-size=1440,1000',
-          '--window-position=0,0',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-background-timer-throttling',
-          ...(process.env.BENCH_SW ? ['--disable-gpu', '--enable-unsafe-swiftshader'] : [])
-        ]
-      }
-    : {
-        headless: true,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
-        ]
-      }
-);
+const browser = await launch({ headed });
 
 /**
  * Frames the page's compositor reported in the trace (the PipelineReporter events behind DevTools' frames track), one
@@ -232,23 +232,13 @@ function framesFromTrace(buffer) {
 const output = { url: benchUrl.origin, renderer: null, scenarios: {} };
 try {
   for (const scenario of scenarios) {
-    const context = await browser.newContext({ viewport: headed ? null : { width: 1440, height: 900 } });
-    // Synthetic data only: cut the app shell off from any backend running on this machine, whose live topics would
-    // load the main thread unevenly across scenarios. The dev server (same origin) still serves the client.
-    await context.route(
-      (url) => url.origin !== benchUrl.origin,
-      (route) => route.abort()
-    );
-    await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close());
-    const page = await context.newPage();
-    page.on('pageerror', (error) => console.error(`[${scenario.name}] page error: ${error.message}`));
     const url = new URL(benchUrl);
-    url.searchParams.set('saved', String(scenario.saved));
-    console.error(`[${scenario.name}] ${url}`);
-    await page.goto(url.href);
-    await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 120_000 });
+    if (scenario.runs) url.searchParams.set('runs', scenario.runs);
+    else url.searchParams.set('saved', String(scenario.saved));
+    const { context, page } = await openBench(browser, url, { headed, name: scenario.name });
     output.renderer ??= await page.evaluate(webglRenderer);
     await page.evaluate(startDriver, scenario.driver ?? null);
+    const letGo = scenario.driver === 'nudge' ? holdArrowKeys(page) : undefined;
     await page.waitForTimeout(WARM_UP_MS);
     await browser.startTracing(page, {
       categories: ['disabled-by-default-devtools.timeline.frame', 'benchmark', 'devtools.timeline']
@@ -257,6 +247,7 @@ try {
     await page.waitForTimeout(MEASURE_MS);
     const result = await page.evaluate(stopMeasure, { slowFrameMs: SLOW_FRAME_MS, afterChangeMs: AFTER_CHANGE_MS });
     result.frames = framesFromTrace(await browser.stopTracing());
+    await letGo?.();
     result.screen = await page.evaluate(() => ({ dpr: devicePixelRatio, width: innerWidth, height: innerHeight }));
     // usedJSHeapSize at the end counts garbage the live chart makes every frame; after a GC it is what stays
     await (await context.newCDPSession(page)).send('HeapProfiler.collectGarbage');
