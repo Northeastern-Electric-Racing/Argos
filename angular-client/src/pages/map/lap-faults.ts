@@ -13,8 +13,15 @@ type FaultKind = keyof typeof FAULT_KINDS;
 export const faultKind = (fault: FaultData): FaultKind => (fault.name.startsWith('Non-Critical/') ? 'warning' : 'critical');
 
 /**
- * The faults that began from `startMs` up to (not including) `endMs`, on the car's clock as laps are, so a
- * fault at a crossing is in one lap only
+ * The faults that began from `startMs` up to (not including) `endMs`, on the car's clock as laps are: Compare and the
+ * laps table both count a lap's faults with it, so they agree, and a fault at a crossing counts in one lap only
  */
 export const lapFaults = (faults: FaultData[], startMs: number, endMs: number) =>
   faults.filter((fault) => fault.occurredAt.getTime() >= startMs && fault.occurredAt.getTime() < endMs);
+
+/** A lap's faults for the laps table: how many, and the kind of the worst */
+export type FaultTally = { count: number; worst: FaultKind | null };
+export const tally = (faults: FaultData[]): FaultTally => {
+  const kinds = faults.map(faultKind);
+  return { count: kinds.length, worst: kinds.includes('critical') ? 'critical' : kinds[0] ?? null };
+};

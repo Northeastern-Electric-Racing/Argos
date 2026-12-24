@@ -324,7 +324,7 @@ describe('MapComponent live trace and laps', () => {
 
     const rows = [...fixture.nativeElement.querySelectorAll('map-laps-table tbody tr')] as HTMLTableRowElement[];
     const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
-    expect(cells).toEqual([['', '1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—']]);
+    expect(cells).toEqual([['', '1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—', '0']]);
     expect(page.live()).toBeNull();
     expect(page.colorScale()).toBeNull();
   });
@@ -836,7 +836,7 @@ describe('MapComponent map', () => {
   });
 
   it("opens on the saved track's lines, with the columns, sidebar width and coloring saved with it", () => {
-    saveView({ trackId: 7, columns: showing('energy', 'delta', 'maxPackTemp'), sidebarPx: 400, colorBy: 'hv' });
+    saveView({ trackId: 7, columns: showing('energy', 'delta', 'faults'), sidebarPx: 400, colorBy: 'hv' });
     const view = setup();
     const fitBounds = loadMap(view);
     TestBed.tick();
@@ -849,7 +849,7 @@ describe('MapComponent map', () => {
       [-84, 42],
       [-84, 42.001]
     ]);
-    expect(view.page.shownColumns()).toEqual(['energy', 'delta', 'maxPackTemp']);
+    expect(view.page.shownColumns()).toEqual(['energy', 'delta', 'faults']);
     expect(view.page.sidebarPx()).toBe(400);
     expect(view.page.colorBy()).toBe('hv');
   });

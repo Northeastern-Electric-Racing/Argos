@@ -3,11 +3,12 @@ import { tableClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, signed } from 'src/utils/lap-timer.types';
 import { TimedLap } from 'src/utils/types.utils';
+import { lapFaults } from '../lap-faults';
 import LapLabelComponent from '../lap-label/lap-label.component';
 import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
 import { MapPageService, TickedLap, untimed } from '../map-page.service';
 
-/** A lap's five measures, in the order of ROWS */
+/** A lap's six measures, in the order of ROWS */
 type Measures = (number | null)[];
 type Cell = { text: string; title: string | null };
 
@@ -22,21 +23,22 @@ const ROWS = [
   { name: 'Energy', format: formatWh, delta: signed(1, ' Wh'), fromEnergy: true },
   { name: 'Wh/km', format: formatWhPerKm, delta: signed(0, ''), fromEnergy: true },
   { name: 'Avg power', format: formatKw, delta: signed(1, ' kW'), fromEnergy: true },
-  { name: 'Max pack °C', format: formatCelsius, delta: signed(1, '°'), fromEnergy: false }
+  { name: 'Max pack °C', format: formatCelsius, delta: signed(1, '°'), fromEnergy: false },
+  { name: 'Faults', format: String, delta: signed(0, ''), fromEnergy: false }
 ];
 
 /** A lap's measures over `timeMs` and `distanceM`, with `energyWh` used: Wh/km over its distance, power over its time */
-const measures = (timeMs: number, energyWh: number | null, distanceM: number, maxPackTempC: number | null) => [
-  timeMs,
-  energyWh,
-  whPerKm(energyWh, distanceM),
-  avgKw(energyWh, timeMs),
-  maxPackTempC
-];
+const measures = (
+  timeMs: number,
+  energyWh: number | null,
+  distanceM: number,
+  maxPackTempC: number | null,
+  faults: number
+) => [timeMs, energyWh, whPerKm(energyWh, distanceM), avgKw(energyWh, timeMs), maxPackTempC, faults];
 
 /**
  * Compare, in the Laps tab: the two ticked laps side by side, the focus (the newer) then the ghost, and the focus less
- * the ghost, for five measures. Two completed laps compare whole. The live lap compares so far, with the past lap up to
+ * the ghost, for six measures. Two completed laps compare whole. The live lap compares so far, with the past lap up to
  * the same distance from the start line, and as it completes the two compare whole. Ticking laps in the laps table is
  * the only way in: with fewer than two ticked, the header line asks for them and the values stay blank. Every row keeps
  * its height either way, so the laps under Compare don't move.
@@ -113,18 +115,19 @@ export default class CompareComponent {
       : this.upTo(ticked.lap, pointM);
   }
 
-  /** A lap from its start to its end, or the live lap to its latest fix */
+  /** A lap from its start to its end, or the live lap to its latest fix, with the faults that began in it */
   private whole({ live, lap }: TickedLap): Measures {
     // The live lap's time stops at its latest fix, where the laps table's keeps running: its distance stops there too,
     // so only there is the Δ to the past lap at the same distance true.
-    const timeMs = live ? lap.lastFixMs - lap.startMs : lap.durationMs;
-    return measures(timeMs, lap.energyWh, lap.distanceM, lap.maxPackTempC);
+    const [timeMs, endMs] = live ? [lap.lastFixMs - lap.startMs, Infinity] : [lap.durationMs, lap.endMs];
+    const faults = lapFaults(this.page.faults(), lap.startMs, endMs).length;
+    return measures(timeMs, lap.energyWh, lap.distanceM, lap.maxPackTempC, faults);
   }
 
   /**
    * A completed lap up to `pointM` along it, read from its profile: its time and energy between the samples either side
-   * (past the last, toward the lap's end), and its hottest pack temperature sampled by then. scylla reads the best lap
-   * the same way for the live lap's Δ best, so the two agree.
+   * (past the last, toward the lap's end), its hottest pack temperature sampled by then, and the faults that began
+   * before then. scylla reads the best lap the same way for the live lap's Δ best, so the two agree.
    */
   private upTo(lap: TimedLap, pointM: number): Measures {
     const { stepM, elapsedMs, energyWh, packTempC } = lap.profile;
@@ -137,6 +140,7 @@ export default class CompareComponent {
     const [energyFrom, energyTo] = [energyWh[index], last ? lap.energyWh : energyWh[index + 1]];
     const energy = energyFrom === null || energyTo === null ? null : lerp(energyFrom, energyTo);
     const temps = packTempC.slice(0, index + 1).filter((celsius) => celsius !== null);
-    return measures(timeMs, energy, pointM, temps.length ? Math.max(...temps) : null);
+    const faults = lapFaults(this.page.faults(), lap.startMs, lap.startMs + timeMs).length;
+    return measures(timeMs, energy, pointM, temps.length ? Math.max(...temps) : null, faults);
   }
 }

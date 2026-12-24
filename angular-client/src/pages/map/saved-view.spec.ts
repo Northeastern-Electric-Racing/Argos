@@ -7,7 +7,7 @@ const firstVisit: SavedView = { trackId: null, columns: DEFAULT_COLUMNS, sidebar
 
 describe('saved view', () => {
   it('loads what was saved', () => {
-    const view: SavedView = { trackId: 7, columns: showing('maxPackTemp').reverse(), sidebarPx: 500, colorBy: 'hv' };
+    const view: SavedView = { trackId: 7, columns: showing('faults').reverse(), sidebarPx: 500, colorBy: 'hv' };
     saveView(view);
 
     expect(loadView()).toEqual(view);
@@ -26,19 +26,20 @@ describe('saved view', () => {
 
   it('drops a saved column the page no longer has, and ends with those it has gained since', () => {
     const columns = [
-      { id: 'maxPackTemp', shown: true },
+      { id: 'faults', shown: true },
       { id: 'gone', shown: true },
       { id: 'energy', shown: false }
     ];
     localStorage.setItem(KEY, JSON.stringify({ columns }));
 
     expect(loadView().columns.map(({ id, shown }) => [id, shown])).toEqual([
-      ['maxPackTemp', true],
+      ['faults', true],
       ['energy', false],
       ['delta', true],
       ['whPerKm', false],
       ['avgKw', false],
-      ['socEnd', false]
+      ['socEnd', false],
+      ['maxPackTemp', false]
     ]);
   });
 
