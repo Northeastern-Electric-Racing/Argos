@@ -915,12 +915,19 @@ describe('CustomGraphComponent (Chart.js)', () => {
         }
       });
 
-      it('moves every line of the saved graph together', async () => {
-        const second = saved('I 0', SAVED_POINTS);
-        const { c } = await renderOverlay(undefined, [SAVED[0], second]);
+      it('moves every line of the saved graph together, whichever y-axis it is on', async () => {
+        const c = await render({
+          valuesSubject: [topic('V', [{ x: 1_000, y: 1 }]), topic('I', [{ x: 1_000, y: 900 }])],
+          realTime: true,
+          showMultipleYAxes: true,
+          xWindow: X_WINDOW,
+          savedGraph: [SAVED[0], saved('I 0', SAVED_POINTS)]
+        });
 
         await offsetBy(3_000);
 
+        expectInLine(c, 'y', 3_000);
+        expectInLine(c, 'y1', 3_000);
         for (const index of [0, 1]) {
           const xs = savedChart()
             .getDatasetMeta(index)
@@ -958,6 +965,19 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
         expect(fixture.componentInstance.savedOffsetMs()).toBe(4_000);
         expect(drawnAt()).toEqual(pixelsAt(c, 4_000));
+      });
+
+      it('is kept, and still nudges, while the graph is paused or cleared', async () => {
+        const { c } = await renderOverlay();
+        await offsetBy(4_000);
+
+        fixture.componentRef.setInput('isPaused', true);
+        fixture.componentRef.setInput('clearGraph', 1);
+        await settle();
+        toolbarButton('+1 s').click();
+        await settle();
+
+        expect(drawnAt()).toEqual(pixelsAt(c, 5_000));
       });
 
       it('redraws the saved graph once a frame, however many nudges come in it', async () => {
