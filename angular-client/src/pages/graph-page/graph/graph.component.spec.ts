@@ -1059,6 +1059,28 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(graph().zoomed()).toBe(false);
       });
 
+      it('puts the crosshair away for an alt-drag on the plot, and keeps it away as live points arrive', async () => {
+        const { c, voltage } = await renderOverlay();
+        type Context = { __clearEvents(): void; __getEvents(): { type: string; props: { segments?: number[] } }[] };
+        const context = c.ctx as unknown as Context;
+        /** Whether the crosshair's dashed lines are drawn as a live point arrives. */
+        const crosshairDrawn = async (time: number) => {
+          context.__clearEvents();
+          voltage.updates.next([[{ x: time, y: 3 }]]);
+          await settle();
+          return context.__getEvents().some(({ type, props }) => type === 'setLineDash' && props.segments?.length === 2);
+        };
+        // Past the live points, where the pointer hovers none of them
+        const x = c.scales['x'].getPixelForValue(60_000);
+        c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: 100, bubbles: true }));
+        await settle();
+        expect(await crosshairDrawn(2_000)).toBe(true);
+
+        point(c.canvas, 'pointerdown', x, { altKey: true });
+
+        expect(await crosshairDrawn(3_000)).toBe(false);
+      });
+
       it.each([
         ['a plain drag, which zooms', {}],
         ['a shift-drag, which pans', { shiftKey: true }],
