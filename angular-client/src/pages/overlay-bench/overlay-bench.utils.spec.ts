@@ -62,6 +62,13 @@ describe('misalignmentPx', () => {
     expect(misalignmentPx(view(40, -20), view())).toBeCloseTo(80, 9);
   });
 
+  it('expects a saved graph with an offset that much later on the x-axis', () => {
+    const saved = { ...view(), scales: { ...view().scales, x: linear(-100, 900, 40, 500) } };
+
+    expect(misalignmentPx(saved, view(), 100)).toBeCloseTo(0, 9);
+    expect(misalignmentPx(saved, view())).toBeCloseTo(46, 9);
+  });
+
   it("counts a difference in the canvases' sizes", () => {
     const saved = { ...view(), canvas: { width: 538, height: 300 } };
     expect(misalignmentPx(saved, view())).toBe(2);

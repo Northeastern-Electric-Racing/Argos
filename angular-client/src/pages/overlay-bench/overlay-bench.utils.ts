@@ -45,16 +45,17 @@ type ChartView = {
 
 /**
  * How far out of line a saved chart is with the live chart over it: the largest gap between their plot areas, their
- * canvases' sizes, or the pixels they draw the live axes' ends and middle at, on each of the saved chart's scales.
+ * canvases' sizes, or the pixels they draw the live axes' ends and middle at, on each of the saved chart's scales (on
+ * the x-axis, `offsetMs` earlier in the saved chart, whose graph is drawn that much later).
  */
-export function misalignmentPx(saved: ChartView, live: ChartView): number {
+export function misalignmentPx(saved: ChartView, live: ChartView, offsetMs = 0): number {
   const gaps: number[] = [saved.canvas.width - live.canvas.width, saved.canvas.height - live.canvas.height];
   for (const side of ['left', 'top', 'right', 'bottom'] as const) gaps.push(saved.chartArea[side] - live.chartArea[side]);
   for (const [id, scale] of Object.entries(saved.scales)) {
     const liveScale = live.scales[id];
     if (!liveScale) return Infinity;
     for (const value of [liveScale.min, (liveScale.min + liveScale.max) / 2, liveScale.max]) {
-      gaps.push(scale.getPixelForValue(value) - liveScale.getPixelForValue(value));
+      gaps.push(scale.getPixelForValue(id === 'x' ? value - offsetMs : value) - liveScale.getPixelForValue(value));
     }
   }
   return Math.max(...gaps.map(Math.abs));

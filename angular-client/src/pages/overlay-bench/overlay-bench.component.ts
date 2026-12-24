@@ -15,8 +15,12 @@ import {
   misalignmentPx,
   SAVED_DURATION_MS
 } from './overlay-bench.utils';
+import { BACKFILL_MS, buildTwoRuns, RUN_DURATION_MS, RunsCase } from './two-runs.utils';
 
-/** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
+/**
+ * The harness for bench/overlay-bench.mjs, which zooms and pans with it through the live chart's zoom plugin, and
+ * bench/offset-bench.mjs, which uses the page's own controls and only reads from here.
+ */
 type OverlayBench = {
   /** Zooms in about the saved graph's start to 1/factor of the time shown. */
   zoom(factor: number): void;
@@ -31,6 +35,13 @@ type OverlayBench = {
    * far it is now, between redraws, as a live frame that moved the view without one would leave it.
    */
   savedLayerStats(reset?: boolean): SavedLayerStats;
+  /** What the x-axis shows: its times (epoch ms) and the canvas pixels they are at. */
+  xAxis(): { min: number; max: number; left: number; right: number };
+  savedOffsetMs(): number;
+  /** Adds up every time and value of the saved graph handed to the graph, to show that sliding it changes none. */
+  savedChecksum(): number;
+  /** With ?runs=, the offset that lines up the two launches: only for scoring, once the controls are done with. */
+  answerMs?: number;
 };
 
 type SavedLayerStats = {
@@ -43,13 +54,14 @@ type SavedLayerStats = {
 
 const noStats = (): SavedLayerStats => ({ drawMs: [], scriptMs: [], lagsMs: [], misalignPx: [] });
 
+const chartOn = (canvas: string) => Chart.getChart(document.querySelector<HTMLCanvasElement>(`graph ${canvas}`) ?? '');
+const liveChart = () => chartOn('canvas:not([data-layer])');
+
 /** How far out of line the page's saved chart is with its live chart, or null without a saved chart. */
-function misalignmentNow(): number | null {
-  const savedCanvas = document.querySelector<HTMLCanvasElement>('graph canvas[data-layer="saved"]');
-  const liveCanvas = document.querySelector<HTMLCanvasElement>('graph canvas:not([data-layer])');
-  const saved = savedCanvas && Chart.getChart(savedCanvas);
-  const live = liveCanvas && Chart.getChart(liveCanvas);
-  return saved && live ? misalignmentPx(saved, live) : null;
+function misalignmentNow(offsetMs: number): number | null {
+  const saved = chartOn('canvas[data-layer="saved"]');
+  const live = liveChart();
+  return saved && live ? misalignmentPx(saved, live, offsetMs) : null;
 }
 
 declare global {
@@ -60,7 +72,8 @@ declare global {
 
 /**
  * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099): the real graph in live mode, fed 10 synthetic
- * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`).
+ * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`). Or,
+ * with `?runs=clean` or `?runs=messy` (and `&seed=<n>` for others), two Runs that don't line up (see buildTwoRuns).
  */
 @Component({
   selector: 'overlay-bench',
@@ -71,24 +84,29 @@ declare global {
 })
 export default class OverlayBenchComponent {
   private graph = viewChild.required(CustomGraphComponent);
-  private readonly start = Date.now();
+  private readonly params = inject(ActivatedRoute).snapshot.queryParamMap;
+  private readonly runsCase = this.params.get('runs') as RunsCase | null;
+  private readonly start = Date.now() - (this.runsCase ? BACKFILL_MS : 0);
+  private readonly runs = this.runsCase
+    ? buildTwoRuns(this.runsCase, Number(this.params.get('seed') ?? 1), this.start)
+    : undefined;
+  private readonly live = this.runs?.live ?? benchValue;
+  private readonly durationMs = this.runs ? RUN_DURATION_MS : SAVED_DURATION_MS;
   private next = this.start;
   private stats = noStats();
 
-  readonly topics: ObservableGraphInfo[] = Array.from({ length: BENCH_TOPICS }, (_, i) => ({
-    label: benchTopic(i),
-    updates: new BehaviorSubject<GraphData[][]>([])
-  }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  readonly topics: ObservableGraphInfo[] = (
+    this.runs?.topics ?? Array.from({ length: BENCH_TOPICS }, (_, i) => benchTopic(i))
+  ).map((label) => ({ label, updates: new BehaviorSubject<GraphData[][]>([]) }));
+  readonly savedGraph = this.runs?.saved ?? (this.params.get('saved') === '1' ? buildSavedGraph(this.start) : []);
   // The saved graph's span, with or without it, so A/B runs plot the same axes
-  readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
+  readonly xWindow = { min: this.start, max: this.start + this.durationMs };
   readonly config = {
     maxPoints: 1000,
     yMin: null,
     yMax: null,
     rangeMode: 'time' as const,
-    timeRangeMs: SAVED_DURATION_MS
+    timeRangeMs: this.durationMs
   };
 
   constructor() {
@@ -101,8 +119,19 @@ export default class OverlayBenchComponent {
       reset: () => this.graph().resetZoom(),
       savedLayerStats: (reset = false) => {
         if (reset) this.stats = noStats();
-        return { ...this.stats, misalignNowPx: misalignmentNow() };
-      }
+        return { ...this.stats, misalignNowPx: misalignmentNow(this.graph().savedOffsetMs()) };
+      },
+      xAxis: () => {
+        const { scales, chartArea } = liveChart()!;
+        return { min: scales['x'].min, max: scales['x'].max, left: chartArea.left, right: chartArea.right };
+      },
+      savedOffsetMs: () => this.graph().savedOffsetMs(),
+      savedChecksum: () =>
+        this.savedGraph.reduce(
+          (sum, { times, values }) => times.reduce((total, t, i) => total + (t - this.start) * (i + 1) + values[i], sum),
+          0
+        ),
+      answerMs: this.runs?.gapMs
     };
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
@@ -116,7 +145,7 @@ export default class OverlayBenchComponent {
     this.stats.drawMs.push(totalMs);
     this.stats.scriptMs.push(chartMs);
     // Emitted from the live chart's update, after the saved chart was held to it and before either is presented
-    this.stats.misalignPx.push(misalignmentNow() ?? Infinity);
+    this.stats.misalignPx.push(misalignmentNow(this.graph().savedOffsetMs()) ?? Infinity);
     this.ready();
   }
 
@@ -126,7 +155,7 @@ export default class OverlayBenchComponent {
 
   private feed(): void {
     for (const t of dueTimes(this.next, Date.now())) {
-      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: benchValue(i, t) }]]));
+      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: this.live(i, t) }]]));
       this.next = t + BENCH_PERIOD_MS;
     }
   }
