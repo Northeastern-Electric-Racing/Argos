@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { SavedSeries } from './saved-chart.utils';
+import { RING_RADIUS } from './trigger-marker.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -860,6 +861,209 @@ describe('CustomGraphComponent (Chart.js)', () => {
       fixture.destroy();
 
       expect(Chart.getChart(canvas)).toBeUndefined();
+    });
+
+    describe('start on a trigger', () => {
+      /** The saved Run was recorded a day before the live one. */
+      const LIVE_START = 1_700_086_400_000;
+      const SAVED_START = LIVE_START - 86_400_000;
+      const SPAN = 20_000;
+      const WINDOW = { min: LIVE_START, max: LIVE_START + SPAN };
+      const SAVED_LAUNCH = 6_000;
+      const PERIOD = 10;
+
+      /** A launch: 0 until `launch` ms after `start`, then `height`. */
+      const step = (start: number, launch: number, height: number, from: number, to: number): [number, number][] =>
+        Array.from({ length: (to - from) / PERIOD }, (_, i) => {
+          const t = from + i * PERIOD;
+          return [start + t, t > launch ? height : 0];
+        });
+      const copyOf = (graph: readonly SavedSeries[]) =>
+        graph.map(({ key, times, values }) => ({ key, times: Array.from(times), values: Array.from(values) }));
+      const button = (name: string) =>
+        Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+          (element) => (element.getAttribute('aria-label') ?? element.textContent?.trim()) === name
+        );
+      const click = async (name: string) => {
+        button(name)!.click();
+        await settle();
+      };
+
+      async function renderLaunch() {
+        const voltage = topic('V', []);
+        const current = topic('I', []);
+        const savedGraph = [
+          saved('V 0', step(SAVED_START, SAVED_LAUNCH, 100, 0, SPAN)),
+          saved('I 0', step(SAVED_START, SAVED_LAUNCH, 60, 0, SPAN))
+        ];
+        const stored = copyOf(savedGraph);
+        const c = await render({
+          valuesSubject: [voltage, current],
+          realTime: true,
+          graphConfig: { ...BASE_CONFIG, timeRangeMs: SPAN },
+          xWindow: WINDOW,
+          liveStart: LIVE_START,
+          savedGraph
+        });
+        const drawn = vi.fn();
+        fixture.componentInstance.savedChartDrawn.subscribe(drawn);
+        /** Feeds the live Run, launching at `launch` ms, from `from` to `to` ms after it started. */
+        const feed = async (launch: number, from: number, to: number) => {
+          for (const [x, y] of step(LIVE_START, launch, 100, from, to)) {
+            voltage.updates.next([[{ x, y }]]);
+            current.updates.next([[{ x, y: y * 0.6 }]]);
+          }
+          await settle();
+        };
+        return { c, savedGraph, stored, feed, drawn };
+      }
+
+      /** The canvas x of a saved sample, by its own time, for each saved line, read off the points as drawn. */
+      const savedLaunchPx = () =>
+        savedChart().data.datasets.map((dataset, i) => {
+          const index = (dataset.data as GraphData[]).findIndex(({ y }) => y > 0);
+          return savedChart().getDatasetMeta(i).data[index].x;
+        });
+      const livePx = (c: Chart, ms: number) => c.scales['x'].getPixelForValue(LIVE_START + ms);
+      const shiftShown = () => savedCanvas()!.dataset['shiftMs'];
+
+      it('starts the saved graph where live plotting starts, though its own times are from another day', async () => {
+        const { c } = await renderLaunch();
+
+        savedLaunchPx().forEach((px) => expect(px).toBeCloseTo(livePx(c, SAVED_LAUNCH + PERIOD), 0));
+        expect((savedChart().data.datasets[0].data as GraphData[])[0].x).toBe(SAVED_START);
+        expect(shiftShown()).toBe('0');
+      });
+
+      it('offers the trigger only over a saved graph, in live mode', async () => {
+        await renderLaunch();
+        expect(button('Start on trigger')).toBeDefined();
+        expect(button('Arm trigger')).toBeUndefined();
+        await click('Start on trigger');
+        expect(button('Arm trigger')).toBeDefined();
+
+        fixture.componentRef.setInput('realTime', false);
+        await settle();
+        expect(button('Start on trigger')).toBeUndefined();
+        expect(button('Arm trigger')).toBeUndefined();
+      });
+
+      it('holds the live lines back while it waits, and brings them all back on cancel', async () => {
+        const { c, feed } = await renderLaunch();
+        await feed(13_000, 0, 1_000);
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 1_000, 2_000);
+
+        expect(c.data.datasets.map(({ data }) => data.length)).toEqual([0, 0]);
+        expect(savedChart().data.datasets[0].data.length).toBeGreaterThan(0);
+
+        await click('Cancel');
+        const points = fixture.componentInstance.data.get('V 0')!;
+        expect(points.length).toBe(200);
+        expect((c.data.datasets[0] as { samples?: GraphData[] }).samples).toBe(points);
+        expect(c.data.datasets[0].data.length).toBeGreaterThan(0);
+      });
+
+      it('starts plotting when the live signal crosses, with both launches on the same pixels in every line', async () => {
+        const { c, feed } = await renderLaunch();
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 0, 14_000);
+
+        expect(shiftShown()).toBe('7000');
+        expect(fixture.componentInstance.savedShiftMs()).toBe(7_000);
+        savedLaunchPx().forEach((px) => expect(px).toBeCloseTo(livePx(c, 13_000 + PERIOD), 0));
+        // The live run-up to the launch is drawn too, back to where the saved graph now starts
+        expect((c.data.datasets[0] as { samples?: GraphData[] }).samples![0].x).toBe(LIVE_START);
+        expect(c.data.datasets[0].data.length).toBeGreaterThan(0);
+      });
+
+      it('moves the view along with the saved graph, which stays where it was on screen, undrawn again', async () => {
+        const { c, feed, drawn } = await renderLaunch();
+        const before = savedLaunchPx();
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 0, 14_000);
+
+        expectWindow(c, WINDOW.min + 7_000, WINDOW.max + 7_000);
+        expect(savedLaunchPx()).toEqual(before);
+        expect(drawn).not.toHaveBeenCalled();
+      });
+
+      it('keeps a zoomed view on the part of the saved graph it was on', async () => {
+        const { c, feed } = await renderLaunch();
+        fixture.componentInstance.zoomBy(1.5, LIVE_START);
+        const { min, max } = c.scales['x'];
+        const before = savedLaunchPx();
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 0, 14_000);
+
+        expectWindow(c, min + 7_000, max + 7_000);
+        savedLaunchPx().forEach((px, i) => expect(px).toBeCloseTo(before[i], 6));
+        expect(fixture.componentInstance.zoomed()).toBe(true);
+
+        await click('Put back');
+        expectWindow(c, min, max);
+      });
+
+      it("never changes the saved graph's points: not in the store, nor in what the saved chart is given", async () => {
+        const { feed, savedGraph, stored } = await renderLaunch();
+        const buffers = savedGraph.map(({ times, values }) => [times.buffer, values.buffer]);
+        const given = () =>
+          savedChart().data.datasets.map(({ data }) => (data as GraphData[]).map((point) => ({ ...point })));
+        const before = given();
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 0, 14_000);
+
+        expect(shiftShown()).toBe('7000');
+        expect(copyOf(savedGraph)).toEqual(stored);
+        expect(savedGraph.map(({ times, values }) => [times.buffer, values.buffer])).toEqual(buffers);
+        expect(given()).toEqual(before);
+      });
+
+      it('puts the saved graph, the view and the live lines back', async () => {
+        const { c, feed } = await renderLaunch();
+        const before = savedLaunchPx();
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 0, 14_000);
+        await click('Put back');
+
+        expect(shiftShown()).toBe('0');
+        expectWindow(c, WINDOW.min, WINDOW.max);
+        expect(savedLaunchPx()).toEqual(before);
+        expect(c.data.datasets[0].data.length).toBeGreaterThan(0);
+      });
+
+      it('marks the saved crossing it will line up on, only while the trigger is open', async () => {
+        const { c } = await renderLaunch();
+        const arc = vi.spyOn(c.ctx, 'arc');
+        // The legend draws its swatches with arc() too
+        const rings = () => arc.mock.calls.filter(([, , radius]) => radius === RING_RADIUS);
+        fixture.componentInstance.updateChart();
+        await settle();
+        expect(rings()).toEqual([]);
+
+        await click('Start on trigger');
+        const [x, y] = rings().at(-1)!;
+        expect(x).toBeCloseTo(livePx(c, SAVED_LAUNCH + PERIOD / 2), 0);
+        expect(y).toBeCloseTo(c.scales['y'].getPixelForValue(50), 0);
+        arc.mockRestore();
+      });
+
+      it('shows the whole saved graph while it waits, on a graph whose window follows the live data', async () => {
+        const { c, feed } = await renderLaunch();
+        fixture.componentRef.setInput('xWindow', undefined);
+        await feed(13_000, 0, 100);
+        await click('Start on trigger');
+        await click('Arm trigger');
+        await feed(13_000, 100, 200);
+
+        expectWindow(c, LIVE_START, LIVE_START + SPAN - PERIOD);
+      });
     });
 
     describe('alignment guard', () => {

@@ -1,0 +1,72 @@
+<div class="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-ctrl-sm text-fg">
+  @if (settingUp() && titles().length) {
+    <span>Start when</span>
+    <ui-select
+      size="sm"
+      class="w-50"
+      ariaLabel="Trigger signal"
+      [options]="titles()"
+      [ngModel]="title()"
+      (ngModelChange)="setTitle($event)"
+    />
+    <ui-select
+      size="sm"
+      class="w-28 min-w-0"
+      ariaLabel="Crossing direction"
+      [options]="edges"
+      [ngModel]="edge().now"
+      (ngModelChange)="setEdge($event)"
+    />
+    <input
+      uiInput="sm"
+      type="number"
+      step="any"
+      aria-label="Trigger level"
+      [class]="levelClass"
+      [ngModel]="trigger().level()"
+      (ngModelChange)="trigger().level.set($event)"
+      (keydown.enter)="startFrom(trigger().arm)"
+    />
+  }
+  <p role="status" class="m-0" [class.sr-only]="!status()">{{ status() }}</p>
+  @if (liveValue(); as value) {
+    <span class="text-fg-muted tabular-nums">{{ value }}</span>
+  }
+  @if (!trigger().waiting()) {
+    @if (crossing(); as at) {
+      <div role="group" aria-label="Saved crossing to line up on" class="flex items-center">
+        <span class="mr-1 text-fg-muted">Saved crossing</span>
+        <button
+          type="button"
+          aria-label="Previous saved crossing"
+          [class]="stepClass"
+          [attr.aria-disabled]="at.index === 0"
+          (click)="trigger().chooseCrossing(at.index - 1)"
+        >
+          <ui-icon name="chevron_left" />
+        </button>
+        <span class="tabular-nums">{{ at.text }}</span>
+        <button
+          type="button"
+          aria-label="Next saved crossing"
+          [class]="stepClass"
+          [attr.aria-disabled]="at.index === at.count - 1"
+          (click)="trigger().chooseCrossing(at.index + 1)"
+        >
+          <ui-icon name="chevron_right" />
+        </button>
+      </div>
+    }
+  }
+  @if (trigger().linedUp() && !trigger().waiting()) {
+    <argos-button label="Next live crossing" size="sm" variant="tonal" [onClick]="next" />
+  }
+  <argos-button
+    #actionButton
+    [label]="action().label"
+    size="sm"
+    [variant]="action().variant"
+    [onClick]="action().run"
+    [disabled]="!!action().disabled"
+  />
+</div>

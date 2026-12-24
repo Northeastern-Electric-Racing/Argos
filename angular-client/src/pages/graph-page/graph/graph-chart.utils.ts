@@ -40,7 +40,7 @@ const THEME_OUTLINE = Theme.secondaryBorder; // light blue
 type ScaleConfig = NonNullable<ChartOptions<'line'>['scales']>[string];
 
 /** A series' name for people: a single-value topic's series is "<topic> 0", so it goes by the topic alone. */
-function seriesTitle(key: string): string {
+export function seriesTitle(key: string): string {
   return key.replace(/ 0$/, '');
 }
 
