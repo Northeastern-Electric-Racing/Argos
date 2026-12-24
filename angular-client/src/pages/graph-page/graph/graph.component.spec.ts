@@ -862,6 +862,106 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(Chart.getChart(canvas)).toBeUndefined();
     });
 
+    describe('shifted along the time axis', () => {
+      const pixelsOf = (points: { x: number; y: number }[]) => points.map(({ x, y }) => [x, y]);
+      /** A saved graph's samples as plain numbers, to compare before and after. */
+      const samplesOf = (graph: SavedSeries[]) => graph.map(({ times, values }) => [Array.from(times), Array.from(values)]);
+      const shiftBy = async (ms: number) => {
+        fixture.componentInstance.savedShiftMs.set(ms);
+        await settle();
+      };
+
+      it('draws every saved line that much later, in one redraw, with the live lines and x window left alone', async () => {
+        const graph = [
+          SAVED[0],
+          saved('I 0', [
+            [0, 5],
+            [100_000, 15]
+          ])
+        ];
+        const { c, drawn } = await renderOverlay(undefined, graph);
+        const live = pixelsOf(c.getDatasetMeta(0).data);
+
+        await shiftBy(20_000);
+
+        expect(drawn).toHaveBeenCalledTimes(1);
+        expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+        expect(pixelsOf(c.getDatasetMeta(0).data)).toEqual(live);
+        graph.forEach(({ times, values }, i) => {
+          const points = savedChart().getDatasetMeta(i).data;
+          points.forEach(({ x, y }, k) => {
+            expect(x).toBeCloseTo(c.scales['x'].getPixelForValue(times[k] + 20_000), 6);
+            expect(y).toBeCloseTo(c.scales['y'].getPixelForValue(values[k]), 6);
+          });
+        });
+      });
+
+      it('never changes a saved point: not the stored graph, nor the times and values handed to the saved chart', async () => {
+        const before = samplesOf(SAVED);
+        const { c } = await renderOverlay();
+        const drawnPoints = () =>
+          savedChart().data.datasets.map(({ data }) => (data as GraphData[]).map((point) => ({ ...point })));
+        const unshifted = drawnPoints();
+
+        await shiftBy(-12_345);
+
+        expect(fixture.componentInstance.savedGraph()).toBe(SAVED);
+        expect(samplesOf(SAVED)).toEqual(before);
+        expect(drawnPoints()).toEqual(unshifted);
+        c.resize(500, 250);
+        fixture.componentInstance.panBy(10_000);
+        expect(samplesOf(SAVED)).toEqual(before);
+      });
+
+      it('goes back to exactly where it was', async () => {
+        const { drawn } = await renderOverlay();
+        const place = () => pixelsOf(savedChart().getDatasetMeta(0).data);
+        const before = place();
+
+        await shiftBy(20_000);
+        expect(place()).not.toEqual(before);
+        await shiftBy(0);
+
+        expect(place()).toEqual(before);
+        expect(drawn).toHaveBeenCalledTimes(2);
+      });
+
+      it('stays shifted through zoom, pan and live points, without tripping the alignment guard', async () => {
+        const errors = vi.spyOn(console, 'error');
+        const { c, voltage } = await renderOverlay();
+        await shiftBy(20_000);
+
+        fixture.componentInstance.zoomBy(1.5);
+        fixture.componentInstance.panBy(10_000);
+        voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+
+        const s = savedChart();
+        expect(s.scales['x'].getPixelForValue(50_000)).toBeCloseTo(c.scales['x'].getPixelForValue(70_000), 6);
+        expect(errors).not.toHaveBeenCalled();
+        expect(savedCanvas()!.style.visibility).toBe('');
+      });
+
+      it('fits the y-axis to the saved lines where they are drawn', async () => {
+        const { c } = await renderOverlay();
+        // 60..100 s of the window now shows the saved graph's first 40 s, which stay above -30
+        await shiftBy(60_000);
+
+        expect(c.scales['y'].min).toBeGreaterThan(-50);
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(50);
+      });
+
+      it('starts over at 0 with another saved graph', async () => {
+        await renderOverlay();
+        await shiftBy(20_000);
+
+        fixture.componentRef.setInput('savedGraph', [saved('V 0', [[0, 1]])]);
+        await settle();
+
+        expect(fixture.componentInstance.savedShiftMs()).toBe(0);
+      });
+    });
+
     describe('alignment guard', () => {
       const BANNER = "Saved graph couldn't line up with live data — please reload.";
       const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');

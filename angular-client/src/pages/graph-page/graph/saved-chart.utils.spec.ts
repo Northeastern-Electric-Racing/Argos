@@ -149,6 +149,13 @@ describe('measureAlignment', () => {
     expect(measures(chart(), saved)).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
   });
 
+  it('takes a shifted saved chart as in line when it draws every time that much later', () => {
+    const shifted = { ...chart(), scales: { ...chart().scales, x: scale(-200, 800, 40, 500) } };
+
+    expect(measureAlignment(chart(), shifted, 200)).toEqual([]);
+    expect(measures(chart(), shifted)).toEqual(['x.getPixelForValue(min)', 'x.getPixelForValue(max)']);
+  });
+
   it('reports a saved axis the live chart lacks', () => {
     const saved = chart();
     saved.scales['y1'] = scale(0, 1, 250, 10);

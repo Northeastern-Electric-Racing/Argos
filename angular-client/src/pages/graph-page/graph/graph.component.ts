@@ -10,6 +10,7 @@ import {
   ElementRef,
   viewChild,
   signal,
+  linkedSignal,
   afterNextRender,
   output
 } from '@angular/core';
@@ -100,9 +101,15 @@ export default class CustomGraphComponent implements OnDestroy {
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
+  /**
+   * How much later than its own times the saved graph is drawn (ms; negative: earlier), all its lines together. The only
+   * thing lining the two Runs up changes: the saved points stay as they are. Another saved graph starts over at 0.
+   */
+  readonly savedShiftMs = linkedSignal({ source: this.savedGraph, computation: () => 0 });
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
+    shiftMs: () => this.savedShiftMs(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -152,6 +159,11 @@ export default class CustomGraphComponent implements OnDestroy {
         this.savedChart.invalidate();
         this.updateChart();
       });
+    });
+
+    effect(() => {
+      this.savedShiftMs();
+      untracked(() => this.updateChart());
     });
 
     effect(() => {
