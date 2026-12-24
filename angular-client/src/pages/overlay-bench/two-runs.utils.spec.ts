@@ -50,7 +50,7 @@ describe('buildTwoRuns', () => {
     for (let i = 0; i < times.length; i += 500) expect(Math.abs(live(0, times[i] + gapMs) - values[i])).toBeLessThan(3);
   });
 
-  it('has messy Runs that only their launch lines up: a slower pace, a false start, lost data and other topics', () => {
+  it('has messy Runs that differ but for the moment of launch: another pace, a false start, lost data and topics', () => {
     const runs = buildTwoRuns('messy', 1, START);
     const [{ times, values, key }] = runs.saved;
     const furthest = times.reduce((most, t, i) => Math.max(most, Math.abs(runs.live(0, t + runs.gapMs) - values[i])), 0);
