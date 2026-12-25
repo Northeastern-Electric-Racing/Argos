@@ -37,6 +37,11 @@ const POINTS_PER_COLUMN = 4;
 /** Views are thinned to a multiple of this, so the plot can widen a little (as its axis labels change) without a refetch. */
 const COLUMN_STEP = 64;
 const RETRY_MS = 3000;
+/**
+ * The least time between requests. A view that jumps is asked for at once; one that keeps moving, as in a pan, is asked
+ * for a few times a second, since each answer is all of it again, on the link live data comes over.
+ */
+const SPACING_MS = 150;
 /** How far past either end of a line, in pixels, the pointer still reads its last point. */
 const HOVER_SNAP_PX = 8;
 
@@ -71,7 +76,10 @@ export function createSavedOverlay(source: {
   const heldVersion = signal(0);
   /** Bumped when held points nothing draws are let go of, which needs no redraw. */
   const dropVersion = signal(0);
-  let retry: ReturnType<typeof setTimeout> | undefined;
+  let fetching = false;
+  let askedAt = -Infinity;
+  /** The next load, when one is due. */
+  let due: ReturnType<typeof setTimeout> | undefined;
 
   const colorBy = computed(() => colorChoice() ?? (graphs().length > 1 ? 'graph' : 'topic'));
 
@@ -206,16 +214,23 @@ export function createSavedOverlay(source: {
   /** Fetches what is missing for the latest view, one request at a time, until nothing is. */
   async function load(): Promise<void> {
     const now = view();
-    if (loading() || !now) return;
-    clearTimeout(retry);
+    if (fetching || !now) return;
+    clearTimeout(due);
     const columns = Math.max(1, Math.ceil(now.width / COLUMN_STEP)) * COLUMN_STEP;
     const requests = missing(now, columns);
+    loading.set(requests.length > 0);
     if (requests.length === 0) {
       problem.set(undefined);
       dropUnused(now);
       return;
     }
-    loading.set(true);
+    const early = askedAt + SPACING_MS - performance.now();
+    if (early > 0) {
+      due = setTimeout(() => void load(), early);
+      return;
+    }
+    askedAt = performance.now();
+    fetching = true;
     try {
       const response = await source.fetchView(columns, requests);
       if (!response.ok) throw new Error(await response.text());
@@ -224,9 +239,10 @@ export function createSavedOverlay(source: {
     } catch (error) {
       // A failed fetch() is a TypeError whose message differs by browser
       problem.set(error instanceof TypeError ? 'No connection to the server' : (error as Error).message);
-      retry = setTimeout(() => void load(), RETRY_MS);
+      due = setTimeout(() => void load(), RETRY_MS);
+      loading.set(false);
     }
-    loading.set(false);
+    fetching = false;
     // The view may have moved on meanwhile, and what was asked for may be gone
     if (problem() === undefined) await load();
   }
@@ -314,7 +330,7 @@ export function createSavedOverlay(source: {
     },
     hover: hoveredMs.set,
     destroy: (): void => {
-      clearTimeout(retry);
+      clearTimeout(due);
       view.set(undefined);
     }
   };

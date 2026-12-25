@@ -14,9 +14,6 @@ function noisy(ms: number, base = 0): Points {
   return { times: Float64Array.from({ length: count }, (_, i) => i * 10), values };
 }
 
-/** Lets the overlay's requests answer, one after another. */
-const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
-
 describe('createSavedOverlay', () => {
   const before = savedGraph(1, MONDAY, { Speed: noisy(20 * MINUTE), Temp: noisy(20 * MINUTE, 60) });
   const after = savedGraph(2, TUESDAY, { Speed: noisy(10 * MINUTE, 5) });
@@ -28,6 +25,8 @@ describe('createSavedOverlay', () => {
     const overlay = createSavedOverlay({ fetchView, onGone });
     graphs.forEach(({ graph }) => overlay.open(graph));
     onTestFinished(overlay.destroy);
+    /** Waits until nothing the plot could show is still to come. */
+    const settle = () => vi.waitFor(() => expect(overlay.loading()).toBe(false), { interval: 5 });
     /** Shows `from`..`to` past the graphs' start across a 1,000 px plot. */
     const look = async (from: number, to: number, width = 1000) => {
       const { origin } = overlay.xWindow()!;
@@ -41,7 +40,7 @@ describe('createSavedOverlay', () => {
       const line = overlay.lines().find((each) => each.id === String(id))!;
       return line.points({ min: min - line.shiftMs, max: max - line.shiftMs, width });
     };
-    return { ...server, fetchView, onGone, overlay, look, drawn };
+    return { ...server, fetchView, onGone, overlay, look, settle, drawn };
   }
 
   it('opens every graph in one request, holding a few points per pixel column of each line', async () => {
@@ -83,7 +82,7 @@ describe('createSavedOverlay', () => {
   });
 
   it('draws what it holds until the zoomed view’s detail arrives', async () => {
-    const { overlay, look, drawn } = setUp();
+    const { overlay, look, settle, drawn } = setUp();
     await look(0, 20 * MINUTE);
     const view = { min: MONDAY + 60_000, max: MONDAY + 120_000, width: 1000 };
 
@@ -97,15 +96,25 @@ describe('createSavedOverlay', () => {
     expect(drawn(100, view).length).toBeGreaterThan(10 * coarse);
   });
 
-  it('asks again only for the latest view when the view keeps moving', async () => {
-    const { overlay, look, asked } = setUp();
-    await look(0, 20 * MINUTE);
-    for (let i = 0; i < 50; i++) overlay.look({ min: MONDAY + i * 1000, max: MONDAY + 4 * MINUTE + i * 1000, width: 1000 });
+  it('asks a few times a second while the view keeps moving, then for where it stops', async () => {
+    vi.useFakeTimers();
+    onTestFinished(() => void vi.useRealTimers());
+    const { overlay, asked } = setUp();
+    const pan = async (frames: number) => {
+      for (let i = 0; i < frames; i++) {
+        overlay.look({ min: MONDAY + i * 1000, max: MONDAY + 4 * MINUTE + i * 1000, width: 1000 });
+        await vi.advanceTimersByTimeAsync(16);
+      }
+    };
 
-    await settle();
+    await pan(60);
+    expect(overlay.loading()).toBe(true);
+    await vi.advanceTimersByTimeAsync(150);
 
-    expect(asked.length).toBe(3);
-    expect(asked[2].windows[0].from).toBe(MONDAY + 49_000);
+    expect(overlay.loading()).toBe(false);
+    // The overview and the first detail at once, then one for each 150 ms of the second it moved for
+    expect(asked.length).toBeLessThanOrEqual(9);
+    expect(asked.at(-1)!.windows[0].from).toBe(MONDAY + 59_000);
   });
 
   it('needs no request to pan or zoom within what a close view brought along', async () => {
@@ -190,7 +199,7 @@ describe('createSavedOverlay', () => {
     const { overlay, fetchView, drawn } = setUp();
     const whole = { min: MONDAY, max: MONDAY + 20 * MINUTE, width: 1000 };
     overlay.look(whole);
-    await vi.advanceTimersByTimeAsync(1);
+    await vi.advanceTimersByTimeAsync(1000);
     fetchView.mockRejectedValueOnce(new TypeError('Failed to fetch'));
 
     const view = { min: MONDAY, max: MONDAY + MINUTE, width: 1000 };
