@@ -55,17 +55,18 @@ export function savedLineColor(liveColor: string): string {
 }
 
 /** The most px between a line's badges. */
-const BADGE_SPACING_PX = 320;
+const BADGE_SPACING_PX = 256;
 /** The columns a badge spacing is split into, one per saved graph; a second five go halfway between the first. */
 export const BADGE_COLUMNS = LOOKS.length;
 
 /**
- * The times at which the saved graph at index `slot` has a badge, in a plot `width` px wide showing [min, max]. They
- * are multiples of a power of two (ms), so a pan keeps them; each saved graph has its own columns.
+ * The times at which the saved graph at index `slot` has a badge, in a plot `width` px wide showing [min, max]: every so
+ * many ms, a power of two or half as much again, so a pan keeps them. Each saved graph has its own columns.
  */
 export function badgeTimes({ min, max, width }: { min: number; max: number; width: number }, slot: number): number[] {
   const most = (Math.min(BADGE_SPACING_PX, width) / width) * (max - min);
-  const step = 2 ** Math.floor(Math.log2(most));
+  const power = 2 ** Math.floor(Math.log2(most));
+  const step = 1.5 * power <= most ? 1.5 * power : power;
   const column = (slot % BADGE_COLUMNS) + (Math.floor(slot / BADGE_COLUMNS) % 2) / 2;
   const phase = (column / BADGE_COLUMNS) * step;
   const times: number[] = [];

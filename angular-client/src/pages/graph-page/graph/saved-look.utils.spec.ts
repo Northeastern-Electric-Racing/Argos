@@ -93,14 +93,17 @@ describe('badgeTimes', () => {
   const view = { min: 1_000_000, max: 1_120_000, width: 1_200 }; // 10 px a second
   const px = (ms: number, { min, max, width } = view) => (ms / (max - min)) * width;
 
-  it('repeats a line’s badge every 160 to 320 px', () => {
-    const times = badgeTimes(view, 0);
-    const gaps = times.slice(1).map((t, i) => px(t - times[i]));
+  it('repeats a line’s badge every 170 to 256 px, however far in the view is zoomed', () => {
+    for (const zoom of [1, 1.3, 1.7, 2.2, 40]) {
+      const zoomed = { ...view, max: view.min + (view.max - view.min) / zoom };
+      const times = badgeTimes(zoomed, 0);
+      const gaps = times.slice(1).map((t, i) => px(t - times[i], zoomed));
 
-    expect(times.length).toBeGreaterThan(2);
-    for (const gap of gaps) {
-      expect(gap).toBeGreaterThan(160);
-      expect(gap).toBeLessThanOrEqual(320);
+      expect(times.length).toBeGreaterThan(2);
+      for (const gap of gaps) {
+        expect(gap).toBeGreaterThan(170);
+        expect(gap).toBeLessThanOrEqual(256);
+      }
     }
   });
 
