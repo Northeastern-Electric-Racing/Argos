@@ -1,7 +1,7 @@
 @if (bar(); as bar) {
-  <!-- An edge at each end of the saved graph that is in view; it runs on past the plot where there is none -->
+  <!-- Edged like the tonal buttons, less an end that is out of view, where the saved graph runs on past the plot -->
   <div
-    class="absolute inset-y-0 border-secondary-border bg-secondary-soft group-hover:bg-secondary-soft-hover"
+    class="absolute inset-y-0 border-y border-secondary-border bg-secondary-soft group-hover:bg-secondary-soft-hover"
     [class.border-l-2]="bar.start"
     [class.border-r-2]="bar.end"
     [style.left.px]="bar.left"

@@ -1130,14 +1130,19 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(graph().savedShift()).toBe(5_000);
       });
 
-      it('ignores a second finger mid-drag', async () => {
-        await renderOverlay();
+      it('ignores another finger mid-drag, on the lane or the plot', async () => {
+        const { c } = await renderOverlay();
+        const other = { pointerId: 2, pointerType: 'touch', isPrimary: false };
 
-        point(lane()!, 'pointerdown', 200, { pointerId: 1 });
-        point(lane()!, 'pointerdown', 300, { pointerId: 2, isPrimary: false });
-        point(lane()!, 'pointermove', 400, { pointerId: 2, isPrimary: false });
-
+        point(lane()!, 'pointerdown', 200);
+        point(lane()!, 'pointerdown', 300, other);
+        point(lane()!, 'pointermove', 400, other);
         expect(graph().savedShift()).toBe(0);
+
+        point(c.canvas, 'pointercancel', 400, other);
+        point(c.canvas, 'lostpointercapture', 400, other);
+        point(lane()!, 'pointermove', 230);
+        expect(graph().savedShift()).toBe(Math.round(30 / pxPerMs(c)));
       });
 
       it('holds the live window still while it is dragged, then lets it follow the live data again', async () => {

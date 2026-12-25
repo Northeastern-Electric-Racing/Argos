@@ -4,7 +4,7 @@
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
     [title]="
       'Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset' +
-      (savedGraph().length ? ', alt-drag to slide the saved graph' : '')
+      (savedGraph().length ? ', alt-drag (option on a Mac) to slide the saved graph' : '')
     "
   >
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
@@ -34,8 +34,8 @@
       (pointerdown)="grabSavedGraph($event)"
       (pointermove)="slideSavedGraph($event)"
       (pointerup)="slideSavedGraph($event)"
-      (pointercancel)="cancelSlide()"
-      (lostpointercapture)="endSlide()"
+      (pointercancel)="cancelSlide($event.pointerId)"
+      (lostpointercapture)="endSlide($event.pointerId)"
     />
   }
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
@@ -60,8 +60,8 @@
       (pointerdown)="grabOnPlot($event)"
       (pointermove)="moveOnPlot($event)"
       (pointerup)="slideSavedGraph($event)"
-      (pointercancel)="cancelSlide()"
-      (lostpointercapture)="endSlide()"
+      (pointercancel)="cancelSlide($event.pointerId)"
+      (lostpointercapture)="endSlide($event.pointerId)"
     ></canvas>
     @if (slide(); as slide) {
       @if (slide.moved && plotView(); as view) {

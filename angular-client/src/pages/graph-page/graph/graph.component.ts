@@ -415,7 +415,7 @@ export default class CustomGraphComponent implements OnDestroy {
   /** Takes hold of the saved graph, by its lane or (see grabOnPlot) the plot; it follows the pointer until released. */
   grabSavedGraph(event: PointerEvent): void {
     const { chart } = this;
-    if (!chart || !event.isPrimary || event.button !== 0) return;
+    if (!chart || this.slide() || !event.isPrimary || event.button !== 0) return;
     (event.currentTarget as Element).setPointerCapture(event.pointerId);
     const { x, time } = this.pointerOn(chart, event);
     this.slide.set({
@@ -456,18 +456,19 @@ export default class CustomGraphComponent implements OnDestroy {
     this.shiftSavedGraph(slide.fromShift + time - slide.fromTime);
   }
 
-  /** Lets go of the saved graph where it is; the live window follows the data again. */
-  endSlide(): void {
+  /** Lets go of the saved graph where it is, once its pointer does; the live window follows the data again. */
+  endSlide(pointerId: number): void {
+    if (this.slide()?.pointerId !== pointerId) return;
     this.slide.set(undefined);
     this.updateChart();
   }
 
-  /** Lets go of the saved graph, back where the drag took hold of it. */
-  cancelSlide(): void {
+  /** Lets go of the saved graph, back where the drag took hold of it: on Escape, or when the browser takes its pointer. */
+  cancelSlide(pointerId = this.slide()?.pointerId): void {
     const slide = this.slide();
-    if (!slide) return;
+    if (!slide || slide.pointerId !== pointerId) return;
     this.shiftSavedGraph(slide.fromShift);
-    this.endSlide();
+    this.endSlide(pointerId);
   }
 
   /** Where the pointer is on the live canvas (it may be off it, mid-drag), and the time the live x-axis has there. */
