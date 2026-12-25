@@ -267,9 +267,10 @@ type Drawing = { picture: Picture; tiles: Map<number, Chart<'line', GraphData[]>
  * The picture is a row of narrow tiles, each a small chart on its own canvas. A plugin on the live chart reads its
  * plot area and scales after every update and moves the tiles to match with a CSS transform, in the same frame:
  * - The window scrolled (or panned): the tiles slide. The next one is drawn once the browser is idle, before it shows.
- * - A y-axis range changed, or its labels got wider: the tiles stretch to it, which is as exact, while a sharp picture
- *   is drawn out of sight a tile at a time, then takes their place.
- * - Anything else (a zoom, a resize, a new look): the tiles in view are redrawn at once.
+ * - A scale changed by up to 2x (a y-axis range or the width of its labels, a small zoom in): the tiles stretch to it,
+ *   which is as exact, while a sharp picture is drawn out of sight a tile at a time, then takes their place.
+ * - Anything else (a bigger zoom, one that shows more than is drawn, a resize, a new look, y-axes that changed each in
+ *   their own way): the tiles in view are redrawn at once.
  *
  * `fitY` fits the live y-axes to the saved lines in view too, so the saved graph is never clipped.
  *
