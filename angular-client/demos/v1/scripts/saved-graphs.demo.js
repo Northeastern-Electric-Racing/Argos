@@ -106,7 +106,7 @@ module.exports = {
     await page.context().routeWebSocket(/\/socket\.io\//, (ws) => ws.close());
     await page.context().route(/\/socket\.io\//, (route) => route.abort());
     await page.addInitScript(fakeServer, RUNS);
-    // Every topic, to save whole Runs; then only two, to compare them on
+    // Every topic, to save whole Runs; then only speed, to compare them on
     const topics = 'VCU/CarState/speed,BMS/Pack/Voltage,BMS/Pack/Current,BMS/Status/Temp_Average,DTI/Temps/Motor_Temp,' +
       'DTI/Power/ERPM,VCU/Pedals/Accel,VCU/Pedals/Brake,TPU/IMU/Accel_X,TPU/IMU/Accel_Y';
     await page.goto(`${new URL(page.url()).origin}/graph?topics=${topics}`);

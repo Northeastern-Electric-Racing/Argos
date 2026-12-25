@@ -6,7 +6,7 @@ import { OpenGraph } from './saved-graphs.service';
 const durationOf = ({ reader: { header } }: OpenGraph) => header.end - header.start;
 
 /** When the open graphs' starts are drawn: `at`, or the first opened graph's own start. */
-export const overlayStart = (open: readonly OpenGraph[], at?: number): number => at ?? open[0]?.reader.header.start ?? 0;
+const overlayStart = (open: readonly OpenGraph[], at?: number): number => at ?? open[0]?.reader.header.start ?? 0;
 
 /** The time the open graphs span, hidden ones too, so hiding one doesn't move the rest. */
 export function overlayWindow(open: readonly OpenGraph[], at?: number): { min: number; max: number } | undefined {
