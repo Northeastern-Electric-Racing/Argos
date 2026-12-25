@@ -5,7 +5,9 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { SaveGraphDialogData } from '../save-graph-dialog/save-graph-dialog.component';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -63,6 +65,35 @@ describe('CustomGraphComponent (Chart.js)', () => {
   afterEach(() => {
     fixture?.destroy();
     vi.unstubAllGlobals();
+  });
+
+  it('hands the save dialog the lines shown, with the view they are drawn in, as they are when an option saves', async () => {
+    const soc = topic('BMS/Pack/SoC', [{ x: 1000, y: 87 }]);
+    const accelerometer: ObservableGraphInfo = {
+      label: 'IMU/Accel',
+      updates: new BehaviorSubject<GraphData[][]>([[{ x: 1000, y: 1 }], [{ x: 1000, y: 2 }]])
+    };
+    const c = await render({ valuesSubject: [soc, accelerometer], realTime: true, title: 'Real Time' });
+    const open = vi.spyOn(TestBed.inject(UiDialogService), 'open').mockReturnValue(undefined as never);
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')]
+      .find((button) => button.textContent?.trim() === 'Save Graph')!
+      .click();
+    const { graph } = open.mock.lastCall![1]!.data as SaveGraphDialogData;
+
+    c.setDatasetVisibility(1, false);
+    soc.updates.next([[{ x: 2000, y: 86 }]]);
+    expect(graph()).toMatchObject({ title: 'Real Time', multipleYAxes: false, yMin: null, yMax: null });
+    expect(graph().lines).toEqual([
+      {
+        topic: 'BMS/Pack/SoC',
+        index: 0,
+        points: [
+          { x: 1000, y: 87 },
+          { x: 2000, y: 86 }
+        ]
+      },
+      { topic: 'IMU/Accel', index: 1, points: [{ x: 1000, y: 2 }] }
+    ]);
   });
 
   it('draws one line per topic value with its points', async () => {
