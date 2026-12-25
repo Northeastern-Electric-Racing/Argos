@@ -10,7 +10,7 @@ use crate::{
     ArgosPoolHandle, ClientData,
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine},
+    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine, is_dropout},
     models::NewLap,
     services::{lap_service, track_service},
     transformers::track_transformer::PublicTrack,
@@ -19,8 +19,6 @@ use crate::{
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
 
-/// The browser draws every trace fix and searches them on each mouse move
-const MAX_TRACE_FIXES: usize = 10_000;
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
 /// Faster than any FSAE car, so a fix that implies more is a GPS jump
@@ -28,6 +26,9 @@ const MAX_SPEED_M_PER_S: f64 = 40.0;
 /// GPS jitter between fixes, under 1.7 m 95% of the time while the car is stopped, so a fix this far past the speed
 /// limit isn't taken for a jump
 const GPS_JITTER_M: f64 = 2.0;
+/// A fix this far out of the car's reach from the last one kept is in a GPS jump. A smaller shift stays out of a fast
+/// car's reach for as long, and dropping it would cost seconds of fixes to spare a few meters
+const JUMP_M: f64 = 10.0;
 /// A fix this far ahead of the one before it has a bad clock, and kept, it would hold back every fix after it
 const MAX_TIME_JUMP_MS: f64 = 60_000.0;
 
@@ -72,7 +73,9 @@ pub struct LiveRun {
 
 impl LiveRun {
     /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
-    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped
+    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped, as is one a jump
+    /// away from the last kept: each fix of a jump that lasts can follow the one before it. After a dropout's time the
+    /// jump is kept, as the car may really be there, and the lap is left untimed as for a dropout
     pub fn push(&mut self, run_id: i32, fix: GpsFix) {
         self.follow(run_id);
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
@@ -85,11 +88,9 @@ impl LiveRun {
         {
             return;
         }
-        if self
-            .fixes
-            .last()
-            .is_some_and(|last| fix.time_ms <= last.time_ms)
-        {
+        if self.fixes.last().is_some_and(|&last| {
+            fix.time_ms <= last.time_ms || (is_jump(last, fix) && !is_dropout(last, fix))
+        }) {
             return;
         }
         self.fixes.push(fix);
@@ -124,14 +125,14 @@ impl LiveRun {
         self.retime();
     }
 
-    /// The fixes of `run_id` so far, every nth so a long run stays drawable, or none if it isn't the live run
+    /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map draws
+    /// the car's path from them, so leaving any out would cut the corners
     #[must_use]
     pub fn trace(&self, run_id: i32) -> Vec<GpsFix> {
         if run_id != self.run_id {
             return Vec::new();
         }
-        let every = self.fixes.len().div_ceil(MAX_TRACE_FIXES).max(1);
-        self.fixes.iter().step_by(every).copied().collect()
+        self.fixes.clone()
     }
 
     /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends
@@ -185,13 +186,22 @@ fn push_reading(topic: &str) -> Option<PushReading> {
     }
 }
 
-/// Whether `fix` can follow `previous`: no faster than a car, give or take [`GPS_JITTER_M`], and no further ahead in
+/// Whether `fix` can follow `previous`: within the car's reach, give or take [`GPS_JITTER_M`], and no further ahead in
 /// time than [`MAX_TIME_JUMP_MS`]
 fn plausible(previous: GpsFix, fix: GpsFix) -> bool {
-    let elapsed_ms = fix.time_ms - previous.time_ms;
-    elapsed_ms <= MAX_TIME_JUMP_MS
-        && previous.point.distance_m(fix.point)
-            <= MAX_SPEED_M_PER_S * elapsed_ms.max(0.0) / 1000.0 + GPS_JITTER_M
+    fix.time_ms - previous.time_ms <= MAX_TIME_JUMP_MS
+        && out_of_reach_m(previous, fix) <= GPS_JITTER_M
+}
+
+/// Whether `to` is over [`JUMP_M`] further from `from` than the car could have come
+fn is_jump(from: GpsFix, to: GpsFix) -> bool {
+    out_of_reach_m(from, to) > JUMP_M
+}
+
+/// How much further `to` is from `from` than the car could have come; negative if it could have
+fn out_of_reach_m(from: GpsFix, to: GpsFix) -> f64 {
+    let elapsed_s = (to.time_ms - from.time_ms).max(0.0) / 1000.0;
+    from.point.distance_m(to.point) - MAX_SPEED_M_PER_S * elapsed_s
 }
 
 /// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor

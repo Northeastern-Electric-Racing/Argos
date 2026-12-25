@@ -20,18 +20,18 @@ export const toFix = (point: DataValue): Fix => ({
   timeMs: Number(point.time)
 });
 
-// Don't draw a straight line across missing GPS, e.g. a dropout. A long Run's stored trace comes back as every nth fix,
-// so a gap only counts as missing GPS if it is well over its neighbours.
-const MIN_MISSING_GPS_MS = 2_000;
-const MISSING_GPS_SPACINGS = 3;
+// Fixes come 10 times a second. Any further apart than this, and the car's way between them is unknown: a straight line
+// across would cut a corner or the infield. scylla leaves a lap untimed for as long a gap (DROPOUT_MS), if the car also
+// moved over 10 m in it.
+const MISSING_GPS_MS = 2_000;
+
+/** Whether GPS is missing between the fix at `index` and the one before it */
+const missingGpsBefore = (trace: Fix[], index: number) => trace[index].timeMs - trace[index - 1].timeMs > MISSING_GPS_MS;
 
 export const traceGeoJson = (trace: Fix[]) => {
-  const gapsMs = trace.slice(1).map((fix, index) => fix.timeMs - trace[index].timeMs);
   const lines: [number, number][][] = [];
   trace.forEach((fix, index) => {
-    const neighbourGapMs = Math.min(gapsMs[index - 2] ?? Infinity, gapsMs[index] ?? Infinity);
-    if (index === 0 || gapsMs[index - 1] > Math.max(MIN_MISSING_GPS_MS, MISSING_GPS_SPACINGS * neighbourGapMs))
-      lines.push([]);
+    if (index === 0 || missingGpsBefore(trace, index)) lines.push([]);
     lines.at(-1)?.push(toLngLat(fix));
   });
   return { type: 'Feature' as const, properties: {}, geometry: { type: 'MultiLineString' as const, coordinates: lines } };
@@ -97,6 +97,60 @@ const distanceMetres = (point: Coordinate, origin: Coordinate) =>
     (point.lon - origin.lon) * Math.cos((origin.lat * Math.PI) / 180) * metresPerDegree,
     (point.lat - origin.lat) * metresPerDegree
   );
+
+// Faster than the car goes, and how far a stopped car's GPS wanders between fixes
+const MAX_SPEED_M_PER_S = 40;
+const GPS_JITTER_M = 2;
+// A fix this far out of the car's reach from the trace's last is in a GPS jump. A smaller shift stays out of a fast car's
+// reach for as long, and skipping it would cost seconds of fixes to spare a few meters
+const JUMP_M = 10;
+// A fix this far ahead of the one before it has a bad clock, and would hold back every fix after it
+const MAX_TIME_JUMP_MS = 60_000;
+
+// How much further `to` is from `from` than the car could have come; negative if it could have
+const outOfReachM = (from: Fix, to: Fix) =>
+  distanceMetres(to, from) - (MAX_SPEED_M_PER_S * Math.max(to.timeMs - from.timeMs, 0)) / 1000;
+
+/**
+ * Whether `fix` can follow `previous`, the last received. scylla drops a GPS jump by the same limits (its `LiveRun`),
+ * so the live trace has the fixes that the laps are timed on, and that a reload would show
+ */
+export const plausible = (previous: Fix, fix: Fix) =>
+  fix.timeMs - previous.timeMs <= MAX_TIME_JUMP_MS && outOfReachM(previous, fix) <= GPS_JITTER_M;
+
+/**
+ * Whether the trace, whose last fix is `last`, goes on to `fix`: a newer one that isn't a GPS jump away. In a jump that
+ * lasts, each fix can follow the one before it but not the car's last place. Past MISSING_GPS_MS the car may really be
+ * there, so the trace goes on, with a gap.
+ */
+export const continues = (last: Fix, fix: Fix) =>
+  fix.timeMs > last.timeMs && (outOfReachM(last, fix) <= JUMP_M || fix.timeMs - last.timeMs > MISSING_GPS_MS);
+
+// A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
+// car's GPS wanders, which would soon add up to kilometers
+const MIN_MOVE_M = 5;
+
+// How many fixes are drawn of where the car stands, 10 seconds of them: the rest only wander around it, and hours of
+// them, as in the pits, would slow down every redraw
+const STANDING_FIXES = 100;
+
+/** The end of the trace: the last `metres` the car drove, and the first fixes of where it has stood since */
+export const lastDriven = (trace: Fix[], metres: number): Fix[] => {
+  let start = trace.length - 1;
+  let counted = trace[start];
+  let left = metres;
+  // The last fix before it came to stand where it is now
+  let stopped = -1;
+  while (start > 0 && left > 0) {
+    start--;
+    const moved = distanceMetres(trace[start], counted);
+    if (moved < MIN_MOVE_M) continue;
+    if (stopped < 0) stopped = start;
+    left -= moved;
+    counted = trace[start];
+  }
+  return trace.slice(Math.max(start, 0), stopped + 1 + STANDING_FIXES);
+};
 
 /** The trace fix under the cursor, if one is drawn within a few pixels of it */
 export const fixAt = <T extends Coordinate>(

@@ -1,13 +1,13 @@
 import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, filter, from, merge, switchMap, tap } from 'rxjs';
+import { EMPTY, distinctUntilChanged, filter, first, from, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
-import { LineSpec, fixAt, linePoints, toFix } from 'src/utils/map.utils';
+import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 
@@ -18,11 +18,11 @@ const LINES_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
-// As scylla caps the stored trace; past it, every other fix is kept.
-const MAX_TRACE_FIXES = 10_000;
-// As scylla drops a fix this far ahead of the one before it: its clock is wrong, and drawn, it would hold back every fix
-// after it.
-const MAX_TIME_JUMP_MS = 60_000;
+// How much of the trace is drawn: a whole lap of a course and the drive back from it. All of a long run's laps would
+// pile up into a wide band.
+const RECENT_TRACE_M = 1_500;
+// Fixes come 10 times a second, so any further apart than this have some missing between them
+const MISSED_FIXES_MS = 250;
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -49,6 +49,8 @@ export class MapPageService {
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
   readonly trace = this.traceFixes.asReadonly();
+  /** The end of the trace, as drawn */
+  readonly recentTrace = computed(() => lastDriven(this.trace(), RECENT_TRACE_M));
   // Live view refits to the trace until the user pans or zooms.
   private followCar = true;
 
@@ -107,7 +109,13 @@ export class MapPageService {
         switchMap((runId) => {
           this.traceFixes.set([]);
           this.followCar = true;
-          return runId === undefined ? EMPTY : merge(this.history(runId), this.liveTrace());
+          if (runId === undefined) return EMPTY;
+          // The stored trace again each time the socket comes back, for the fixes missed while it was down
+          const connections = this.storage.getCurrentRunId().pipe(
+            distinctUntilChanged(),
+            filter((current) => current === runId)
+          );
+          return merge(connections.pipe(switchMap(() => this.history(runId))), this.liveTrace());
         }),
         takeUntilDestroyed()
       )
@@ -135,7 +143,7 @@ export class MapPageService {
 
   /** The cursor and the drawn trace's fix under it */
   cursorAt(map: MapLibreMap, point: Coordinate): Cursor {
-    return { point, fix: fixAt(this.trace(), point, (coordinate) => map.project(coordinate)) };
+    return { point, fix: fixAt(this.recentTrace(), point, (coordinate) => map.project(coordinate)) };
   }
 
   cancelPlacing() {
@@ -208,25 +216,18 @@ export class MapPageService {
   }
 
   private liveTrace() {
-    let lastReceivedMs: number | undefined;
-    // Each time the trace passes the cap, only every other new fix stays too, so it stays evenly spaced as scylla's
-    // is; the newest is drawn until the next replaces it.
-    let every = 1;
-    let tail = 0;
+    let lastReceived: Fix | undefined;
     return this.storage.get(topics.gpsLocation()).pipe(
       tap((value) => {
         const point = toFix(value);
         // MapLibre throws on a fix off the globe or not a number, which would end this stream, and the stored history may
         // already hold one; (0, 0) is where a receiver without a fix reports.
         if (!(Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180) || (point.lat === 0 && point.lon === 0)) return;
-        const jumped = lastReceivedMs !== undefined && point.timeMs - lastReceivedMs > MAX_TIME_JUMP_MS;
-        lastReceivedMs = point.timeMs;
+        const jumped = lastReceived && !plausible(lastReceived, point);
+        lastReceived = point;
         const last = this.trace().at(-1);
-        if (jumped || (last && point.timeMs <= last.timeMs)) return;
-        const trace = this.traceFixes();
-        const longer = [...(tail++ % every === 0 ? trace : trace.slice(0, -1)), point];
-        if (longer.length > MAX_TRACE_FIXES) [every, tail] = [every * 2, 0];
-        this.traceFixes.set(longer.length > MAX_TRACE_FIXES ? longer.filter((_, index) => index % 2 === 0) : longer);
+        if (jumped || (last && !continues(last, point))) return;
+        this.traceFixes.update((trace) => [...trace, point]);
         const map = this.map();
         if (this.trace().length === 1) this.fit(this.trace());
         else if (map && this.followCar && !map.getBounds().contains(point))
@@ -235,15 +236,31 @@ export class MapPageService {
     );
   }
 
-  // The live trace draws while this loads, so a failure toasts instead of covering the map.
+  /**
+   * The stored trace. The live one draws while it loads, so a failure toasts instead of covering the map. scylla can read
+   * it a second or two before its live fixes start to reach this page, on a slow computer or network: if the first live
+   * one shows that some between are missing, the stored trace, which has them by then, is loaded once more.
+   */
   private history(runId: number) {
-    return from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
-      tap((history) => {
-        if (!history) return;
-        const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
-        this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
-        if (this.followCar) this.fit(this.trace());
-      })
+    const load = () =>
+      from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
+        filter((history) => history !== null),
+        map((history) => {
+          const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
+          this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
+          if (this.followCar) this.fit(this.trace());
+          return lastTimeMs;
+        })
+      );
+    return load().pipe(
+      switchMap((lastTimeMs) =>
+        this.storage.get(topics.gpsLocation()).pipe(
+          map(() => this.trace().find((fix) => fix.timeMs > lastTimeMs)),
+          first((next) => next !== undefined),
+          filter((next) => next.timeMs - lastTimeMs > MISSED_FIXES_MS),
+          switchMap(load)
+        )
+      )
     );
   }
 
