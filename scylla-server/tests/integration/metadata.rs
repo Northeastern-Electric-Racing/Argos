@@ -186,6 +186,30 @@ async fn test_a_row_that_does_not_fit_its_kind_is_reported_beside_the_rest() {
 }
 
 #[tokio::test]
+async fn test_rows_saved_before_a_kind_changed_read_in_its_current_shape() {
+    let (app, argos_pool) = prepare().await;
+    let old = json!({ "airC": 18.5, "trackC": 27.1, "humidityPct": 61.0, "windKph": 36.0, "windDeg": 240.0 });
+    insert_row(&argos_pool, "weather", 1, &old).await;
+    // version 1's shape saved as version 2, as if the kind had changed without a new version
+    insert_row(&argos_pool, "weather", 2, &old).await;
+    insert_row(&argos_pool, "weather", 3, &old).await;
+
+    let page = get(&app, "/metadata/weather").await;
+
+    assert_eq!(page["records"].as_array().unwrap().len(), 1);
+    assert_eq!(page["records"][0]["data"]["windMps"], 10.0);
+    assert_eq!(page["records"][0]["data"]["windKph"], Value::Null);
+    let reasons: Vec<&str> = page["unreadable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["reason"].as_str().unwrap())
+        .collect();
+    assert!(reasons[0].contains("newer scylla"), "{}", reasons[0]);
+    assert!(reasons[1].contains("windKph"), "{}", reasons[1]);
+}
+
+#[tokio::test]
 async fn test_text_postgres_cannot_hold_saves_none_of_the_request() {
     let (app, _) = prepare().await;
 
