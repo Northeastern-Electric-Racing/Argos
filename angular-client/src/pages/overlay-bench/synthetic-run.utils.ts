@@ -65,9 +65,10 @@ export const SYNTHETIC_TOPICS: {
 
 /**
  * Synthetic Run `run` (from 1): every SYNTHETIC_TOPICS topic at 100 Hz, 1.2M datapoints by default. Each topic has its
- * own clock, a millisecond or so of jitter, and noise; each Run its own start, lap time and pace.
+ * own clock, a millisecond or so of jitter, and noise; each Run its own start, lap time and pace. With `everyBitNoisy`
+ * no topic is rounded to its `step`, the hardest Run to pack.
  */
-export function syntheticRun(run: number, durationMs = RUN_DURATION_MS): SyntheticLine[] {
+export function syntheticRun(run: number, durationMs = RUN_DURATION_MS, { everyBitNoisy = false } = {}): SyntheticLine[] {
   const start = FIRST_RUN_START + (run - 1) * RUN_SPACING_MS;
   const lapMs = 61_000 + 1_700 * ((run * 3) % 7);
   const effort = 1 - 0.035 * ((run * 5) % 8);
@@ -86,7 +87,7 @@ export function syntheticRun(run: number, durationMs = RUN_DURATION_MS): Synthet
       const value = signal({ minutes: elapsed / 60_000, pace, accelerating }) + spread * gaussian();
       times[i] = clock + elapsed + Math.round(0.8 * gaussian());
       // Dividing by a whole number is what makes 4013 bits of 0.1 V exactly 401.3
-      values[i] = asSent(step ? Math.round(value / step) / Math.round(1 / step) : value);
+      values[i] = asSent(step && !everyBitNoisy ? Math.round(value / step) / Math.round(1 / step) : value);
     }
     return { topic, unit, times: times.sort(), values };
   });

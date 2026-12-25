@@ -270,6 +270,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   /** Starts the saved graphs where live data is now, or at their own times until some arrives. */
   protected lineUpWithLive(): void {
+    this.savedGraphs.atOwnTimes.set(false);
     this.savedGraphs.startAt.set(this.latestLiveMs);
   }
 
