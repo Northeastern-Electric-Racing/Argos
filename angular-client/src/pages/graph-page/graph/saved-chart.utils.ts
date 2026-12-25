@@ -8,7 +8,31 @@ import { SERIES_COLORS } from './graph-chart.utils';
  */
 export type SavedSeries = { key: string; times: Float64Array; values: Float64Array };
 
-type Extent = { min: number; max: number };
+export type Extent = { min: number; max: number };
+
+/** What a plot shows of a line: the times from `min` to `max`, across `width` pixels. */
+export type SavedView = { min: number; max: number; width: number };
+
+/**
+ * A saved line as the saved chart draws it, wherever its points are held: every one in the browser (inMemoryLine), or
+ * only what is on screen (saved-overlay.ts). Its points keep the times they were saved with; `shiftMs` later on the
+ * live time axis is where they are drawn, which is how Runs from different days line up.
+ */
+export type SavedLine = {
+  /** Its own among the lines drawn; two saved graphs can each have a line with the same key. */
+  id: string;
+  /** Keyed like the live series it overlays, whose y-axis it shares. */
+  key: string;
+  shiftMs: number;
+  /** By default, the color of the live series with its key. */
+  color?: string;
+  /** Whether that live series takes this line's color, so a topic has one color wherever it is drawn. */
+  colorsLive?: boolean;
+  /** The points to draw for a view, in its own times. */
+  points(view: SavedView): GraphData[];
+  /** Its value range from `min` to `max`, in its own times. */
+  extent(min: number, max: number): Extent | undefined;
+};
 
 /** The first index whose time is at least `t` (or, with `after`, past it). */
 function bound(times: Float64Array, t: number, after = false): number {
@@ -49,7 +73,7 @@ export function thinToColumns(
   values: Float64Array,
   start: number,
   end: number,
-  { min, max, width }: { min: number; max: number; width: number }
+  { min, max, width }: SavedView
 ): GraphData[] {
   const out: GraphData[] = [];
   const scale = width / (max - min);
@@ -76,6 +100,21 @@ export function thinToColumns(
     i = j;
   }
   return out;
+}
+
+/** A line drawn from a whole series held in the browser, thinned here on every redraw. */
+export function inMemoryLine({ key, times, values }: SavedSeries, placed: Partial<SavedLine> = {}): SavedLine {
+  return {
+    id: key,
+    key,
+    shiftMs: 0,
+    points: (view) => {
+      const { start, end } = visibleSlice(times, view.min, view.max);
+      return thinToColumns(times, values, start, end, view);
+    },
+    extent: (min, max) => seriesExtent(times, values, min, max),
+    ...placed
+  };
 }
 
 /** Whether two views (see viewOf) are the same, so the saved chart drawn for one still fits the other. */
@@ -105,23 +144,32 @@ function compare(measure: string, live: number, saved: number): Mismatch[] {
 
 const SIDES = ['left', 'top', 'right', 'bottom'] as const;
 
+/** The saved chart's x-axis for lines drawn `shiftMs` later: the live one's range, less the shift. */
+const xAxisIdFor = (shiftMs: number) => (shiftMs === 0 ? 'x' : `x${shiftMs}`);
+
 /**
  * Where the saved chart is out of line with the live one, from numbers Chart.js already holds (no DOM layout read):
  * the plot area's four sides, and, on each of the saved chart's axes, the pixel each chart puts the live axis's min
- * and max at. About ten numbers; empty when every one is within ALIGNMENT_TOLERANCE_PX.
+ * and max at. About ten numbers; empty when every one is within ALIGNMENT_TOLERANCE_PX. `shifts` are the saved chart's
+ * x-axes for lines drawn later than their own times, each by its shift, which are held to the live x-axis.
  */
-export function measureAlignment(live: AlignedChart, saved: AlignedChart): Mismatch[] {
+export function measureAlignment(
+  live: AlignedChart,
+  saved: AlignedChart,
+  shifts: ReadonlyMap<string, number> = new Map()
+): Mismatch[] {
   const mismatches = SIDES.flatMap((side) => compare(`chartArea.${side}`, live.chartArea[side], saved.chartArea[side]));
   for (const [id, savedScale] of Object.entries(saved.scales)) {
-    const liveScale = live.scales[id];
+    const shiftMs = shifts.get(id);
+    const liveScale = live.scales[shiftMs === undefined ? id : 'x'];
     if (!liveScale) {
       mismatches.push({ measure: `scale ${id} (missing from the live chart)`, live: NaN, saved: NaN });
       continue;
     }
     for (const end of ['min', 'max'] as const) {
       const value = liveScale[end];
-      const measure = `${id}.getPixelForValue(${end})`;
-      mismatches.push(...compare(measure, liveScale.getPixelForValue(value), savedScale.getPixelForValue(value)));
+      const savedPixel = savedScale.getPixelForValue(value - (shiftMs ?? 0));
+      mismatches.push(...compare(`${id}.getPixelForValue(${end})`, liveScale.getPixelForValue(value), savedPixel));
     }
   }
   return mismatches;
@@ -132,24 +180,17 @@ export function measurePlacement(live: Box, saved: Box): Mismatch[] {
   return (['left', 'top', 'width', 'height'] as const).flatMap((side) => compare(`canvas.${side}`, live[side], saved[side]));
 }
 
-/** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
-type SavedLine = { series: SavedSeries; axisId: string; color: string };
-
-function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine[] {
-  const live = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
-  return saved.map((series, i) => {
-    const dataset = live.get(series.key);
-    const color = (dataset?.borderColor as string | undefined) ?? SERIES_COLORS[i % SERIES_COLORS.length];
-    return { series, axisId: dataset?.yAxisID ?? 'y', color };
-  });
-}
+/** A saved line as drawn: on the y-axis of the live series with its key, in its own color or that series'. */
+type DrawnLine = { line: SavedLine; axisId: string; color: string };
 
 /** What the saved chart is held to: the live chart's size, plot area, and each saved line's scale range and color. */
-function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
+function viewOf(chart: Chart<'line'>, lines: DrawnLine[]): unknown[] {
   const { chartArea, width, height, currentDevicePixelRatio, scales } = chart;
   const view: unknown[] = [chartArea.left, chartArea.top, chartArea.right, chartArea.bottom];
   view.push(width, height, currentDevicePixelRatio, scales['x'].min, scales['x'].max);
-  for (const { axisId, color } of lines) view.push(axisId, scales[axisId].min, scales[axisId].max, color);
+  for (const { line, axisId, color } of lines) {
+    view.push(line.id, line.shiftMs, axisId, scales[axisId].min, scales[axisId].max, color);
+  }
   return view;
 }
 
@@ -214,8 +255,12 @@ export type SavedChartDraw = { totalMs: number; chartMs: number };
  */
 export function createSavedChart(source: {
   canvas: () => HTMLCanvasElement | undefined;
-  series: () => readonly SavedSeries[];
+  lines: () => readonly SavedLine[];
+  /** The live chart's y-axis for a series key. */
+  axisOf: (key: string) => string;
   onDraw: (draw: SavedChartDraw) => void;
+  /** Called after each redraw with what the plot now shows, on the live time axis. */
+  onView: (view: SavedView) => void;
   onMisaligned: (mismatches: Mismatch[]) => void;
 }) {
   let saved: Chart<'line', GraphData[]> | undefined;
@@ -230,6 +275,16 @@ export function createSavedChart(source: {
   const datasets = new Map<string, ChartDataset<'line', GraphData[]>>();
   /** Bumped by each draw of the saved chart, to tell whether a resize drew it. */
   let draws = 0;
+
+  function drawnLines(chart: Chart<'line'>): DrawnLine[] {
+    const live = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
+    return source.lines().map((line, i) => {
+      const liveColor = live.get(line.key)?.borderColor as string | undefined;
+      const color = line.color ?? liveColor ?? SERIES_COLORS[i % SERIES_COLORS.length];
+      return { line, axisId: source.axisOf(line.key), color };
+    });
+  }
+
   const countDraws: Plugin<'line'> = {
     id: 'savedChartDraws',
     afterDraw: () => {
@@ -255,7 +310,7 @@ export function createSavedChart(source: {
    * Holds the saved chart to the live chart's size, plot area and ranges, and redraws it. Returns when Chart.js's own
    * part (update and draw, after thinning) began.
    */
-  function mirror(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: SavedLine[]): number {
+  function mirror(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: DrawnLine[]): number {
     const { chartArea: area, scales } = chart;
     const { x } = scales;
     const options = target.config.options!;
@@ -265,22 +320,27 @@ export function createSavedChart(source: {
       autoPadding: false,
       padding: { left: area.left, top: area.top, right: chart.width - area.right, bottom: chart.height - area.bottom }
     };
-    const targetScales: Record<string, ReturnType<typeof hiddenScale>> = { x: hiddenScale('x', x.min, x.max) };
-    const view = { min: x.min, max: x.max, width: area.right - area.left };
-    target.data.datasets = lines.map(({ series, axisId, color }) => {
+    const targetScales: Record<string, ReturnType<typeof hiddenScale>> = {};
+    target.data.datasets = lines.map(({ line, axisId, color }) => {
+      const view = { min: x.min - line.shiftMs, max: x.max - line.shiftMs, width: area.right - area.left };
+      const xAxisID = xAxisIdFor(line.shiftMs);
+      targetScales[xAxisID] ??= hiddenScale('x', view.min, view.max);
       targetScales[axisId] ??= hiddenScale('y', scales[axisId].min, scales[axisId].max);
-      let dataset = datasets.get(series.key);
+      let dataset = datasets.get(line.id);
       if (!dataset) {
-        dataset = { label: series.key, data: [] };
-        datasets.set(series.key, dataset);
+        dataset = { label: line.key, data: [] };
+        datasets.set(line.id, dataset);
       }
-      const { start, end } = visibleSlice(series.times, x.min, x.max);
-      dataset.data = thinToColumns(series.times, series.values, start, end, view);
+      dataset.data = line.points(view);
+      dataset.xAxisID = xAxisID;
       dataset.yAxisID = axisId;
       dataset.borderColor = color + SAVED_LINE.alpha;
       return dataset;
     });
     options.scales = targetScales as NonNullable<typeof options.scales>;
+    // Lines no longer drawn would keep their points
+    const drawn = new Set(lines.map(({ line }) => line.id));
+    for (const id of datasets.keys()) if (!drawn.has(id)) datasets.delete(id);
     const resized =
       target.width !== chart.width ||
       target.height !== chart.height ||
@@ -298,8 +358,14 @@ export function createSavedChart(source: {
    * Where the saved chart just drawn is out of line with the live one: always its plot area and scales (cheap); with
    * `placed`, also the canvases' boxes, which forces a layout, so only for a new or resized saved chart.
    */
-  function misalignment(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, placed: boolean): Mismatch[] {
-    const mismatches = measureAlignment(chart, target);
+  function misalignment(
+    chart: Chart<'line'>,
+    target: Chart<'line', GraphData[]>,
+    lines: DrawnLine[],
+    placed: boolean
+  ): Mismatch[] {
+    const shifts = new Map(lines.map(({ line: { shiftMs } }) => [xAxisIdFor(shiftMs), shiftMs]));
+    const mismatches = measureAlignment(chart, target, shifts);
     if (placed) {
       mismatches.push(...measurePlacement(chart.canvas.getBoundingClientRect(), target.canvas.getBoundingClientRect()));
     }
@@ -312,8 +378,8 @@ export function createSavedChart(source: {
    * saved chart, once in the graph's lifetime. A rebuilt chart in line is shown again (true); otherwise the saved
    * chart stays hidden and destroyed, and the page is told (false).
    */
-  function keepInLine(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: SavedLine[], placed: boolean) {
-    let mismatches = misalignment(chart, target, placed);
+  function keepInLine(chart: Chart<'line'>, target: Chart<'line', GraphData[]>, lines: DrawnLine[], placed: boolean) {
+    let mismatches = misalignment(chart, target, lines, placed);
     if (mismatches.length === 0) return true;
     const { canvas } = target;
     canvas.style.visibility = 'hidden';
@@ -322,7 +388,7 @@ export function createSavedChart(source: {
       rebuilt = true;
       const rebuiltChart = create(canvas);
       mirror(chart, rebuiltChart, lines);
-      mismatches = misalignment(chart, rebuiltChart, true);
+      mismatches = misalignment(chart, rebuiltChart, lines, true);
       if (mismatches.length === 0) {
         canvas.style.visibility = '';
         return true;
@@ -346,12 +412,12 @@ export function createSavedChart(source: {
     }
     let min = Infinity;
     let max = -Infinity;
-    for (const { series, axisId: id } of linesOf(chart, source.series())) {
-      if (id !== axisId) continue;
-      if (!extents.has(series.key)) {
-        extents.set(series.key, seriesExtent(series.times, series.values, bounds.min, bounds.max));
+    for (const line of source.lines()) {
+      if (source.axisOf(line.key) !== axisId) continue;
+      if (!extents.has(line.id)) {
+        extents.set(line.id, line.extent(bounds.min - line.shiftMs, bounds.max - line.shiftMs));
       }
-      const extent = extents.get(series.key);
+      const extent = extents.get(line.id);
       min = Math.min(min, extent?.min ?? Infinity);
       max = Math.max(max, extent?.max ?? -Infinity);
     }
@@ -361,15 +427,14 @@ export function createSavedChart(source: {
   const plugin: Plugin<'line'> = {
     id: 'savedChart',
     afterUpdate(chart) {
-      const series = source.series();
       const canvas = source.canvas();
-      if (gaveUp || !series.length || !canvas) {
+      if (gaveUp || !source.lines().length || !canvas) {
         destroy();
         return;
       }
       const fresh = saved?.canvas !== canvas;
       const target = saved?.canvas === canvas ? saved : create(canvas);
-      const lines = linesOf(chart, series);
+      const lines = drawnLines(chart);
       const view = viewOf(chart, lines);
       if (sameView(drawnView, view)) return;
       // The canvases' boxes on the page only change when the saved chart is new or resized
@@ -380,6 +445,8 @@ export function createSavedChart(source: {
       if (!keepInLine(chart, target, lines, placed)) return;
       drawnView = view;
       source.onDraw({ totalMs: end - start, chartMs: end - chartStart });
+      const { min, max } = chart.scales['x'];
+      source.onView({ min, max, width: chart.chartArea.right - chart.chartArea.left });
     },
     afterDestroy: destroy
   };

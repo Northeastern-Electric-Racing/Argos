@@ -3,7 +3,7 @@ import { ActivatedRoute } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import CustomGraphComponent from 'src/pages/graph-page/graph/graph.component';
-import { SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
+import { inMemoryLine, SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   BENCH_PERIOD_MS,
@@ -79,8 +79,10 @@ export default class OverlayBenchComponent {
     label: benchTopic(i),
     updates: new BehaviorSubject<GraphData[][]>([])
   }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  readonly savedLines =
+    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1'
+      ? buildSavedGraph(this.start).map((series) => inMemoryLine(series))
+      : [];
   // The saved graph's span, with or without it, so A/B runs plot the same axes
   readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
   readonly config = {
@@ -109,7 +111,7 @@ export default class OverlayBenchComponent {
       delete window.overlayBench;
       delete document.body.dataset['ready'];
     });
-    if (!this.savedGraph.length) afterNextRender(() => requestAnimationFrame(() => this.ready()));
+    if (!this.savedLines.length) afterNextRender(() => requestAnimationFrame(() => this.ready()));
   }
 
   savedChartDrawn({ totalMs, chartMs }: SavedChartDraw): void {

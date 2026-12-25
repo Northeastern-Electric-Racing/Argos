@@ -24,7 +24,8 @@ import {
   LineController,
   LineElement,
   PointElement,
-  Tooltip
+  Tooltip,
+  type Plugin
 } from 'chart.js';
 import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
@@ -43,7 +44,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
-import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { createSavedChart, SavedChartDraw, SavedLine, SavedView } from './saved-chart.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -91,19 +92,28 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
-  /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
-  savedGraph = input<readonly SavedSeries[]>([]);
-  /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
-  xWindow = input<{ min: number; max: number } | undefined>(undefined);
+  /** Saved graphs' lines, drawn under the live ones by a second chart on its own canvas (see createSavedChart). */
+  savedLines = input<readonly SavedLine[]>([]);
+  /**
+   * A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows live data; historical
+   * data outside it widens it. `origin` is where the saved graphs start: when that moves, a zoomed view moves with it.
+   */
+  xWindow = input<{ min: number; max: number; origin?: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
   savedChartDrawn = output<SavedChartDraw>();
+  /** Emits what the plot shows each time the saved chart is redrawn for it, so more detail can be fetched. */
+  savedViewChanged = output<SavedView>();
+  /** With saved lines, emits the time under the pointer, or undefined once it leaves the plot. */
+  timeHovered = output<number | undefined>();
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
-    series: () => this.savedGraph(),
+    lines: () => this.savedLines(),
+    axisOf: (key) => this.axisIds.get(key) ?? 'y',
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
+    onView: (view) => this.savedViewChanged.emit(view),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
 
@@ -111,16 +121,31 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly zoomed = signal(false);
   /** False until a series has a point; the template shows an empty-state message instead of bare axes. */
   readonly hasData = signal(false);
+  /** Whether any of that is live or historical data, rather than all of it saved lines, which CSV leaves out. */
+  readonly hasOwnData = signal(false);
   // label -> x,y (topic, data point). These arrays are handed to Chart.js as-is (parsing: false).
   data = new Map<string, GraphData[]>();
   timeRangeMs: number | undefined = undefined;
   private datasets = new Map<string, SeriesDataset>();
+  /** Each dataset's color of its own, which a saved line of its topic can stand in for (SavedLine.colorsLive). */
+  private colors = new WeakMap<SeriesDataset, string>();
+  /** The y-axis of each series key, saved lines' included. */
+  private axisIds = new Map<string, string>();
+  private origin: number | undefined;
   private frame: number | undefined;
 
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin];
+  private readonly hoverPlugin: Plugin<'line'> = {
+    id: 'savedHover',
+    afterEvent: (chart, { event: { type, x }, inChartArea }) => {
+      if (!this.savedLines().length) return;
+      const over = type !== 'mouseout' && inChartArea && x !== null;
+      this.timeHovered.emit(over ? chart.scales['x'].getValueForPixel(x) : undefined);
+    }
+  };
+  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin, this.hoverPlugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -146,9 +171,10 @@ export default class CustomGraphComponent implements OnDestroy {
     });
 
     effect(() => {
-      this.savedGraph();
-      this.xWindow();
+      this.savedLines();
+      const window = this.xWindow();
       untracked(() => {
+        this.followOrigin(window?.origin);
         this.savedChart.invalidate();
         this.updateChart();
       });
@@ -204,17 +230,25 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!chart) return;
     const multipleYAxes = this.showMultipleYAxes();
     const config = this.graphConfig();
-    const keys = Array.from(this.data.keys());
+    const saved = this.savedLines();
+    // The live series' keys first, so their axes stay theirs whatever saved lines come and go
+    const keys = [...new Set([...this.data.keys(), ...saved.map(({ key }) => key)])];
+    this.axisIds = new Map(keys.map((key, i) => [key, yAxisIdFor(i, multipleYAxes)]));
+    const savedColors = new Map(saved.filter(({ colorsLive }) => colorsLive).map(({ key, color }) => [key, color]));
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
-    chart.data.datasets = Array.from(this.data, ([key, points], index) => {
+    chart.data.datasets = Array.from(this.data, ([key, points]) => {
       let dataset = this.datasets.get(key);
       if (!dataset) {
         const color = SERIES_COLORS[this.datasets.size % SERIES_COLORS.length];
-        dataset = { label: key, data: points, samples: points, borderColor: color, backgroundColor: color };
+        dataset = { label: key, data: points, samples: points };
         this.datasets.set(key, dataset);
+        this.colors.set(dataset, color);
       }
-      dataset.yAxisID = yAxisIdFor(index, multipleYAxes);
+      const color = savedColors.get(key) ?? this.colors.get(dataset);
+      dataset.borderColor = color;
+      dataset.backgroundColor = color;
+      dataset.yAxisID = this.axisIds.get(key);
       return dataset;
     });
 
@@ -223,18 +257,20 @@ export default class CustomGraphComponent implements OnDestroy {
     for (const id of Object.keys(scales)) {
       if (id !== 'x') delete scales[id];
     }
-    const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
+    const colors = keys.map((key) => (this.datasets.get(key)?.borderColor as string | undefined) ?? savedColors.get(key));
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
-    const saved = this.savedGraph();
     if (saved.length) {
       for (const id of Object.keys(scales)) {
         if (id !== 'x') Object.assign(scales[id]!, this.savedChart.fitY(id));
       }
+      // 'auto' shows an axis for the live chart's own lines only
+      for (const { key } of saved) scales[this.axisIds.get(key)!]!.display = true;
     }
 
     const series = Array.from(this.data.values()).filter((points) => points.length > 0);
     const hasData = series.length > 0 || saved.length > 0;
     this.hasData.set(hasData);
+    this.hasOwnData.set(series.length > 0);
     // Hidden with no data (the empty state says why), but kept when every series is hidden from the legend,
     // which 'auto' would also blank. Per-series axes stay 'auto' so a hidden series takes its axis with it.
     const x = scales['x']!;
@@ -244,12 +280,30 @@ export default class CustomGraphComponent implements OnDestroy {
     // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
     // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
     if (!this.zoomed() && !chart.isZoomingOrPanning()) {
-      const bounds = this.xWindow() ?? this.dataWindow(series);
+      const bounds = this.xBounds(series);
       x.min = bounds?.min;
       x.max = bounds?.max;
     }
 
     chart.update('none');
+  }
+
+  /** The fixed x window, widened to historical data outside it, or without one the window that follows the data. */
+  private xBounds(series: GraphData[][]): { min: number; max: number } | undefined {
+    const window = this.xWindow();
+    const data = window && this.realTime() ? undefined : this.dataWindow(series);
+    if (!window || !data) return window ?? data;
+    return { min: Math.min(window.min, data.min), max: Math.max(window.max, data.max) };
+  }
+
+  /** Keeps a zoomed view on the same part of the saved graphs when they are lined up at another time. */
+  private followOrigin(origin: number | undefined): void {
+    const movedMs = (origin ?? 0) - (this.origin ?? origin ?? 0);
+    this.origin = origin;
+    const x = this.chart?.config.options?.scales?.['x'];
+    if (!x || !movedMs || origin === undefined || !this.zoomed()) return;
+    if (typeof x.min === 'number') x.min += movedMs;
+    if (typeof x.max === 'number') x.max += movedMs;
   }
 
   /**
@@ -302,11 +356,14 @@ export default class CustomGraphComponent implements OnDestroy {
       if (this.realTime() && line.length > 0) {
         const config = this.graphConfig();
         const latestX = line[line.length - 1].x;
+        const window = this.xWindow();
 
-        if (config.rangeMode === 'time') {
+        if (config.rangeMode === 'time' || window) {
+          // A fixed window keeps what it can show, however short the live range is set
+          const rangeMs = Math.max(config.timeRangeMs, window ? window.max - window.min : 0);
           // remove point if outside the time range + 10% buffer (for better UX)
-          const buffer = config.timeRangeMs * 0.1;
-          const cutoff = latestX - config.timeRangeMs - buffer;
+          const buffer = rangeMs * 0.1;
+          const cutoff = latestX - rangeMs - buffer;
           if (line[0].x < cutoff) {
             line.shift();
           }

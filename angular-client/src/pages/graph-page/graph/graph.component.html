@@ -8,9 +8,9 @@
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
-    <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
+    <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasOwnData()" />
   </div>
-  @if (savedChartMisaligned() && savedGraph().length) {
+  @if (savedChartMisaligned() && savedLines().length) {
     <!-- The saved chart stays hidden rather than draw its lines in the wrong place (see createSavedChart) -->
     <div role="alert" class="mb-1 flex-none rounded-md border border-danger bg-panel px-3 py-2 text-sm text-fg">
       Saved graph couldn't line up with live data — please reload.
@@ -18,8 +18,8 @@
   }
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
-    @if (savedGraph().length) {
-      <!-- The saved graph, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
+    @if (savedLines().length) {
+      <!-- The saved graphs, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
            savedChart plugin sizes, lines up and redraws -->
       <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
     }

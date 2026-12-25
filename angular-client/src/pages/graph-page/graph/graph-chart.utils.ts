@@ -56,7 +56,7 @@ export function buildYScales(
   keys: string[],
   multipleYAxes: boolean,
   limits: { yMin: number | null; yMax: number | null },
-  colors: string[] = []
+  colors: (string | undefined)[] = []
 ): Record<string, ScaleConfig> {
   const base = (): ScaleConfig => ({
     type: 'linear',
@@ -425,8 +425,9 @@ export const cursorPlugin: Plugin<'line'> = {
   afterDatasetsDraw(chart) {
     const cursor = cursors.get(chart) ?? null;
     drawnCursors.set(chart, cursor);
-    // The zoom plugin swallows events mid-drag, so the cursor would be stuck where the drag began
-    if (!cursor || chart.isZoomingOrPanning() || chart.data.datasets.every(({ data }) => !data.length)) return;
+    // The zoom plugin swallows events mid-drag, so the cursor would be stuck where the drag began. With nothing to
+    // plot, saved lines included, the axes are hidden (see syncChart).
+    if (!cursor || chart.isZoomingOrPanning() || chart.scales['x'].options.display === false) return;
     const { ctx, chartArea } = chart;
     const x = Math.round(cursor.x) + 0.5;
     const y = Math.round(cursor.y) + 0.5;
