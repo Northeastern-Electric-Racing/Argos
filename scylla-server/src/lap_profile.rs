@@ -1,30 +1,46 @@
-//! How far along a lap the car had come, and the lap's profile: its time every [`PROFILE_STEP_M`] along it. The same
-//! point on two laps is the same distance from the start line, so the lap being driven is timed against the best lap
-//! where it was as far along.
+//! How far along a lap the car had come, and the lap's profile: its time, energy and pack temperature every
+//! [`PROFILE_STEP_M`] along it. The same point on two laps is the same distance from the start line, so the map page's
+//! Compare reads a past lap at the live lap's distance from its profile. It's worked out here, beside lap timing,
+//! because only scylla has every GPS fix and the motor controller's readings at their full rate.
+
+use serde::Serialize;
 
 use crate::{
+    lap_energy::EnergyMeter,
+    lap_readings::Readings,
     lap_timing::{GpsFix, is_dropout},
     track_handler::is_jump,
 };
 
 /// How far apart along a lap its profile is sampled: short enough for a corner, and a 1 km lap is 100 samples
 pub const PROFILE_STEP_M: f64 = 10.0;
+/// The BMS sends its average temperature about every second, so one older than this at a point is out of date
+const PACK_TEMP_MAX_AGE_MS: f64 = 5_000.0;
 /// A fix adds to the distance only once the car is this far from the last fix counted. A stopped car's GPS wanders up
 /// to ±1.5 m east and north, so two of its fixes are at most 4.2 m apart: with any less, a car waiting in the pits
 /// would gain meters every few fixes
 const MIN_MOVE_M: f64 = 5.0;
 
 /// One lap sampled every `step_m` along it: index i is where the car was `i × step_m` from the start line
-#[derive(Debug, PartialEq)]
+#[derive(Serialize, Debug, PartialEq)]
 pub struct LapProfile {
+    #[serde(rename = "stepM")]
     pub step_m: f64,
     /// Since the lap's start, to the millisecond
+    #[serde(rename = "elapsedMs")]
     pub elapsed_ms: Vec<u32>,
+    /// Used since the lap's start, less regen; none from a gap in the motor controller's readings on
+    #[serde(rename = "energyWh")]
+    pub energy_wh: Vec<Option<f64>>,
+    /// The newest pack temperature read in the lap up to there, if a recent one
+    #[serde(rename = "packTempC")]
+    pub pack_temp_c: Vec<Option<f64>>,
 }
 
 impl LapProfile {
     /// When the car reached `distance_m` along the lap, in ms since its start: between the samples either side, past the
-    /// last sample toward the lap's end (`end_m` along at `end_elapsed_ms`), and at the end for a distance past it
+    /// last sample toward the lap's end (`end_m` along at `end_elapsed_ms`), and at the end for a distance past it. The
+    /// client's Compare reads a past lap the same way, so its Time Δ against the best lap matches the live lap's Δ best
     #[must_use]
     pub fn elapsed_at(&self, distance_m: f64, end_m: f64, end_elapsed_ms: f64) -> Option<f64> {
         let distance_m = distance_m.min(end_m);
@@ -96,14 +112,33 @@ impl LapPath {
 
     /// The lap sampled every [`PROFILE_STEP_M`], from its start to as far as it went
     #[must_use]
-    pub fn profile(&self) -> LapProfile {
+    pub fn profile(&self, energy: &EnergyMeter, pack_temp: &Readings) -> LapProfile {
         let start_ms = self.marks[0].0;
+        let times_ms: Vec<f64> = (0..)
+            .map_while(|step| self.time_at(f64::from(step) * PROFILE_STEP_M))
+            .collect();
+        // Rounded to more places than the map shows: a long run's profiles are most of the laps event, and f64's 17
+        // digits, such as 31.299999237060547 for a 31.3 °C f32 reading, would triple its size
+        let sample = |at: &dyn Fn(f64) -> Option<f64>, places: i32| -> Vec<Option<f64>> {
+            let scale = 10_f64.powi(places);
+            times_ms
+                .iter()
+                .map(|&time_ms| at(time_ms).map(|value| (value * scale).round() / scale))
+                .collect()
+        };
         LapProfile {
             step_m: PROFILE_STEP_M,
-            elapsed_ms: (0..)
-                .map_while(|step| self.time_at(f64::from(step) * PROFILE_STEP_M))
+            elapsed_ms: times_ms
+                .iter()
                 .map(|time_ms| (time_ms - start_ms).round() as u32)
                 .collect(),
+            energy_wh: sample(&|time_ms| energy.energy_wh(start_ms, time_ms), 2),
+            pack_temp_c: sample(
+                &|time_ms| {
+                    pack_temp.latest_in(start_ms.max(time_ms - PACK_TEMP_MAX_AGE_MS), time_ms)
+                },
+                1,
+            ),
         }
     }
 

@@ -93,11 +93,15 @@ const EARTH_RADIUS_M = 6371000;
 const HOVER_RADIUS_PX = 10;
 const metresPerDegree = (EARTH_RADIUS_M * Math.PI) / 180;
 
-const distanceMetres = (point: Coordinate, origin: Coordinate) =>
-  Math.hypot(
-    (point.lon - origin.lon) * Math.cos((origin.lat * Math.PI) / 180) * metresPerDegree,
-    (point.lat - origin.lat) * metresPerDegree
-  );
+type ToScreen = (point: Coordinate) => { x: number; y: number };
+
+/** Metres east and north of `origin` */
+const metresFrom = (point: Coordinate, origin: Coordinate) => [
+  (point.lon - origin.lon) * Math.cos((origin.lat * Math.PI) / 180) * metresPerDegree,
+  (point.lat - origin.lat) * metresPerDegree
+];
+
+const distanceMetres = (point: Coordinate, origin: Coordinate) => Math.hypot(...metresFrom(point, origin));
 
 // Faster than the car goes, and how far a stopped car's GPS wanders between fixes
 const MAX_SPEED_M_PER_S = 40;
@@ -127,6 +131,12 @@ export const plausible = (previous: Fix, fix: Fix) =>
 export const continues = (last: Fix, fix: Fix) =>
   fix.timeMs > last.timeMs && (outOfReachM(last, fix) <= JUMP_M || fix.timeMs - last.timeMs > MISSING_GPS_MS);
 
+/** Whether `point` is drawn within a few pixels of the cursor */
+const underCursor = (point: Coordinate, cursor: Coordinate, toScreen: ToScreen) => {
+  const [pointPx, cursorPx] = [toScreen(point), toScreen(cursor)];
+  return Math.hypot(pointPx.x - cursorPx.x, pointPx.y - cursorPx.y) <= HOVER_RADIUS_PX;
+};
+
 // A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
 // car's GPS wanders, which would soon add up to kilometers
 const MIN_MOVE_M = 5;
@@ -154,19 +164,92 @@ export const lastDriven = (trace: Fix[], metres: number): Fix[] => {
 };
 
 /** The trace fix under the cursor, if one is drawn within a few pixels of it */
-export const fixAt = <T extends Coordinate>(
-  trace: T[],
-  cursor: Coordinate,
-  toScreen: (point: Coordinate) => { x: number; y: number }
-): T | null => {
+export const fixAt = <T extends Coordinate>(trace: T[], cursor: Coordinate, toScreen: ToScreen): T | null => {
   const fix = trace.reduce<T | null>(
     (nearest, fix) => (!nearest || distanceMetres(fix, cursor) < distanceMetres(nearest, cursor) ? fix : nearest),
     null
   );
-  if (!fix) return null;
-  const [fixPx, cursorPx] = [toScreen(fix), toScreen(cursor)];
-  return Math.hypot(fixPx.x - cursorPx.x, fixPx.y - cursorPx.y) <= HOVER_RADIUS_PX ? fix : null;
+  return fix && underCursor(fix, cursor, toScreen) ? fix : null;
 };
+
+/**
+ * The point on the lines nearest the cursor, if it's drawn within a few pixels of it: between two fixes, its time as
+ * far between theirs. None in a GPS gap, where no line is drawn.
+ */
+export const pointOnLines = (lines: Fix[][], cursor: Coordinate, toScreen: ToScreen): Fix | null => {
+  let nearest: { fix: Fix; metres: number } | null = null;
+  for (const line of lines)
+    for (let index = 1; index < line.length; index++) {
+      if (missingGpsBefore(line, index)) continue;
+      const [from, to] = [line[index - 1], line[index]];
+      const [[fromX, fromY], [toX, toY]] = [metresFrom(from, cursor), metresFrom(to, cursor)];
+      const [stepX, stepY] = [toX - fromX, toY - fromY];
+      // How far from `from` to `to` the point nearest the cursor is, from 0 to 1
+      const along = Math.min(Math.max(-(fromX * stepX + fromY * stepY) / (stepX ** 2 + stepY ** 2 || 1), 0), 1);
+      const metres = Math.hypot(fromX + along * stepX, fromY + along * stepY);
+      if (nearest && metres >= nearest.metres) continue;
+      const between = (start: number, end: number) => start + (end - start) * along;
+      nearest = {
+        metres,
+        fix: { lat: between(from.lat, to.lat), lon: between(from.lon, to.lon), timeMs: between(from.timeMs, to.timeMs) }
+      };
+    }
+  return nearest && underCursor(nearest.fix, cursor, toScreen) ? nearest.fix : null;
+};
+
+/** The index of the trace's first fix after `timeMs`: a binary search, as an hour's trace holds 36,000 fixes */
+const firstAfter = (trace: Fix[], timeMs: number) => {
+  let [low, high] = [0, trace.length];
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (trace[middle].timeMs <= timeMs) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+/**
+ * Where the car was at `timeMs`, from a trace in time order: on the straight line between the fixes either side, as far
+ * along as the time is. In a GPS gap, where the trace draws no line, or after the newest fix, it's where the car was last
+ * seen, with `gps` false. Nothing before the first fix
+ */
+export const traceAt = (trace: Fix[], timeMs: number): (Coordinate & { gps: boolean }) | null => {
+  const index = firstAfter(trace, timeMs);
+  const [before, after] = [trace[index - 1], trace[index]];
+  if (!before) return null;
+  if (before.timeMs === timeMs) return { lat: before.lat, lon: before.lon, gps: true };
+  if (!after || missingGpsBefore(trace, index)) return { lat: before.lat, lon: before.lon, gps: false };
+  const along = (timeMs - before.timeMs) / (after.timeMs - before.timeMs);
+  return {
+    lat: before.lat + (after.lat - before.lat) * along,
+    lon: before.lon + (after.lon - before.lon) * along,
+    gps: true
+  };
+};
+
+/**
+ * The trace from `fromMs` to `toMs`, its ends where the car was then, as a lap starts and ends between two fixes; an end
+ * in a GPS gap is left out
+ */
+export const traceBetween = (trace: Fix[], fromMs: number, toMs: number): Fix[] => {
+  const end = (timeMs: number): Fix[] => {
+    const at = traceAt(trace, timeMs);
+    return at?.gps ? [{ lat: at.lat, lon: at.lon, timeMs }] : [];
+  };
+  return [...end(fromMs), ...trace.slice(firstAfter(trace, fromMs), firstAfter(trace, toMs)), ...end(toMs)];
+};
+
+/** Whether two sets of lines run through the same points: checked on every fix, so cheaper than comparing their JSON */
+export const sameLines = (left: Fix[][], right: Fix[][]) =>
+  left.length === right.length &&
+  left.every(
+    (line, index) =>
+      line.length === right[index].length &&
+      line.every(({ lat, lon, timeMs }, at) => {
+        const other = right[index][at];
+        return lat === other.lat && lon === other.lon && timeMs === other.timeMs;
+      })
+  );
 
 /** Fills one of the map's GeoJSON sources, if the map has loaded */
 export const setOverlay = <S extends string>(

@@ -2,6 +2,7 @@
   <table [class]="classes.table">
     <thead [class]="classes.head">
       <tr mapColumnDrag #drag="mapColumnDrag">
+        <th scope="col" [class]="classes.pickHeader"><span class="sr-only">Show</span></th>
         @for (column of columns(); track column.id) {
           <th
             scope="col"
@@ -34,6 +35,19 @@
     <tbody>
       @for (row of rows(); track row.startMs) {
         <tr [attr.data-stale]="(row.live && page.gpsStale()) || null">
+          <td [class]="classes.pick">
+            <input
+              type="checkbox"
+              [class]="classes.checkbox"
+              [attr.aria-label]="'Lap ' + row.number + (row.live ? ', live' : '')"
+              [checked]="row.ticked"
+              [disabled]="!row.ticked && full()"
+              (change)="page.toggleTick(row.startMs)"
+            />
+            @if (swatches()[row.startMs]; as swatch) {
+              <span role="img" [attr.aria-label]="swatch + ' line'" [class]="classes.swatch[swatch]"></span>
+            }
+          </td>
           @for (column of columns(); track column.id) {
             @switch (column.id) {
               @case ('number') {

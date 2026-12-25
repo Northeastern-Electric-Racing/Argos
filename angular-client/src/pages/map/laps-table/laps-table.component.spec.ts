@@ -30,6 +30,20 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
   const rows = () =>
     [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) => [...row.cells].map(textOf));
   const liveRow = () => fixture.nativeElement.querySelector('tbody tr') as HTMLTableRowElement;
+  /** Each row's checkbox, top to bottom, and which are ticked and which can't be */
+  const boxes = () => [...fixture.nativeElement.querySelectorAll('tbody input[type="checkbox"]')] as HTMLInputElement[];
+  const ticked = () => boxes().map((box) => box.checked);
+  const disabled = () => boxes().map((box) => box.disabled);
+  /** Ticks or unticks the box of the row `index` from the top */
+  const tick = (index: number) => {
+    boxes()[index].click();
+    fixture.detectChanges();
+  };
+  /** Each row's swatch, the line it's drawn with on the map, while two laps are ticked */
+  const swatches = () =>
+    [...fixture.nativeElement.querySelectorAll('tbody tr')].map(
+      (row: HTMLTableRowElement) => row.cells[0].querySelector('[role="img"]')?.getAttribute('aria-label') ?? null
+    );
   /** The browser's clock moves on `ms` */
   const wait = (ms: number) => {
     vi.advanceTimersByTime(ms);
@@ -37,26 +51,26 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
   };
   /** The column titles, as a screen reader reads them */
   const titles = (): (string | undefined)[] => [...fixture.nativeElement.querySelectorAll('th')].map(textOf);
-  return { storage, page, fixture, send, rows, liveRow, wait, titles };
+  return { storage, page, fixture, send, rows, liveRow, wait, boxes, ticked, disabled, tick, swatches, titles };
 };
 
 describe('LapsTableComponent', () => {
   it("shows each lap's energy beside its times, updating as scylla sends it", () => {
     const { send, rows, titles } = setup([lap(0, 72500, null)]);
 
-    expect(titles()).toEqual(['#', 'Time', 'Energy', 'Δ best']);
-    expect(rows()).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00']]);
+    expect(titles()).toEqual(['Show', '#', 'Time', 'Energy', 'Δ best']);
+    expect(rows()).toEqual([['', '1', '01:12.50', '—', 'Best lap 00:00.00']]);
 
     send([lap(0, 72500)]);
 
-    expect(rows()[0][2]).toBe('14.2 Wh');
+    expect(rows()[0][3]).toBe('14.2 Wh');
   });
 
   it('lists the newest lap first, with each gap to the best', () => {
     const { rows } = setup([lap(0, 41_000), lap(41_000, 40_000), lap(81_000, 40_500)]);
 
-    expect(rows().map((row) => row[0])).toEqual(['3', '2', '1']);
-    expect(rows().map((row) => row[3])).toEqual(['+00:00.50', 'Best lap 00:00.00', '+00:01.00']);
+    expect(rows().map((row) => row[1])).toEqual(['3', '2', '1']);
+    expect(rows().map((row) => row[4])).toEqual(['+00:00.50', 'Best lap 00:00.00', '+00:01.00']);
   });
 
   it('colors only the best lap and the live lap: green for the best or while ahead of it, red while behind', () => {
@@ -64,7 +78,7 @@ describe('LapsTableComponent', () => {
     const { send, fixture } = setup([lap(0, 40_000), lap(40_000, 41_000)], live(-180));
     const tones = () =>
       [...fixture.nativeElement.querySelectorAll('tbody tr')].map(
-        (row: HTMLTableRowElement) => row.cells[3].dataset['tone']
+        (row: HTMLTableRowElement) => row.cells[4].dataset['tone']
       );
 
     expect(tones()).toEqual(['good', 'plain', 'good']);
@@ -82,7 +96,7 @@ describe('LapsTableComponent', () => {
   it('explains a data gap on hover', () => {
     const { fixture } = setup([lap(0, 41_000, null), lap(41_000, 40_000)], liveLap(81_000, 90_000, null));
     const titles = [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) =>
-      row.cells[2].getAttribute('title')
+      row.cells[3].getAttribute('title')
     );
 
     expect(titles).toEqual(['No energy data for part of this lap.', null, 'No energy data for part of this lap.']);
@@ -92,6 +106,128 @@ describe('LapsTableComponent', () => {
     const { fixture } = setup([]);
 
     expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
+  });
+
+  describe('ticking laps', () => {
+    const [first, second, third] = [lap(0, 40_000), lap(40_000, 39_000), lap(79_000, 41_000)];
+
+    it("ticks the live lap, as it's the lap being drawn, with a box on every row", () => {
+      const { ticked, boxes } = setup([first, second], liveLap(79_000, 90_000));
+
+      expect(ticked()).toEqual([true, false, false]);
+      expect(boxes().map((box) => box.getAttribute('aria-label'))).toEqual(['Lap 3, live', 'Lap 2', 'Lap 1']);
+    });
+
+    it('ticks two laps at most: the other boxes are disabled until one is unticked', () => {
+      const { tick, ticked, disabled } = setup([first, second], liveLap(79_000, 90_000));
+
+      tick(2);
+
+      expect(ticked()).toEqual([true, false, true]);
+      expect(disabled()).toEqual([false, true, false]);
+
+      tick(0);
+
+      expect(ticked()).toEqual([false, false, true]);
+      expect(disabled()).toEqual([false, false, false]);
+    });
+
+    it('marks the newer of two ticked laps as the focus line, solid, and the older as its dashed ghost, as the map draws them', () => {
+      const { tick, swatches } = setup([first, second], liveLap(79_000, 90_000));
+
+      expect(swatches()).toEqual([null, null, null]);
+
+      tick(2);
+
+      expect(swatches()).toEqual(['focus line', null, 'ghost line']);
+    });
+
+    it('hands the tick of a live lap ticked alone to the next live lap when it ends', () => {
+      const { send, ticked } = setup([first, second], liveLap(79_000, 90_000));
+
+      send([first, second, third], liveLap(120_000, 121_000));
+
+      expect(ticked()).toEqual([true, false, false, false]);
+    });
+
+    it('keeps a live lap ticked with a past lap ticked when it ends, so they compare as whole laps', () => {
+      const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(2);
+
+      send([first, second, third], liveLap(120_000, 121_000));
+
+      expect(ticked()).toEqual([false, true, false, true]);
+    });
+
+    it('keeps nothing ticked through the end of a lap once every lap is unticked', () => {
+      const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(0);
+
+      send([first, second, third], liveLap(120_000, 121_000));
+
+      expect(ticked()).toEqual([false, false, false, false]);
+    });
+
+    // A track with a finish line (accel, autocross) has no live lap from the finish to the next start
+    it('hands the tick of a live lap ticked alone on to the next across the gap after a finish line', () => {
+      const { send, ticked } = setup([first, second], liveLap(79_000, 90_000));
+
+      send([first, second, third]);
+
+      expect(ticked()).toEqual([true, false, false]);
+
+      send([first, second, third], liveLap(130_000, 131_000));
+
+      expect(ticked()).toEqual([true, false, false, false]);
+    });
+
+    it('keeps nothing ticked across the gap after a finish line once every lap is unticked', () => {
+      const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(0);
+
+      send([first, second, third]);
+      send([first, second, third], liveLap(130_000, 131_000));
+
+      expect(ticked()).toEqual([false, false, false, false]);
+    });
+
+    it('drops the tick of a live lap that hides, as the map and Compare would draw a lap the table no longer shows', () => {
+      vi.useFakeTimers();
+      onTestFinished(() => {
+        vi.useRealTimers();
+      });
+      const { page, send, ticked } = setup([first, second], liveLap(79_000, 90_000));
+
+      vi.advanceTimersByTime(5 * 60_000);
+      send([first, second], liveLap(79_000, 90_000));
+
+      expect(page.ticked()).toEqual([]);
+
+      // the car drives off again after its stop
+      send([first, second], liveLap(500_000, 501_000));
+
+      expect(ticked()).toEqual([true, false, false]);
+    });
+
+    it('ticks the live lap again once a moved start line re-times the run and its ticked laps are gone', () => {
+      const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(2);
+
+      send([lap(500, 40_000), lap(40_500, 39_000)], liveLap(79_500, 90_000));
+
+      expect(ticked()).toEqual([true, false, false]);
+    });
+
+    it('ticks the first live lap of a new run', () => {
+      const { storage, fixture, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(0);
+
+      storage.setCurrentRunId(2);
+      storage.setLiveLaps({ runId: 2, laps: {}, live: { 7: liveLap(1_000, 2_000) } });
+      fixture.detectChanges();
+
+      expect(ticked()).toEqual([true]);
+    });
   });
 
   describe('sorting by a column title', () => {
@@ -114,7 +250,7 @@ describe('LapsTableComponent', () => {
 
     it('sorts ascending, then descending, then back to newest first', () => {
       const { fixture, rows } = setup(laps);
-      const numbers = () => rows().map((row) => row[0]);
+      const numbers = () => rows().map((row) => row[1]);
 
       sortBy(fixture, 'Time');
 
@@ -138,7 +274,7 @@ describe('LapsTableComponent', () => {
 
       sortBy(fixture, '#');
 
-      expect(rows().map((row) => row[0])).toEqual(['1', '2', '3', '4']);
+      expect(rows().map((row) => row[1])).toEqual(['1', '2', '3', '4']);
       expect(sorted(fixture)).toEqual([['#', 'ascending', 'arrow_upward']]);
     });
 
@@ -147,13 +283,13 @@ describe('LapsTableComponent', () => {
 
       sortBy(fixture, 'Δ best');
 
-      expect(rows().map((row) => row[0])).toEqual(['4', '2', '3', '1']);
+      expect(rows().map((row) => row[1])).toEqual(['4', '2', '3', '1']);
       expect(sorted(fixture)).toEqual([['Δ best', 'ascending', 'arrow_upward']]);
     });
 
     it("sorts a data gap's — last both ways", () => {
       const { fixture, rows } = setup(laps);
-      const numbers = () => rows().map((row) => row[0]);
+      const numbers = () => rows().map((row) => row[1]);
 
       sortBy(fixture, 'Energy');
 
@@ -169,7 +305,7 @@ describe('LapsTableComponent', () => {
       const { page, fixture, rows } = setup(laps.map((lap, index) => ({ ...lap, socEndPct: socEnds[index] })));
       page.columns.set(showing('socEnd'));
       fixture.detectChanges();
-      const numbers = () => rows().map((row) => row[0]);
+      const numbers = () => rows().map((row) => row[1]);
 
       sortBy(fixture, 'SoC');
 
@@ -181,12 +317,14 @@ describe('LapsTableComponent', () => {
       expect(numbers()).toEqual(['3', '1', '4', '2']);
     });
 
-    it('keeps the live lap on top', () => {
-      const { fixture, rows } = setup(laps, liveLap(161_000, 170_000));
+    it('keeps the live lap on top, and each tick with its lap', () => {
+      const { fixture, rows, tick, ticked } = setup(laps, liveLap(161_000, 170_000));
+      tick(4);
 
       sortBy(fixture, 'Time');
 
-      expect(rows().map((row) => row[0])).toEqual(['5', '4', '2', '3', '1']);
+      expect(rows().map((row) => row[1])).toEqual(['5', '4', '2', '3', '1']);
+      expect(ticked()).toEqual([true, false, false, false, true]);
     });
   });
 
@@ -197,33 +335,33 @@ describe('LapsTableComponent', () => {
     it('heads the laps with its number, its running time, its energy so far and its Δ best', () => {
       const { rows, liveRow } = setup([lap(0, 40_000), lap(40_000, 39_000)], liveLap(79_000, 103_800));
 
-      expect(rows()[0]).toEqual(['3', '00:24.80', '104.9 Wh', '—']);
-      expect(liveRow().cells[0].querySelector('[aria-label="live"]')).not.toBeNull();
-      expect(rows()[1][0]).toBe('2');
+      expect(rows()[0]).toEqual(['', '3', '00:24.80', '104.9 Wh', '—']);
+      expect(liveRow().cells[1].querySelector('[aria-label="live"]')).not.toBeNull();
+      expect(rows()[1][1]).toBe('2');
     });
 
     it('is the only row in the first lap', () => {
       const { rows } = setup([], liveLap(0, 24_800));
 
-      expect(rows()).toEqual([['1', '00:24.80', '104.9 Wh', '—']]);
+      expect(rows()).toEqual([['', '1', '00:24.80', '104.9 Wh', '—']]);
     });
 
     it('keeps its time running between resends and through a GPS dropout, never stepping back', () => {
       const { send, rows, wait } = setup([], liveLap(0, 24_800));
       wait(1000);
 
-      expect(rows()[0][1]).toBe('00:25.80');
+      expect(rows()[0][2]).toBe('00:25.80');
 
       // the newest fix stands still while scylla resends
       send([], liveLap(0, 24_800, 106));
       wait(1000);
 
-      expect(rows()[0][1]).toBe('00:26.80');
+      expect(rows()[0][2]).toBe('00:26.80');
 
       // a fix that took longer to arrive
       send([], liveLap(0, 26_700));
 
-      expect(rows()[0][1]).toBe('00:26.80');
+      expect(rows()[0][2]).toBe('00:26.80');
     });
 
     it('keeps its time when the table is shown again, as collapsing Laps or a narrower window does', () => {
@@ -233,13 +371,13 @@ describe('LapsTableComponent', () => {
       send([], liveLap(0, 24_800));
       wait(7000);
 
-      expect(rows()[0][1]).toBe('00:32.80');
+      expect(rows()[0][2]).toBe('00:32.80');
 
       fixture.destroy();
       const shown = TestBed.createComponent(LapsTableComponent);
       shown.detectChanges();
 
-      expect(shown.nativeElement.querySelector('tbody tr').cells[1].textContent).toContain('00:32.80');
+      expect(shown.nativeElement.querySelector('tbody tr').cells[2].textContent).toContain('00:32.80');
     });
 
     it('starts its time over when the next lap begins', () => {
@@ -248,7 +386,7 @@ describe('LapsTableComponent', () => {
 
       send([lap(0, 40_000)], liveLap(40_000, 40_500));
 
-      expect(rows().map((row) => row.slice(0, 2))).toEqual([
+      expect(rows().map((row) => row.slice(1, 3))).toEqual([
         ['2', '00:00.50'],
         ['1', '00:40.00']
       ]);
@@ -270,13 +408,13 @@ describe('LapsTableComponent', () => {
       expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
     });
 
-    it('fills the added columns with its values so far, and the battery as it is now', () => {
+    it('fills the added columns with its values so far, as Compare reads them, and the battery as it is now', () => {
       // 10 s and 200 m into the lap, using 40 Wh, with the pack at most 35.43 °C
       const live = { ...liveLap(40_000, 50_000, 40), distanceM: 200, maxPackTempC: 35.43 };
       const { page, storage, fixture, liveRow } = setup([lap(0, 40_000)], live);
       page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
       fixture.detectChanges();
-      const cells = () => [...liveRow().cells].slice(2);
+      const cells = () => [...liveRow().cells].slice(3);
 
       // none yet, then one over 5 s old, which a completed lap has none for either
       storage.addValue(topics.stateOfCharge(), { values: ['0.6'], time: '44999', unit: '%' });
@@ -296,7 +434,7 @@ describe('LapsTableComponent', () => {
       page.columns.set(showing('whPerKm', 'avgKw'));
       fixture.detectChanges();
 
-      expect([...liveRow().cells].slice(2).map((cell) => [cell.textContent?.trim(), cell.title])).toEqual([
+      expect([...liveRow().cells].slice(3).map((cell) => [cell.textContent?.trim(), cell.title])).toEqual([
         ['—', ''],
         ['—', '']
       ]);
@@ -308,13 +446,13 @@ describe('LapsTableComponent', () => {
         [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLElement) => row.hasAttribute('data-stale'));
 
       expect(stale()).toEqual([false, false]);
-      expect(liveRow().cells[3].dataset['tone']).toBe('good');
+      expect(liveRow().cells[4].dataset['tone']).toBe('good');
 
       // no fix since the page opened, for longer than GPS may be gone
       wait(2250);
 
       expect(stale()).toEqual([true, false]);
-      expect(liveRow().cells[3].dataset['tone']).toBe('plain');
+      expect(liveRow().cells[4].dataset['tone']).toBe('plain');
     });
   });
 
@@ -329,17 +467,17 @@ describe('LapsTableComponent', () => {
       page.columns.set(showing('delta', 'whPerKm', 'maxPackTemp'));
       fixture.detectChanges();
 
-      expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Wh/km', 'Pack °C']);
-      expect(rows().map((row) => row.length)).toEqual([5, 5]);
+      expect(titles()).toEqual(['Show', '#', 'Time', 'Δ best', 'Wh/km', 'Pack °C']);
+      expect(rows().map((row) => row.length)).toEqual([6, 6]);
     });
 
-    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C", () => {
+    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C as Compare reads a whole lap", () => {
       const { page, fixture, rows } = setup([driven]);
 
       page.columns.set(showing(...all));
       fixture.detectChanges();
 
-      expect(rows()).toEqual([['1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°']]);
+      expect(rows()).toEqual([['', '1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°']]);
     });
 
     it("shows — for a missing value, saying why on hover as Energy's does", () => {
@@ -349,11 +487,11 @@ describe('LapsTableComponent', () => {
       page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
       fixture.detectChanges();
 
-      expect(rows()[0]).toEqual(['1', '00:36.00', '—', '—', '—', '—']);
+      expect(rows()[0]).toEqual(['', '1', '00:36.00', '—', '—', '—', '—']);
       const titled = [...fixture.nativeElement.querySelector('tbody tr').cells].map((cell: HTMLElement) =>
         cell.getAttribute('title')
       );
-      expect(titled.slice(2)).toEqual([
+      expect(titled.slice(3)).toEqual([
         'No energy data for part of this lap.',
         'No energy data for part of this lap.',
         "No state of charge within 5 s of the lap's end.",
@@ -402,14 +540,14 @@ describe('LapsTableComponent', () => {
         const { drop } = drag(title('maxPackTemp'), title('energy'));
         fixture.detectChanges();
 
-        expect(titles().slice(2)).toEqual(['Energy', 'Δ best', 'Pack °C']);
+        expect(titles().slice(3)).toEqual(['Energy', 'Δ best', 'Pack °C']);
         expect(title('maxPackTemp').dataset['dragged']).toBe('true');
 
         drop();
         fixture.detectChanges();
 
-        expect(titles().slice(2)).toEqual(['Pack °C', 'Energy', 'Δ best']);
-        expect(rows()[0].slice(2)).toEqual(['35.4°', '120.0 Wh', 'Best lap 00:00.00']);
+        expect(titles().slice(3)).toEqual(['Pack °C', 'Energy', 'Δ best']);
+        expect(rows()[0].slice(3)).toEqual(['35.4°', '120.0 Wh', 'Best lap 00:00.00']);
         expect(title('maxPackTemp').dataset['dragged']).toBeUndefined();
       });
 
@@ -439,14 +577,14 @@ describe('LapsTableComponent', () => {
         title('delta').querySelector('button')?.focus();
 
         await press('ArrowRight');
-        expect(titles().slice(2)).toEqual(['Energy', 'Pack °C', 'Δ best']);
+        expect(titles().slice(3)).toEqual(['Energy', 'Pack °C', 'Δ best']);
         expect(document.activeElement).toBe(title('delta').querySelector('button'));
 
         await press('ArrowRight');
         await press('ArrowLeft');
         await press('ArrowLeft');
         await press('ArrowLeft');
-        expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Pack °C']);
+        expect(titles().slice(1)).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Pack °C']);
         expect(page.lapSort()).toBeNull();
       });
 
@@ -462,7 +600,7 @@ describe('LapsTableComponent', () => {
         drag(title('delta'), title('time')).drop();
         fixture.detectChanges();
 
-        expect(titles()).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Pack °C']);
+        expect(titles().slice(1)).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Pack °C']);
       });
     });
   });

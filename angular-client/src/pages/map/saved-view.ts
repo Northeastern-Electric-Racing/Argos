@@ -1,8 +1,8 @@
 import { ColumnChoice, DEFAULT_COLUMNS, SIDEBAR_PX, isOptional } from './laps-columns';
 
 /**
- * How an engineer set up the map page, kept in this browser so it opens that way next time. The sort isn't kept: it's
- * about one run's laps.
+ * How an engineer set up the map page, kept in this browser so it opens that way next time. The ticked laps and the sort
+ * aren't kept: they're about one run's laps.
  */
 export interface SavedView {
   trackId: number | null;

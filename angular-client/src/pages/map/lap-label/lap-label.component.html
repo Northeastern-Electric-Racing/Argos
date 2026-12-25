@@ -1,0 +1,5 @@
+<span [attr.data-swatch]="swatch()" aria-hidden="true" [class]="swatchClass[swatch()]"></span> Lap {{ ticked().number }}
+@if (ticked().live) {
+  <span aria-hidden="true" [class]="liveDotClass"></span>
+  <span class="sr-only">(live)</span>
+}

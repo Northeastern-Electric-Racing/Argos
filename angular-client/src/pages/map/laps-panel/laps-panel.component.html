@@ -5,7 +5,32 @@
 } @else if (!page.selectedTrack()?.startLine) {
   <p [class]="emptyLine">Place the start line to time laps.</p>
 } @else {
-  <div tabindex="0" [class]="lapsBody" [attr.data-scrolls]="page.tableScrolls() || null">
-    <map-laps-table class="px-0.5" />
+  <div ngAccordionGroup class="flex flex-1 flex-col" [multiExpandable]="true">
+    @if (compareShown()) {
+      <h2 #compareHeading [class]="section.heading">
+        <span ngAccordionTrigger [panel]="comparePanel" [(expanded)]="page.compareOpen" [class]="section.trigger">
+          <ui-icon name="chevron_right" size="sm" [class]="section.chevron" />
+          Compare
+        </span>
+      </h2>
+      <div ngAccordionPanel #comparePanel="ngAccordionPanel" [class]="section.comparePanel">
+        <ng-template ngAccordionContent>
+          <div uiAccordionBody class="pt-2"><map-compare [class]="section.compareContent" /></div>
+        </ng-template>
+      </div>
+    }
+    <h2 [class]="section.heading">
+      <span ngAccordionTrigger #lapsTrigger [panel]="lapsPanel" [(expanded)]="page.lapsOpen" [class]="section.trigger">
+        <ui-icon name="chevron_right" size="sm" [class]="section.chevron" />
+        Laps
+      </span>
+    </h2>
+    <div ngAccordionPanel #lapsPanel="ngAccordionPanel" [class]="section.lapsPanel">
+      <ng-template ngAccordionContent>
+        <div uiAccordionBody tabindex="0" [class]="section.lapsBody" [attr.data-scrolls]="page.tableScrolls() || null">
+          <map-laps-table [class]="section.lapsContent" />
+        </div>
+      </ng-template>
+    </div>
   </div>
 }

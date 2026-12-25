@@ -75,8 +75,7 @@ pub struct MeteredLap {
     /// The hottest pack temperature read during the lap, if any was
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
-    /// When the car was how far along the lap, for the live lap's Δ best; the client doesn't get it
-    #[serde(skip)]
+    /// The lap at each distance along it, for Compare
     pub profile: LapProfile,
     /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
     /// browser only has the readings since it opened
@@ -97,13 +96,15 @@ pub struct LiveLap {
     /// As a completed lap's, so far
     #[serde(rename = "distanceM")]
     pub distance_m: f64,
-    /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
-    /// none in the first lap or once the lap is untimed
+    /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time,
+    /// as Compare reads a past lap; none in the first lap or once the lap is untimed
     #[serde(rename = "deltaBestMs")]
     pub delta_best_ms: Option<f64>,
     /// As a completed lap's, so far
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
+    /// The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess
+    pub untimed: bool,
 }
 
 /// The current run's laps on each track, as sent to the client
@@ -197,8 +198,8 @@ impl LiveRun {
         self.retime();
     }
 
-    /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map draws
-    /// the car's path from them, so leaving any out would cut the corners
+    /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map cuts the
+    /// laps' lines from them, so leaving any out would cut the corners
     #[must_use]
     pub fn trace(&self, run_id: i32) -> Vec<GpsFix> {
         if run_id != self.run_id {
@@ -236,8 +237,8 @@ impl LiveRun {
         }
         let path = LapPath::new(&self.fixes, start_ms, last_fix_ms);
         let distance_m = path.distance_m();
-        // its distance across a dropout is a guess
-        let best_ms = if timer.dropout_in_lap() {
+        let untimed = timer.dropout_in_lap();
+        let best_ms = if untimed {
             None
         } else {
             best_elapsed_ms(laps, distance_m)
@@ -249,6 +250,7 @@ impl LiveRun {
             distance_m,
             delta_best_ms: best_ms.map(|best_ms| last_fix_ms - start_ms - best_ms),
             max_pack_temp_c: self.pack_temp.max_in(start_ms, last_fix_ms),
+            untimed,
         })
     }
 
@@ -260,7 +262,7 @@ impl LiveRun {
             energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
             distance_m: path.distance_m(),
             max_pack_temp_c: self.pack_temp.max_in(lap.start_ms, lap.end_ms),
-            profile: path.profile(),
+            profile: path.profile(&self.energy, &self.pack_temp),
             soc_end_pct: self.soc.latest_in(lap.end_ms - SOC_MAX_AGE_MS, lap.end_ms),
         }
     }
@@ -287,7 +289,8 @@ impl LiveRun {
     }
 }
 
-/// When the fastest of `laps` reached `distance_m`, read from its profile; its whole time for a distance past its end
+/// When the fastest of `laps` reached `distance_m`, read from its profile as the client's Compare reads a past lap; its
+/// whole time for a distance past its end
 fn best_elapsed_ms(laps: &[MeteredLap], distance_m: f64) -> Option<f64> {
     let best = laps
         .iter()
