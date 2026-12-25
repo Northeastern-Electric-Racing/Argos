@@ -4,6 +4,7 @@
 mod data_service;
 mod data_type_service;
 mod run_service;
+mod saved_graph_service;
 mod test_utils;
 mod track_handler;
 mod track_service;
