@@ -1,0 +1,56 @@
+<div
+  role="group"
+  aria-label="Saved graph offset"
+  class="flex flex-wrap items-center gap-1.5"
+  title="Slide the saved graph along the time axis, + later or − earlier. Arrow keys: ← → 0.1 s, ↑ ↓ 0.01 s, ten times that with Shift"
+  (keydown)="onKeydown($event)"
+>
+  <!-- On its own line on phones, where the buttons then take two rows rather than three -->
+  <span class="text-xs whitespace-nowrap text-fg max-md:w-full">Saved graph:</span>
+  @for (step of earlier; track step.ms) {
+    <button
+      type="button"
+      uiButton
+      variant="tonal"
+      size="sm"
+      [attr.aria-label]="step.label + ' earlier'"
+      (click)="nudge(step.ms)"
+    >
+      {{ step.label }}
+    </button>
+  }
+  <input
+    #field
+    type="text"
+    uiInput="sm"
+    class="w-24 text-center tabular-nums"
+    role="spinbutton"
+    aria-label="Saved graph offset in seconds"
+    autocomplete="off"
+    [attr.aria-valuenow]="offsetMs() / 1000"
+    [attr.aria-valuetext]="describe(offsetMs())"
+    [attr.aria-invalid]="invalid() || null"
+    [value]="format(offsetMs())"
+    (focus)="field.select()"
+    (input)="invalid.set(false)"
+    (keydown.enter)="onEnter()"
+    (keydown.escape)="showOffset()"
+    (blur)="onBlur()"
+  />
+  @for (step of later; track step.ms) {
+    <button
+      type="button"
+      uiButton
+      variant="tonal"
+      size="sm"
+      [attr.aria-label]="step.label + ' later'"
+      (click)="nudge(step.ms)"
+    >
+      {{ step.label }}
+    </button>
+  }
+  <button type="button" uiButton variant="tonal" size="sm" [disabled]="offsetMs() === 0" (click)="reset()">
+    Reset Offset
+  </button>
+  <span role="status" class="sr-only">Saved graph offset: {{ describe(offsetMs()) }}</span>
+</div>

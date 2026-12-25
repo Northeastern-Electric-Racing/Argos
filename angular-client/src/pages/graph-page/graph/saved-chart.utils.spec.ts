@@ -149,6 +149,15 @@ describe('measureAlignment', () => {
     expect(measures(chart(), saved)).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
   });
 
+  it('expects a saved graph with an offset that much later on the x-axis, and nowhere else', () => {
+    // Its x-axis runs from -100, so it draws its own time 0 where the live chart draws 100
+    const saved = chart();
+    saved.scales['x'] = scale(-100, 900, 40, 500);
+
+    expect(measureAlignment(chart(), saved, 100)).toEqual([]);
+    expect(measures(chart(), saved)).toEqual(['x.getPixelForValue(min)', 'x.getPixelForValue(max)']);
+  });
+
   it('reports a saved axis the live chart lacks', () => {
     const saved = chart();
     saved.scales['y1'] = scale(0, 1, 250, 10);
