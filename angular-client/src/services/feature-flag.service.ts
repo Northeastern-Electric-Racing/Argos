@@ -1,6 +1,4 @@
 import { inject, Injectable, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { fromEvent } from 'rxjs';
 import { ToastService } from 'src/ui/toast/toast.service';
 
 /** Every flag. A name added here is a new flag, on for everyone; one removed is forgotten. */
@@ -20,11 +18,9 @@ export class FeatureFlagService {
 
   constructor() {
     // Another tab changed the choices (a null key is localStorage.clear()): follow it, rather than overwrite it later
-    fromEvent<StorageEvent>(window, 'storage')
-      .pipe(takeUntilDestroyed())
-      .subscribe(({ key }) => {
-        if (key === STORAGE_KEY || key === null) this.off.set(readOff());
-      });
+    window.addEventListener('storage', ({ key }) => {
+      if (key === STORAGE_KEY || key === null) this.off.set(readOff());
+    });
   }
 
   isOn = (flag: FeatureFlag): boolean => !this.off().includes(flag);
