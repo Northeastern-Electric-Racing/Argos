@@ -105,13 +105,15 @@ export default class CustomGraphComponent implements OnDestroy {
   private savedLayer = viewChild<ElementRef<HTMLElement>>('savedLayer');
   /** How much later than its own times the saved graph is drawn; undefined until a live point says (savedGraphFromLive). */
   private savedOffsetMs: number | undefined;
+  /** The x window last set to scroll with live data, until something else (a fixed window, historical data) is set. */
+  private liveWindow: { min: number; max: number } | undefined;
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     layer: () => this.savedLayer()?.nativeElement,
     series: () => this.placedSavedGraph(),
     offsetMs: () => this.savedOffsetMs ?? 0,
-    following: () => this.realTime() && !this.xWindow() && !this.zoomed() && !this.chart?.isZoomingOrPanning(),
+    following: () => this.isFollowing(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -260,6 +262,7 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!this.zoomed() && !chart.isZoomingOrPanning()) {
       x.min = bounds?.min;
       x.max = bounds?.max;
+      this.liveWindow = this.realTime() && !this.xWindow() ? bounds : undefined;
     }
 
     chart.update('none');
@@ -276,6 +279,15 @@ export default class CustomGraphComponent implements OnDestroy {
     const min = Math.min(...series.map((points) => points[0].x));
     const range = Math.max(this.liveRangeMs() ?? max - min, MIN_X_RANGE_MS);
     return { min: max - range, max };
+  }
+
+  /**
+   * Whether the chart shows the scrolling live window. By its bounds rather than `zoomed`, which a zoom only sets once
+   * the chart has updated.
+   */
+  private isFollowing(): boolean {
+    const x = this.chart?.config.options?.scales?.['x'];
+    return !!this.liveWindow && x?.min === this.liveWindow.min && x.max === this.liveWindow.max;
   }
 
   /** The saved graph, once it is known when to draw it (see savedGraphFromLive). */

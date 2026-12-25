@@ -1060,26 +1060,57 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expectInLine(c);
       });
 
-      it('widens the y-axis for a saved peak before it scrolls into view, so no tile shows it cut off', async () => {
-        const { c, scroll } = await renderScrolling([wave((t) => (t > 20_000 ? 90 : 10))]);
-        const cut: number[] = [];
-        for (let i = 0; i < 100; i++) {
-          await scroll(200);
-          const { min, max } = c.scales['x'];
-          for (const { chart: tile } of tiles()) {
-            const { y, x } = tile.scales;
-            const inView = tile.data.datasets[0].data as unknown as GraphData[];
-            for (const point of inView) {
-              const shows = point.x >= Math.max(min, x.min) && point.x <= Math.min(max, x.max);
-              if (shows && (point.y > y.max || point.y < y.min)) cut.push(point.x);
-            }
-          }
+      /** The saved samples in view that lie past the y range of the tile showing them, so are drawn cut off. */
+      const cutOffSamples = (c: Chart) =>
+        tiles().flatMap(({ chart: tile }) => {
+          const { x, y } = tile.scales;
+          const [min, max] = [Math.max(x.min, c.scales['x'].min), Math.min(x.max, c.scales['x'].max)];
+          const samples = tile.data.datasets[0].data as unknown as GraphData[];
+          return samples.filter((at) => at.x >= min && at.x <= max && (at.y > y.max || at.y < y.min));
+        });
+
+      it('widens the y-axis for a saved peak before it scrolls into view, so its tile is drawn ahead whole', async () => {
+        const graph = wave((t) => (t > 20_000 ? 18 : 10));
+        const { c, drawn, scroll } = await renderScrolling([graph]);
+        const { max } = c.scales['y'];
+        const peakAt = graph.times[graph.values.findIndex((value) => value > max)];
+        runIdle();
+        drawn.mockClear();
+        let widenedAt: number | undefined;
+        let drawnInFrames = 0;
+        for (let i = 0; i < 50; i++) {
+          const before = drawn.mock.calls.length;
+          await scroll(400);
+          drawnInFrames += drawn.mock.calls.length - before;
+          if (c.scales['y'].max > max) widenedAt ??= c.scales['x'].max;
+          expect(cutOffSamples(c)).toEqual([]);
           expectInLine(c);
-          runIdle(1);
+          runIdle();
         }
 
-        expect(c.scales['y'].max).toBeGreaterThanOrEqual(90);
-        expect(cut).toEqual([]);
+        expect(widenedAt).toBeLessThan(peakAt);
+        expect(widenedAt).toBeGreaterThan(peakAt - RANGE_MS / 4);
+        expect(drawnInFrames).toBe(0);
+      });
+
+      it('redraws at once when a pan brings in a peak the picture was drawn too short for', async () => {
+        const PEAK_MS = 5_900;
+        const { c } = await renderScrolling([wave((t) => (t >= PEAK_MS ? 18 : 10))]);
+        fixture.componentInstance.zoomBy(1.45, 0);
+        // The axis fits what is in view, no longer what would scroll in next
+        expect(c.scales['y'].max).toBeLessThan(18);
+        runIdle();
+        fixture.componentInstance.panBy(300);
+        expectWindow(c, 300, 5_800);
+        const { max } = c.scales['y'];
+        // The last tile runs on past the peak, drawn for a y range that leaves it out
+        expect(tiles().at(-1)!.chart.scales['x'].max).toBeGreaterThan(PEAK_MS + 200);
+
+        fixture.componentInstance.panBy(300);
+
+        expect(c.scales['y'].max).toBeGreaterThan(max);
+        expect(cutOffSamples(c)).toEqual([]);
+        expectInLine(c);
       });
 
       it('never changes the saved graph, and draws only its own samples', async () => {
