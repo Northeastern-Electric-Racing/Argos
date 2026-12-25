@@ -11,6 +11,7 @@ import {
   viewChild,
   signal,
   afterNextRender,
+  computed,
   output
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -44,10 +45,16 @@ import {
   yAxisIdFor
 } from './graph-chart.utils';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { TriggerBarComponent } from './trigger-bar/trigger-bar.component';
+import { createTriggerMarker } from './trigger-marker.utils';
+import { createTrigger } from './trigger.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
+
+/** What a live line draws while the trigger holds it back. */
+const NO_POINTS: GraphData[] = [];
 
 /** Saves a URL's content as argos-graph-<time>.<extension>. */
 function download(href: string, extension: string): void {
@@ -64,7 +71,7 @@ function download(href: string, extension: string): void {
   templateUrl: './graph.component.html',
   // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
   host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, TriggerBarComponent],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
@@ -93,16 +100,74 @@ export default class CustomGraphComponent implements OnDestroy {
   range = input<number | undefined>(undefined);
   /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
   savedGraph = input<readonly SavedSeries[]>([]);
-  /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
+  /**
+   * When live plotting started (epoch ms): the saved graph's first sample is drawn there, whenever it was recorded.
+   * Without it, the saved graph is drawn at its own times.
+   */
+  liveStart = input<number | undefined>(undefined);
+  /**
+   * A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. It moves along
+   * with the saved graph when that is shifted.
+   */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
   savedChartDrawn = output<SavedChartDraw>();
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
+  /** The saved graph's first and last sample times, as recorded. */
+  private savedSpan = computed(() => {
+    const spans = this.savedGraph().filter(({ times }) => times.length > 0);
+    if (!spans.length) return { min: 0, max: 0 };
+    return {
+      min: Math.min(...spans.map(({ times }) => times[0])),
+      max: Math.max(...spans.map(({ times }) => times.at(-1)!))
+    };
+  });
+  /** Where the saved graph starts out: what is added to its times to draw it, before any shift. */
+  private savedPlacementMs = computed(() => (this.liveStart() ?? this.savedSpan().min) - this.savedSpan().min);
+  /** Live plotting can wait for a signal to cross a level, which then says how far to shift the saved graph. */
+  readonly trigger = createTrigger({
+    savedGraph: this.savedGraph,
+    plottable: computed(() => {
+      const labels = new Set(this.valuesSubject().map(({ label }) => label));
+      // A series' key is its topic's label and the value's index
+      return (key: string) => labels.has(key.slice(0, key.lastIndexOf(' ')));
+    }),
+    realTime: this.realTime,
+    savedStart: computed(() => this.savedSpan().min),
+    placementMs: this.savedPlacementMs
+  });
+  /** How far the whole saved graph is shifted from where it started out (ms, later for positive); 0 when put back. */
+  readonly savedShiftMs = this.trigger.shiftMs;
+  /**
+   * The shift the charts are drawn with. It takes savedShiftMs's value in syncChart, along with the x window, so no zoom
+   * or pan in between draws one without the other.
+   */
+  private drawnShiftMs = 0;
+  /** What the charts add to a saved sample's own time to draw it on the live time axis, the same for every line. */
+  get savedOffsetMs(): number {
+    return this.savedPlacementMs() + this.drawnShiftMs;
+  }
+  readonly canTrigger = computed(() => this.realTime() && this.savedGraph().length > 0);
+  protected readonly triggerOpen = signal(false);
+  /** Kept in view while in use: it says why there are no live lines, then that the saved graph is shifted. */
+  protected readonly showTrigger = computed(() => this.canTrigger() && (this.triggerOpen() || this.trigger.inUse()));
+  private triggerMarker = createTriggerMarker(() => {
+    const [key, level] = [this.trigger.key(), this.trigger.level()];
+    if (!this.showTrigger() || key === undefined || level === null) return undefined;
+    const crossing = this.trigger.savedCrossing();
+    return {
+      key,
+      level,
+      time: crossing && crossing.time + this.savedOffsetMs,
+      label: this.trigger.linedUp() ? 'Lined up here' : 'Saved crossing'
+    };
+  });
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
     series: () => this.savedGraph(),
+    offsetMs: () => this.savedOffsetMs,
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -120,7 +185,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin];
+  readonly chartPlugins = [this.triggerMarker, cursorPlugin, this.savedChart.plugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -148,10 +213,18 @@ export default class CustomGraphComponent implements OnDestroy {
     effect(() => {
       this.savedGraph();
       this.xWindow();
+      this.liveStart();
       untracked(() => {
         this.savedChart.invalidate();
         this.updateChart();
       });
+    });
+
+    effect(() => {
+      // Everything the trigger changes on the charts: the shift, whether live lines are held back, and its marker
+      const { shiftMs, waiting, key, level, savedCrossing } = this.trigger;
+      [shiftMs, waiting, key, level, savedCrossing, this.showTrigger].forEach((read) => read());
+      untracked(() => this.updateChart());
     });
 
     effect(() => {
@@ -205,6 +278,7 @@ export default class CustomGraphComponent implements OnDestroy {
     const multipleYAxes = this.showMultipleYAxes();
     const config = this.graphConfig();
     const keys = Array.from(this.data.keys());
+    const waiting = this.trigger.waiting();
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
     chart.data.datasets = Array.from(this.data, ([key, points], index) => {
@@ -214,6 +288,9 @@ export default class CustomGraphComponent implements OnDestroy {
         dataset = { label: key, data: points, samples: points, borderColor: color, backgroundColor: color };
         this.datasets.set(key, dataset);
       }
+      // The trigger only holds the lines back from the chart; the data keeps coming in, for the run-up to the crossing
+      const shown = waiting ? NO_POINTS : points;
+      if (dataset.samples !== shown) Object.assign(dataset, { data: shown, samples: shown });
       dataset.yAxisID = yAxisIdFor(index, multipleYAxes);
       return dataset;
     });
@@ -243,13 +320,30 @@ export default class CustomGraphComponent implements OnDestroy {
 
     // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
     // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
+    const movedMs = this.savedShiftMs() - this.drawnShiftMs;
+    this.drawnShiftMs += movedMs;
     if (!this.zoomed() && !chart.isZoomingOrPanning()) {
-      const bounds = this.xWindow() ?? this.dataWindow(series);
+      const bounds = this.savedWindow(waiting) ?? this.dataWindow(series);
       x.min = bounds?.min;
       x.max = bounds?.max;
+    } else if (movedMs) {
+      // The view stays on the part of the saved graph the user zoomed to, and the live lines come in over it
+      x.min = Number(x.min) + movedMs;
+      x.max = Number(x.max) + movedMs;
     }
 
     chart.update('none');
+  }
+
+  /**
+   * The x window that stays on the saved graph wherever it is shifted: the one given, or its own span while live
+   * plotting waits, when there is no live data to follow.
+   */
+  private savedWindow(waiting: boolean): { min: number; max: number } | undefined {
+    const span = this.xWindow();
+    const { min, max } = span ?? this.savedSpan();
+    const offsetMs = this.drawnShiftMs + (span ? 0 : this.savedPlacementMs());
+    return span || waiting ? { min: min + offsetMs, max: max + offsetMs } : undefined;
   }
 
   /**
@@ -286,6 +380,7 @@ export default class CustomGraphComponent implements OnDestroy {
 
       value.forEach((val) => {
         const point = { x: val.x, y: Math.round(val.y * 10000) / 10000 };
+        this.trigger.push(seriesLabel, point.x, point.y);
 
         // if the point is in order according to it's timestamp, just push it to the end of the line
         if (line.length === 0 || val.x >= line.at(-1)!.x) {
@@ -329,6 +424,8 @@ export default class CustomGraphComponent implements OnDestroy {
     this.zoomed.set(false);
     this.updateChart();
   };
+
+  toggleTrigger = () => this.triggerOpen.update((open) => !open);
 
   // The plugin scales the range by (2 - factor): 0.8x in, then 1.25x out, so Zoom Out undoes Zoom In
   zoomIn = () => this.zoomBy(1.2);

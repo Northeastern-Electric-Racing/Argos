@@ -62,6 +62,14 @@ describe('misalignmentPx', () => {
     expect(misalignmentPx(view(40, -20), view())).toBeCloseTo(80, 9);
   });
 
+  it('puts a saved time on the live axis by its offset', () => {
+    const saved = view();
+    saved.scales.x = linear(-7_000, -6_000, 40, 500);
+    expect(misalignmentPx(saved, view(), 7_000)).toBe(0);
+    // 1 s of a 1 s window, 460 px wide
+    expect(misalignmentPx(saved, view(), 6_000)).toBeCloseTo(460, 9);
+  });
+
   it("counts a difference in the canvases' sizes", () => {
     const saved = { ...view(), canvas: { width: 538, height: 300 } };
     expect(misalignmentPx(saved, view())).toBe(2);

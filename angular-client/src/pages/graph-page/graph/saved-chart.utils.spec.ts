@@ -142,6 +142,14 @@ describe('measureAlignment', () => {
     ]);
   });
 
+  it("compares x-axes by the same moment when the saved chart's runs in its own, earlier times", () => {
+    const saved = chart();
+    saved.scales['x'] = scale(-7_000, -6_000, 40, 500);
+
+    expect(measureAlignment(chart(), saved, 7_000)).toEqual([]);
+    expect(measures(chart(), saved)).toEqual(['x.getPixelForValue(min)', 'x.getPixelForValue(max)']);
+  });
+
   it('reports a scale that gives NaN pixels, as a broken one would', () => {
     const saved = chart();
     saved.scales['y'] = { min: -10, max: 10, getPixelForValue: () => NaN };

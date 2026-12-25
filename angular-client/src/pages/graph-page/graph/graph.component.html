@@ -4,12 +4,26 @@
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
     title="Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset"
   >
+    @if (canTrigger()) {
+      <argos-button
+        label="Start on trigger"
+        size="sm"
+        variant="tonal"
+        [onClick]="toggleTrigger"
+        [ariaPressed]="showTrigger()"
+        [disabled]="trigger.inUse()"
+      />
+    }
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
   </div>
+  @if (showTrigger()) {
+    <!-- On a row of its own, so the plot keeps its size as the trigger is armed and fires -->
+    <trigger-bar class="flex-none pt-0.5 pb-1.5" [trigger]="trigger" />
+  }
   @if (savedChartMisaligned() && savedGraph().length) {
     <!-- The saved chart stays hidden rather than draw its lines in the wrong place (see createSavedChart) -->
     <div role="alert" class="mb-1 flex-none rounded-md border border-danger bg-panel px-3 py-2 text-sm text-fg">
@@ -21,7 +35,13 @@
     @if (savedGraph().length) {
       <!-- The saved graph, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
            savedChart plugin sizes, lines up and redraws -->
-      <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
+      <canvas
+        #savedCanvas
+        data-layer="saved"
+        [attr.data-shift-ms]="savedShiftMs()"
+        class="pointer-events-none absolute top-0 left-0"
+        aria-hidden="true"
+      ></canvas>
     }
     <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
          saved chart. -->

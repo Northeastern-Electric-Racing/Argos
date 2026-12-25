@@ -12,8 +12,7 @@
 // opens Google Chrome in a visible window at the display's own pixel ratio and refresh rate, on the GPU unless BENCH_SW=1.
 // Frames come from a Chrome trace, one per vsync: fresh (the live chart moved on screen), stale (the screen updated
 // without the main thread's update), dropped (nothing presented for a vsync that had something to show).
-import { execSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { blockBackend, framesFromTrace, launchBrowser, TRACE_CATEGORIES, webglRenderer } from './bench.utils.mjs';
 
 const WARM_UP_MS = 5_000;
 const MEASURE_MS = 30_000;
@@ -21,16 +20,6 @@ const MEASURE_MS = 30_000;
 const SLOW_FRAME_MS = 20;
 /** How long after a zoom or pan its frames count towards afterChange. */
 const AFTER_CHANGE_MS = 250;
-
-/** Playwright isn't a dependency of the client; use a global install when the client doesn't have it. */
-async function loadPlaywright() {
-  try {
-    return await import('playwright');
-  } catch {
-    const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    return createRequire(`${root}/`)('playwright');
-  }
-}
 
 const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
@@ -150,96 +139,14 @@ function stopMeasure({ slowFrameMs, afterChangeMs }) {
   return result;
 }
 
-/** In the page: the WebGL renderer, so the numbers can be read as GPU or software rendering. */
-function webglRenderer() {
-  const gl = document.createElement('canvas').getContext('webgl');
-  if (!gl) return 'no WebGL';
-  const info = gl.getExtension('WEBGL_debug_renderer_info');
-  return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
-}
-
-const { chromium } = await loadPlaywright();
 const headed = args.includes('--headed');
-// Headed: BENCH_SW=1 turns the GPU off (software compositing, SwiftShader for WebGL), and occluded-window throttling
-// is off so a covered window keeps drawing.
-const browser = await chromium.launch(
-  headed
-    ? {
-        channel: 'chrome',
-        headless: false,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          '--window-size=1440,1000',
-          '--window-position=0,0',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-background-timer-throttling',
-          ...(process.env.BENCH_SW ? ['--disable-gpu', '--enable-unsafe-swiftshader'] : [])
-        ]
-      }
-    : {
-        headless: true,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
-        ]
-      }
-);
+const browser = await launchBrowser(headed);
 
-/**
- * Frames the page's compositor reported in the trace (the PipelineReporter events behind DevTools' frames track), one
- * per vsync. A vsync can carry two reporters when the main thread's update is pipelined into the next frame (one
- * PRESENTED_PARTIAL, one PRESENTED_ALL); it counts once, as fresh if any reporter presented the main thread's update.
- * fresh: the screen showed new main-thread content (the live chart moved); stale: the screen updated without it;
- * dropped: nothing was presented for a vsync that had something to show; idle: nothing new to show.
- */
-function framesFromTrace(buffer) {
-  const parsed = JSON.parse(buffer.toString());
-  const events = parsed.traceEvents ?? parsed;
-  const reporters = events.filter((e) => e.name === 'PipelineReporter' && e.ph === 'b');
-  const byPid = {};
-  for (const e of reporters) byPid[e.pid] = (byPid[e.pid] ?? 0) + 1;
-  // The page's renderer reports the most frames (the browser UI barely changes)
-  const pid = Number(Object.entries(byPid).sort((a, b) => b[1] - a[1])[0]?.[0]);
-  const vsyncs = new Map();
-  for (const e of reporters) {
-    if (e.pid !== pid) continue;
-    const report = e.args?.frame_reporter ?? e.args?.chrome_frame_reporter ?? {};
-    const key = `${report.frame_source}:${report.frame_sequence}`;
-    if (!vsyncs.has(key)) vsyncs.set(key, new Set());
-    vsyncs.get(key).add(report.state);
-  }
-  const counts = { fresh: 0, stale: 0, dropped: 0, idle: 0 };
-  for (const states of vsyncs.values()) {
-    if (states.has('STATE_PRESENTED_ALL')) counts.fresh++;
-    else if (states.has('STATE_PRESENTED_PARTIAL')) counts.stale++;
-    else if (states.has('STATE_DROPPED')) counts.dropped++;
-    else counts.idle++;
-  }
-  const seconds = MEASURE_MS / 1000;
-  const wanted = counts.fresh + counts.stale + counts.dropped;
-  const pct = (n) => (wanted ? Math.round((n / wanted) * 1000) / 10 : null);
-  return {
-    ...counts,
-    vsyncs: vsyncs.size,
-    freshPerSecond: Math.round((counts.fresh / seconds) * 10) / 10,
-    stalePct: pct(counts.stale),
-    droppedPct: pct(counts.dropped)
-  };
-}
 const output = { url: benchUrl.origin, renderer: null, scenarios: {} };
 try {
   for (const scenario of scenarios) {
     const context = await browser.newContext({ viewport: headed ? null : { width: 1440, height: 900 } });
-    // Synthetic data only: cut the app shell off from any backend running on this machine, whose live topics would
-    // load the main thread unevenly across scenarios. The dev server (same origin) still serves the client.
-    await context.route(
-      (url) => url.origin !== benchUrl.origin,
-      (route) => route.abort()
-    );
-    await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close());
+    await blockBackend(context, benchUrl.origin);
     const page = await context.newPage();
     page.on('pageerror', (error) => console.error(`[${scenario.name}] page error: ${error.message}`));
     const url = new URL(benchUrl);
@@ -250,13 +157,11 @@ try {
     output.renderer ??= await page.evaluate(webglRenderer);
     await page.evaluate(startDriver, scenario.driver ?? null);
     await page.waitForTimeout(WARM_UP_MS);
-    await browser.startTracing(page, {
-      categories: ['disabled-by-default-devtools.timeline.frame', 'benchmark', 'devtools.timeline']
-    });
+    await browser.startTracing(page, { categories: TRACE_CATEGORIES });
     await page.evaluate(startMeasure);
     await page.waitForTimeout(MEASURE_MS);
     const result = await page.evaluate(stopMeasure, { slowFrameMs: SLOW_FRAME_MS, afterChangeMs: AFTER_CHANGE_MS });
-    result.frames = framesFromTrace(await browser.stopTracing());
+    result.frames = framesFromTrace(await browser.stopTracing(), MEASURE_MS);
     result.screen = await page.evaluate(() => ({ dpr: devicePixelRatio, width: innerWidth, height: innerHeight }));
     // usedJSHeapSize at the end counts garbage the live chart makes every frame; after a GC it is what stays
     await (await context.newCDPSession(page)).send('HeapProfiler.collectGarbage');
