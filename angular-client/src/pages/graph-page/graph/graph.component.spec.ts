@@ -57,6 +57,13 @@ describe('CustomGraphComponent (Chart.js)', () => {
     fixture.detectChanges();
   }
 
+  /** Moves the pointer to a time and y pixel on the plot; Chart.js handles pointer moves once per frame. */
+  async function hover(c: Chart, time: number, y = 100): Promise<void> {
+    const x = c.scales['x'].getPixelForValue(time);
+    c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
+    await settle();
+  }
+
   function chart(): Chart {
     return fixture.debugElement.query(By.directive(BaseChartDirective)).injector.get(BaseChartDirective).chart!;
   }
@@ -482,13 +489,6 @@ describe('CustomGraphComponent (Chart.js)', () => {
   });
 
   describe('hover', () => {
-    /** Moves the pointer to a time and y pixel on the plot; Chart.js handles pointer moves once per frame. */
-    async function hover(c: Chart, time: number, y = 100): Promise<void> {
-      const x = c.scales['x'].getPixelForValue(time);
-      c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX: x, clientY: y, bubbles: true }));
-      await settle();
-    }
-
     const tooltipRows = (c: Chart) => c.tooltip!.body.flatMap(({ lines }) => lines);
 
     /** Centres of the filled circles of the hover dot's radius drawn since the last clear (tooltip swatches too). */
@@ -862,6 +862,188 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(Chart.getChart(canvas)).toBeUndefined();
     });
 
+    describe('hovering it', () => {
+      const readout = () => (fixture.nativeElement as HTMLElement).querySelector('gap-readout');
+      const readRows = () =>
+        Array.from(readout()?.querySelectorAll('tbody tr') ?? [], (tr) =>
+          Array.from(tr.querySelectorAll('th, td'), (cell) => cell.textContent!.replace(/\s+/g, ' ').trim()).slice(0, 4)
+        );
+      /** Centres of the open rings drawn since the last clear. */
+      function savedRings(c: Chart): { x: number; y: number }[] {
+        type DrawEvent = { type: string; props: { x: number; y: number; radius: number } };
+        const ctx = c.ctx as unknown as { __getDrawCalls(): { type: string; props: { path?: DrawEvent[] } }[] };
+        return ctx
+          .__getDrawCalls()
+          .filter(({ type }) => type === 'stroke')
+          .flatMap(({ props }) => props.path ?? [])
+          .filter(({ type, props }) => type === 'arc' && props.radius === 5.5)
+          .map(({ props: { x, y } }) => ({ x, y }));
+      }
+
+      it('shows live, the saved line at the same moment and the gap, in place of the chart tooltip', async () => {
+        const { c } = await renderOverlay(topic('V', [{ x: 25_000, y: 62.5 }]));
+
+        await hover(c, 25_100);
+
+        // Halfway down from 50 to -50, at the live sample's own 25 s
+        expect(readRows()).toEqual([['V', '62.5', '0.0', '+62.5']]);
+        expect(c.options.plugins!.tooltip!.enabled).toBe(false);
+      });
+
+      it('keeps the chart tooltip, and no table, without a saved graph', async () => {
+        const c = await render({ valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])], realTime: true });
+
+        await hover(c, 1_000);
+
+        expect(readout()).toBeNull();
+        expect(c.options.plugins!.tooltip!.enabled).toBe(true);
+        expect(c.tooltip!.getActiveElements().length).toBe(1);
+      });
+
+      it('rings the saved line where it was read, on its own axis', async () => {
+        const c = await render({
+          valuesSubject: [topic('V', [{ x: 25_000, y: 1 }]), topic('I', [{ x: 25_000, y: 1_000 }])],
+          realTime: true,
+          showMultipleYAxes: true,
+          xWindow: X_WINDOW,
+          savedGraph: [
+            SAVED[0],
+            saved('I 0', [
+              [0, 900],
+              [100_000, 1_100]
+            ])
+          ]
+        });
+        (c.ctx as unknown as { __clearDrawCalls(): void }).__clearDrawCalls();
+
+        await hover(c, 25_000);
+
+        const x = expect.closeTo(c.scales['x'].getPixelForValue(25_000), 6);
+        expect(savedRings(c)).toContainEqual({ x, y: expect.closeTo(c.scales['y'].getPixelForValue(0), 6) });
+        expect(savedRings(c)).toContainEqual({ x, y: expect.closeTo(c.scales['y1'].getPixelForValue(950), 6) });
+      });
+
+      it('shows the saved value alone where live has none, before any live data and past its newest sample', async () => {
+        const voltage = topic('V', []);
+        const { c } = await renderOverlay(voltage);
+
+        await hover(c, 75_000);
+        expect(readRows()).toEqual([['V', '—', '-25', '—']]);
+
+        voltage.updates.next([[{ x: 1_000, y: 1 }]]);
+        await settle();
+        expect(readRows()).toEqual([['V', '—', '-25', '—']]);
+      });
+
+      it('shows live alone for a topic the saved graph lacks, and saved alone for one that is not live', async () => {
+        const { c } = await renderOverlay(topic('V', [{ x: 50_000, y: 1 }]), [saved('Old 0', SAVED_POINTS)]);
+
+        await hover(c, 50_000);
+
+        expect(readRows()).toEqual([
+          ['V', '1', '—', '—'],
+          ['Old', '—', '-50', '—']
+        ]);
+      });
+
+      it('says a live line is hidden from the legend, rather than without data', async () => {
+        const { c } = await renderOverlay(topic('V', [{ x: 50_000, y: 1 }]));
+        c.setDatasetVisibility(0, false);
+        c.update('none');
+
+        await hover(c, 50_000);
+
+        expect(readRows()).toEqual([['V', 'hidden', '-50', '—']]);
+      });
+
+      it('follows arriving data under a still pointer', async () => {
+        const { c, voltage } = await renderOverlay(topic('V', [{ x: 49_000, y: 1 }]));
+        await hover(c, 50_000);
+
+        voltage.updates.next([[{ x: 50_000, y: 3 }]]);
+        await settle();
+
+        expect(readRows()).toEqual([['V', '3', '-50', '+53']]);
+      });
+
+      it('goes when the pointer leaves the plot, and while a drag is zooming', async () => {
+        const { c } = await renderOverlay();
+        await hover(c, 1_000);
+        expect(readout()).not.toBeNull();
+
+        c.canvas.dispatchEvent(new MouseEvent('mouseout', { bubbles: true }));
+        await settle();
+        expect(readout()).toBeNull();
+
+        await hover(c, 1_000);
+        vi.spyOn(c, 'isZoomingOrPanning').mockReturnValue(true);
+        c.draw();
+        await settle();
+        expect(readout()).toBeNull();
+      });
+
+      it('stays gone after a zoom until the pointer moves, though arriving data replays its last move', async () => {
+        const { c, voltage } = await renderOverlay();
+        // Where only the saved graph has data: Chart.js forgets the move itself while it has live points active
+        await hover(c, 75_000);
+        type Zoom = { zoom: { onZoomComplete: (context: { chart: Chart }) => void } };
+        (c.options.plugins!.zoom as Zoom).zoom.onZoomComplete({ chart: c });
+
+        voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+        expect(readout()).toBeNull();
+
+        await hover(c, 80_000);
+        expect(readout()).not.toBeNull();
+      });
+
+      it('moves with the arrow keys, says what it reads, and goes on Escape', async () => {
+        const { c } = await renderOverlay(topic('V', [{ x: 50_000, y: 1 }]));
+        const status = () => (fixture.nativeElement as HTMLElement).querySelector('[role="status"]')!.textContent!.trim();
+        const press = async (key: string, shiftKey = false) => {
+          c.canvas.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true }));
+          await settle();
+        };
+        await hover(c, 50_000);
+        const { x } = fixture.componentInstance['gapReading']()!.cursor;
+        expect(status()).toBe('');
+
+        // Two in one frame: neither is lost
+        void press('ArrowRight', true);
+        await press('ArrowLeft');
+
+        expect(fixture.componentInstance['gapReading']()!.cursor.x).toBeCloseTo(x + 9, 0);
+        c.canvas.dispatchEvent(new PointerEvent('pointermove', { bubbles: true }));
+        await hover(c, 50_000);
+        await press('ArrowUp');
+        expect(status()).toMatch(/^V: live 1, saved -50, gap \+51\. Saved has a sample at this exact time\.$/);
+
+        await press('Escape');
+        expect(readout()).toBeNull();
+        expect(status()).toBe('');
+      });
+
+      it('goes with the saved graph, back to the chart tooltip', async () => {
+        const { c } = await renderOverlay();
+        await hover(c, 1_000);
+
+        fixture.componentRef.setInput('savedGraph', []);
+        await settle();
+
+        expect(readout()).toBeNull();
+        expect(c.options.plugins!.tooltip!.enabled).toBe(true);
+      });
+
+      it('leaves every saved sample exactly as saved', async () => {
+        const { c } = await renderOverlay();
+        for (let time = 0; time <= 100_000; time += 9_000) await hover(c, time);
+        fixture.componentInstance.zoomBy(1.5);
+        await hover(c, 50_000);
+
+        expect(Array.from(SAVED[0].times, (t, i) => [t, SAVED[0].values[i]])).toEqual(SAVED_POINTS);
+      });
+    });
+
     describe('alignment guard', () => {
       const BANNER = "Saved graph couldn't line up with live data — please reload.";
       const banner = () => (fixture.nativeElement as HTMLElement).querySelector('[role="alert"]');
@@ -961,6 +1143,17 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(savedCanvas()!.style.visibility).toBe('hidden');
         expect(Chart.getChart(savedCanvas()!)).toBeUndefined();
         expect(banner()?.textContent?.trim()).toBe(BANNER);
+      });
+
+      it('goes back to the chart tooltip after giving up, rather than read lines that are not drawn', async () => {
+        fault = { kind: 'xMin', onlyFirst: false };
+        const { c } = await renderOverlay();
+        await settle();
+
+        await hover(c, 1_000);
+
+        expect((fixture.nativeElement as HTMLElement).querySelector('gap-readout')).toBeNull();
+        expect(c.options.plugins!.tooltip!.enabled).toBe(true);
       });
 
       it('does not retry after giving up, however the view changes', async () => {

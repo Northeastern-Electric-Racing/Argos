@@ -1,5 +1,7 @@
 import {
+  ChangeDetectorRef,
   Component,
+  computed,
   effect,
   input,
   OnDestroy,
@@ -35,6 +37,8 @@ import {
   buildBaseOptions,
   buildCsv,
   buildYScales,
+  Cursor,
+  cursorOf,
   cursorPlugin,
   cursorPositioner,
   MIN_X_RANGE_MS,
@@ -43,11 +47,22 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { describeGap, GapReadoutComponent } from './gap-readout/gap-readout.component';
 import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { createSavedGap, GapReading } from './saved-gap.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
+
+/** Which way each key moves the crosshair; Escape only hides it (see moveCursor). */
+const CURSOR_KEYS: Partial<Record<string, readonly [number, number]>> = {
+  ArrowLeft: [-1, 0],
+  ArrowRight: [1, 0],
+  ArrowUp: [0, -1],
+  ArrowDown: [0, 1],
+  Escape: [0, 0]
+};
 
 /** Saves a URL's content as argos-graph-<time>.<extension>. */
 function download(href: string, extension: string): void {
@@ -64,7 +79,7 @@ function download(href: string, extension: string): void {
   templateUrl: './graph.component.html',
   // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
   host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, GapReadoutComponent],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
@@ -107,6 +122,19 @@ export default class CustomGraphComponent implements OnDestroy {
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
 
+  private changeDetector = inject(ChangeDetectorRef);
+  private gapReadout = viewChild(GapReadoutComponent);
+  /** The saved graph hovering compares live with: none once its chart is hidden for being out of line. */
+  private comparedGraph = computed(() => (this.savedChartMisaligned() ? [] : this.savedGraph()));
+  /** Live, saved and the gap at the pointer, for the hover table; null while there is nothing to show. */
+  protected readonly gapReading = signal<GapReading | null>(null);
+  /** What the crosshair reads, for screen readers. Only as the arrow keys move it: hovering would never stop talking. */
+  protected readonly spokenGap = signal('');
+  private keyMoved = false;
+  /** Where the arrow keys have the crosshair, ahead of the frame that draws it there; null once the pointer moves. */
+  protected keyCursor: Cursor | null = null;
+  private savedGap = createSavedGap({ series: () => this.comparedGraph(), onRead: (reading) => this.showGaps(reading) });
+
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
   /** False until a series has a point; the template shows an empty-state message instead of bare axes. */
@@ -120,7 +148,8 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartData: { datasets: SeriesDataset[] } = { datasets: [] };
   // A zoom or pan on an empty chart moves its placeholder 0..1 axis; ignore it, or data arriving next would stay hidden
   readonly chartOptions = buildBaseOptions({ onZoom: () => this.zoomed.set(this.hasData()) });
-  readonly chartPlugins = [cursorPlugin, this.savedChart.plugin];
+  // The saved graph's marks go under the crosshair and live dots
+  readonly chartPlugins = [this.savedGap, cursorPlugin, this.savedChart.plugin];
 
   constructor() {
     afterNextRender(() => this.updateChart());
@@ -146,7 +175,7 @@ export default class CustomGraphComponent implements OnDestroy {
     });
 
     effect(() => {
-      this.savedGraph();
+      this.comparedGraph();
       this.xWindow();
       untracked(() => {
         this.savedChart.invalidate();
@@ -225,6 +254,8 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
+    // Over a saved graph, the hover table shows live values too
+    options.plugins!.tooltip!.enabled = this.comparedGraph().length === 0;
     const saved = this.savedGraph();
     if (saved.length) {
       for (const id of Object.keys(scales)) {
@@ -250,6 +281,26 @@ export default class CustomGraphComponent implements OnDestroy {
     }
 
     chart.update('none');
+  }
+
+  /** Shows what the chart just read at the pointer in the hover table. */
+  private showGaps(reading: GapReading | null): void {
+    const last = this.gapReading();
+    if (!reading && !last) return;
+    this.gapReading.set(reading);
+    if (!reading) this.spokenGap.set('');
+    // A frame of live data can draw between a key and the move it asks for
+    else if (this.keyMoved && (reading.cursor.x !== last?.cursor.x || reading.cursor.y !== last.cursor.y)) {
+      this.spokenGap.set(describeGap(reading));
+      this.keyMoved = false;
+    }
+    // Rendered in the frame the chart drew in, once its own work is done; left to Angular, the table would trail the
+    // crosshair by a frame
+    queueMicrotask(() => {
+      if (this.destroyRef.destroyed) return;
+      this.changeDetector.detectChanges();
+      this.gapReadout()?.place();
+    });
   }
 
   /**
@@ -354,6 +405,30 @@ export default class CustomGraphComponent implements OnDestroy {
     this.zoomed.set(this.hasData());
     // The plugin pans by pixels, the other way to the drag
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
+  }
+
+  /** Moves the crosshair with the arrow keys, 1 px at a time or 10 with Shift, as the pointer would; Escape hides it. */
+  protected moveCursor(event: KeyboardEvent): void {
+    const { chart } = this;
+    const direction = CURSOR_KEYS[event.key];
+    if (!chart || !direction) return;
+    event.preventDefault();
+    const [dx, dy] = direction;
+    const { left, right, top, bottom } = chart.chartArea;
+    const from = this.keyCursor ?? cursorOf(chart) ?? { x: (left + right) / 2, y: (top + bottom) / 2 };
+    const step = event.shiftKey ? 10 : 1;
+    this.keyCursor = {
+      x: Math.max(left, Math.min(from.x + dx * step, right)),
+      y: Math.max(top, Math.min(from.y + dy * step, bottom))
+    };
+    this.keyMoved = true;
+    const box = chart.canvas.getBoundingClientRect();
+    chart.canvas.dispatchEvent(
+      new MouseEvent(event.key === 'Escape' ? 'mouseout' : 'mousemove', {
+        clientX: box.left + this.keyCursor.x,
+        clientY: box.top + this.keyCursor.y
+      })
+    );
   }
 
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */

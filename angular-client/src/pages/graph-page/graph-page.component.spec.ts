@@ -12,6 +12,7 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import CustomGraphComponent from './graph/graph.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -135,6 +136,20 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     fixture.detectChanges();
     await fixture.whenStable();
   }
+
+  it('holds a saved graph under the live one, over the whole of its span', async () => {
+    await mountLoaded();
+    const savedGraph = [
+      { key: `${dataTypeB.name} 0`, times: Float64Array.of(1_000, 5_000), values: Float64Array.of(10, 20) },
+      { key: `${dataTypeA.name} 0`, times: Float64Array.of(2_000, 9_000), values: Float64Array.of(80, 79) }
+    ];
+    fixture.componentInstance.savedGraph.set(savedGraph);
+    fixture.detectChanges();
+    const graph = fixture.debugElement.query(By.directive(CustomGraphComponent)).componentInstance as CustomGraphComponent;
+
+    expect(graph.savedGraph()).toBe(savedGraph);
+    expect(graph.xWindow()).toEqual({ min: 1_000, max: 9_000 });
+  });
 
   it('clears service and topics URL param when selection is explicitly cleared', () => {
     topicService.setSelectedDataTypes([dataTypeA]);

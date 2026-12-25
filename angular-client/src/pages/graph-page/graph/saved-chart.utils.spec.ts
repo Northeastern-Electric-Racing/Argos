@@ -3,6 +3,7 @@ import {
   measureAlignment,
   measurePlacement,
   sameView,
+  savedSpan,
   seriesExtent,
   thinToColumns,
   visibleSlice
@@ -26,6 +27,23 @@ describe('visibleSlice', () => {
   it('keeps at most one point when the window is past the data', () => {
     expect(visibleSlice(times(0, 10, 20), 100, 200)).toEqual({ start: 2, end: 3 });
     expect(visibleSlice(times(100, 110), 0, 10)).toEqual({ start: 0, end: 1 });
+  });
+});
+
+describe('savedSpan', () => {
+  const series = (key: string, ...times: number[]) => ({
+    key,
+    times: Float64Array.from(times),
+    values: new Float64Array(times.length)
+  });
+
+  it('runs from the first saved sample of any topic to the last', () => {
+    expect(savedSpan([series('A', 20, 30), series('B', 10, 25), series('Empty')])).toEqual({ min: 10, max: 30 });
+  });
+
+  it('is undefined without a sample', () => {
+    expect(savedSpan([])).toBeUndefined();
+    expect(savedSpan([series('Empty')])).toBeUndefined();
   });
 });
 
