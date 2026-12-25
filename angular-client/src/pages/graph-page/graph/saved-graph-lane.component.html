@@ -1,0 +1,22 @@
+@if (bar(); as bar) {
+  <!-- Edged like the tonal buttons, less an end that is out of view, where the saved graph runs on past the plot -->
+  <div
+    class="absolute inset-y-0 border-y border-secondary-border bg-secondary-soft group-hover:bg-secondary-soft-hover"
+    [class.border-l-2]="bar.start"
+    [class.border-r-2]="bar.end"
+    [style.left.px]="bar.left"
+    [style.width.px]="bar.width"
+  ></div>
+}
+<span class="absolute inset-0 flex items-center justify-center gap-1 text-xs whitespace-nowrap text-fg">
+  <ui-icon name="drag_indicator" size="xs" />
+  @if (shift() === 0 && !held()) {
+    Saved graph: drag to line it up
+  } @else {
+    Saved graph
+    <b class="tabular-nums">{{ label() }}</b>
+    @if (!bar()) {
+      (out of view)
+    }
+  }
+</span>

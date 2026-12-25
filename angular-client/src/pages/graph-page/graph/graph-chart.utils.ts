@@ -383,7 +383,7 @@ function nearestHoveredSample(chart: Chart): GraphData | null {
 }
 
 /** Hides the cursor lines, dots and tooltip until the pointer next moves, e.g. after a zoom moved the data under it. */
-function hideCursor(chart: Chart): void {
+export function hideCursor(chart: Chart): void {
   // The zoom plugin calls onZoomComplete 250 ms after a wheel zoom, by when the chart may have been destroyed
   if (!(chart.ctx as CanvasRenderingContext2D | null)) return;
   cursors.set(chart, null);
@@ -400,9 +400,12 @@ function hideCursor(chart: Chart): void {
 export const cursorPlugin: Plugin<'line'> = {
   id: 'cursor',
   // Runs before the tooltip handles the event, so its title reads this event's position
-  beforeEvent(chart, { event, inChartArea }) {
+  beforeEvent(chart, { event, inChartArea, replay }) {
+    // Each update replays the last pointer move, which would bring back a cursor hidden since (see hideCursor)
+    if (replay && cursors.get(chart) === null) return false;
     const { type, x, y } = event;
     cursors.set(chart, type !== 'mouseout' && inChartArea && x !== null && y !== null ? { x, y } : null);
+    return undefined;
   },
   afterEvent(chart, args) {
     const cursor = cursors.get(chart);

@@ -62,6 +62,14 @@ describe('misalignmentPx', () => {
     expect(misalignmentPx(view(40, -20), view())).toBeCloseTo(80, 9);
   });
 
+  it('expects a slid saved chart to draw a time where the live chart draws the time it was slid to', () => {
+    // Slid 100 ms later: its own -100..900 fills the plot the live chart's 0..1000 does
+    const slid = view();
+    slid.scales.x = linear(-100, 900, 40, 500);
+    expect(misalignmentPx(slid, view(), 100)).toBeCloseTo(0, 9);
+    expect(misalignmentPx(slid, view())).toBeCloseTo(46, 9);
+  });
+
   it("counts a difference in the canvases' sizes", () => {
     const saved = { ...view(), canvas: { width: 538, height: 300 } };
     expect(misalignmentPx(saved, view())).toBe(2);

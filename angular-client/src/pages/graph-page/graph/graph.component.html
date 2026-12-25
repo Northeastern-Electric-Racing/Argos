@@ -2,11 +2,17 @@
   <!-- Above the canvas, so it never covers the plot, an axis or a tooltip; wraps where it doesn't fit (phones) -->
   <div
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
-    title="Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset"
+    [title]="
+      'Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset' +
+      (savedGraph().length ? ', alt-drag (option on a Mac) to slide the saved graph' : '')
+    "
   >
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
+    @if (savedGraph().length) {
+      <argos-button label="Reset Shift" size="sm" variant="tonal" [onClick]="resetShift" [disabled]="savedShift() === 0" />
+    }
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
   </div>
@@ -16,6 +22,22 @@
       Saved graph couldn't line up with live data — please reload.
     </div>
   }
+  @if (savedGraph().length && !savedChartMisaligned() && plotView(); as view) {
+    <!-- Above the plot, on its time axis: where the saved graph runs, and a place to drag it that no other gesture uses -->
+    <saved-graph-lane
+      [savedGraph]="savedGraph()"
+      [shift]="savedShift()"
+      [view]="view"
+      [held]="slide() !== undefined"
+      (nudge)="shiftSavedGraph(savedShift() + $event)"
+      (dblclick)="shiftSavedGraph(0)"
+      (pointerdown)="grabSavedGraph($event)"
+      (pointermove)="slideSavedGraph($event)"
+      (pointerup)="slideSavedGraph($event)"
+      (pointercancel)="cancelSlide($event.pointerId)"
+      (lostpointercapture)="endSlide($event.pointerId)"
+    />
+  }
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
     @if (savedGraph().length) {
@@ -23,19 +45,44 @@
            savedChart plugin sizes, lines up and redraws -->
       <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
     }
-    <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
-         saved chart. -->
+    <!-- The legend sets its own cursor over its items. Positioned, so it paints over the saved chart. -->
     <canvas
       baseChart
       type="line"
-      class="relative cursor-crosshair"
+      class="relative"
+      [class]="plotCursor()"
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"
       role="img"
       aria-label="Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset."
       (dblclick)="resetZoom()"
+      (pointerdown)="grabOnPlot($event)"
+      (pointermove)="moveOnPlot($event)"
+      (pointerup)="slideSavedGraph($event)"
+      (pointercancel)="cancelSlide($event.pointerId)"
+      (lostpointercapture)="endSlide($event.pointerId)"
     ></canvas>
+    @if (slide(); as slide) {
+      @if (slide.moved && plotView(); as view) {
+        <!-- The pointer's time, down through the plot: take hold of a saved peak, drop this line on the live one. The
+             readout stays by the pointer, on the side with room. -->
+        <div
+          class="pointer-events-none absolute top-0 w-px bg-secondary-border"
+          [style.left.px]="slide.x"
+          [style.height.px]="view.bottom"
+          aria-hidden="true"
+        >
+          <span
+            data-testid="slide-readout"
+            class="absolute top-2 rounded-sm border border-secondary-border bg-surface-2 px-2 py-1 text-base leading-none font-bold whitespace-nowrap text-fg tabular-nums"
+            [class]="slide.x > (view.left + view.right) / 2 ? 'right-2' : 'left-2'"
+          >
+            {{ slideReadout() }}
+          </span>
+        </div>
+      }
+    }
     @if (!hasData()) {
       <p class="pointer-events-none absolute inset-0 m-0 flex items-center justify-center text-md text-fg-muted">
         {{ valuesSubject().length ? 'Waiting for data' : 'Select a topic to graph' }}

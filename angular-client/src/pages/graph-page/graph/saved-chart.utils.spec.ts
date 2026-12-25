@@ -142,6 +142,19 @@ describe('measureAlignment', () => {
     ]);
   });
 
+  it('expects a slid saved chart to draw each time where the live one draws the time it was slid to', () => {
+    // Slid 200 ms later: the saved graph's own time 100 belongs on the live chart's 300
+    const slid = chart();
+    slid.scales['x'] = scale(-200, 800, 40, 500);
+
+    expect(measureAlignment(chart(), slid, 200)).toEqual([]);
+    expect(measures(chart(), slid)).toEqual(['x.getPixelForValue(min)', 'x.getPixelForValue(max)']);
+    expect(measureAlignment(chart(), chart(), 200).map(({ measure }) => measure)).toEqual([
+      'x.getPixelForValue(min)',
+      'x.getPixelForValue(max)'
+    ]);
+  });
+
   it('reports a scale that gives NaN pixels, as a broken one would', () => {
     const saved = chart();
     saved.scales['y'] = { min: -10, max: 10, getPixelForValue: () => NaN };
