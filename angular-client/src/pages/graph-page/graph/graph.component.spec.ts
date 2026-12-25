@@ -5,7 +5,10 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { SaveGraphDialogComponent } from '../save-graph/save-graph-dialog.component';
+import { GraphOnScreen } from '../save-graph/save-graph.feature';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -397,6 +400,33 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(toolbarButton('Zoom In').disabled).toBe(true);
     expect(toolbarButton('Save PNG').disabled).toBe(true);
     expect(toolbarButton('Save CSV').disabled).toBe(true);
+    expect(toolbarButton('Save Graph').disabled).toBe(true);
+  });
+
+  it('opens the Save Graph dialog on the series shown, their view and a picture', async () => {
+    const open = vi.spyOn(TestBed.inject(UiDialogService), 'open').mockReturnValue({} as never);
+    const c = await render({
+      title: 'Run #12',
+      showMultipleYAxes: true,
+      graphConfig: { ...BASE_CONFIG, yMax: 9 },
+      valuesSubject: [topic('Accel X', [{ x: 0, y: 1 }]), topic('I', [{ x: 0, y: 2 }])]
+    });
+    c.setDatasetVisibility(1, false);
+    c.update('none');
+
+    toolbarButton('Save Graph').click();
+
+    const [component, options] = open.mock.lastCall!;
+    const screen = options!.data as GraphOnScreen;
+    expect(component).toBe(SaveGraphDialogComponent);
+    expect(screen.graph()).toEqual({
+      source: 'Run #12',
+      multipleYAxes: true,
+      yMin: null,
+      yMax: 9,
+      series: [{ topic: 'Accel X', index: 0, points: [{ x: 0, y: 1 }] }]
+    });
+    expect((await screen.image()).type).toBe('image/png');
   });
 
   it('says it is waiting until a selected topic has points, then draws them', async () => {
