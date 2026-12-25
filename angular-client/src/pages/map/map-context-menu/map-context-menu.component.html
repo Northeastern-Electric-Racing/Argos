@@ -1,0 +1,23 @@
+@if (page.contextMenu(); as menu) {
+  <ng-template
+    cdkConnectedOverlay
+    [cdkConnectedOverlayOrigin]="menu"
+    [cdkConnectedOverlayOpen]="true"
+    [cdkConnectedOverlayPositions]="positions"
+    [cdkConnectedOverlayUsePopover]="{ type: 'parent', element: host }"
+  >
+    <!-- Aria's menu takes Escape but closes only through its trigger, and this one has none, so it closes itself -->
+    <div
+      ngMenu
+      #panel
+      [class]="panelClass"
+      (itemSelected)="place($event!, menu.point)"
+      (keydown.escape)="close()"
+      (focusout)="leave($event)"
+    >
+      @for (spec of lines; track spec.kind) {
+        <div ngMenuItem [class]="itemClass" [value]="spec">Place {{ spec.kind }} line here</div>
+      }
+    </div>
+  </ng-template>
+}

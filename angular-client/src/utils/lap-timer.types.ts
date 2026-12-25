@@ -60,31 +60,27 @@ export const formatMs = (ms: number): string => {
 
 export const formatDeltaMs = (deltaMs: number | null): string => {
   if (deltaMs === null || deltaMs === undefined || isNaN(deltaMs)) return '—';
-  if (deltaMs === 0) return `±${formatMs(0)}`;
-  const sign = deltaMs > 0 ? '+' : '-';
+  const sign = deltaMs > 0 ? '+' : deltaMs < 0 ? '-' : '±';
   return `${sign}${formatMs(Math.abs(deltaMs))}`;
 };
 
-// A lap that nets regen shows a minus sign, but one that rounds to zero doesn't: `|| 0` turns -0 into 0.
-const formatWh = (wh: number | null): string => (wh === null ? '—' : `${(Math.round(wh * 10) / 10 || 0).toFixed(1)} Wh`);
+/** A number to `digits` places. One that rounds to zero has no minus sign: `|| 0` turns -0 into 0 */
+export const fixed = (value: number, digits: number) =>
+  (Math.round(value * 10 ** digits) / 10 ** digits || 0).toFixed(digits);
 
-type LapRow = { number: number; time: string; deltaToBest: string; energy: string; isBest: boolean };
+// Negative where regen gave back more than the lap used
+export const formatWh = (wh: number) => `${fixed(wh, 1)} Wh`;
 
-export const lapTable = (laps: TimedLap[]): { best: string; rows: LapRow[] } | null => {
-  if (laps.length === 0) return null;
+export const lapTable = (laps: TimedLap[]) => {
   const bestMs = Math.min(...laps.map((lap) => lap.durationMs));
-  return {
-    best: formatMs(bestMs),
-    rows: laps
-      .map((lap, index) => ({
-        number: index + 1,
-        time: formatMs(lap.durationMs),
-        deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
-        energy: formatWh(lap.energyWh),
-        isBest: lap.durationMs === bestMs
-      }))
-      .reverse()
-  };
+  return laps
+    .map((lap, index) => ({
+      number: index + 1,
+      time: formatMs(lap.durationMs),
+      deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
+      isBest: lap.durationMs === bestMs
+    }))
+    .reverse();
 };
 
 export const defaultSessionName = (startEpochMs: number, runId: number | null): string => {

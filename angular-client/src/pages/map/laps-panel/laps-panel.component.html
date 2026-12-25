@@ -1,0 +1,9 @@
+@if (!page.selectedTrack()) {
+  <p [class]="emptyLine">Select or create a track.</p>
+} @else if (!page.selectedTrack()?.startLine) {
+  <p [class]="emptyLine">Place the start line to time laps.</p>
+} @else {
+  <div tabindex="0" [class]="lapsBody">
+    <map-laps-table class="px-0.5" />
+  </div>
+}
