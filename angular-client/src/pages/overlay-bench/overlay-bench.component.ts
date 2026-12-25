@@ -3,7 +3,7 @@ import { ActivatedRoute } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import CustomGraphComponent from 'src/pages/graph-page/graph/graph.component';
-import { SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
+import { SavedChartDraw, SavedSeries } from 'src/pages/graph-page/graph/saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   BENCH_PERIOD_MS,
@@ -11,9 +11,14 @@ import {
   benchTopic,
   benchValue,
   buildSavedGraph,
+  buildUnevenGraph,
   dueTimes,
   misalignmentPx,
-  SAVED_DURATION_MS
+  SAVED_DURATION_MS,
+  UNEVEN_DURATION_MS,
+  UNEVEN_TOPICS,
+  unevenSample,
+  unevenSavedCurve
 } from './overlay-bench.utils';
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
@@ -31,6 +36,9 @@ type OverlayBench = {
    * far it is now, between redraws, as a live frame that moved the view without one would leave it.
    */
   savedLayerStats(reset?: boolean): SavedLayerStats;
+  /** For bench/saved-gap-hover.mjs, to check readings against: the saved samples, and the curve they were taken from. */
+  savedGraph: readonly SavedSeries[];
+  savedCurve(key: string, time: number): number;
 };
 
 type SavedLayerStats = {
@@ -60,7 +68,8 @@ declare global {
 
 /**
  * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099): the real graph in live mode, fed 10 synthetic
- * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`).
+ * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`), or
+ * topics at uneven rates with gaps, over a 2-minute one (`?uneven=1`), for the hover comparison (#1143).
  */
 @Component({
   selector: 'overlay-bench',
@@ -75,14 +84,20 @@ export default class OverlayBenchComponent {
   private next = this.start;
   private stats = noStats();
 
-  readonly topics: ObservableGraphInfo[] = Array.from({ length: BENCH_TOPICS }, (_, i) => ({
-    label: benchTopic(i),
-    updates: new BehaviorSubject<GraphData[][]>([])
-  }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  private readonly query = inject(ActivatedRoute).snapshot.queryParamMap;
+  private readonly uneven = this.query.get('uneven') === '1';
+  private readonly liveTopics = UNEVEN_TOPICS.filter(({ livePeriodMs }) => livePeriodMs);
+  readonly topics: ObservableGraphInfo[] = (this.uneven
+    ? this.liveTopics.map(({ label }) => label)
+    : Array.from({ length: BENCH_TOPICS }, (_, i) => benchTopic(i))
+  ).map((label) => ({ label, updates: new BehaviorSubject<GraphData[][]>([]) }));
+  readonly savedGraph = this.uneven
+    ? buildUnevenGraph(this.start)
+    : this.query.get('saved') === '1'
+      ? buildSavedGraph(this.start)
+      : [];
   // The saved graph's span, with or without it, so A/B runs plot the same axes
-  readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
+  readonly xWindow = { min: this.start, max: this.start + (this.uneven ? UNEVEN_DURATION_MS : SAVED_DURATION_MS) };
   readonly config = {
     maxPoints: 1000,
     yMin: null,
@@ -102,7 +117,9 @@ export default class OverlayBenchComponent {
       savedLayerStats: (reset = false) => {
         if (reset) this.stats = noStats();
         return { ...this.stats, misalignNowPx: misalignmentNow() };
-      }
+      },
+      savedGraph: this.savedGraph,
+      savedCurve: (key, time) => unevenSavedCurve(key, time - this.start)
     };
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);
@@ -126,7 +143,10 @@ export default class OverlayBenchComponent {
 
   private feed(): void {
     for (const t of dueTimes(this.next, Date.now())) {
-      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: benchValue(i, t) }]]));
+      this.topics.forEach((topic, i) => {
+        const y = this.uneven ? unevenSample(this.liveTopics[i], t - this.start) : benchValue(i, t);
+        if (y !== undefined) topic.updates.next([[{ x: t, y }]]);
+      });
       this.next = t + BENCH_PERIOD_MS;
     }
   }

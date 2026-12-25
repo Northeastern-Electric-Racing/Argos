@@ -28,6 +28,7 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { SavedSeries, savedSpan } from './graph/saved-chart.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -115,6 +116,10 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   toggleMultiYaxis = () => {
     this.showMultiYaxis = !this.showMultiYaxis;
   };
+  /** A saved graph under the live lines, which hovering compares them with. Nothing here opens one yet: saving is #861's. */
+  readonly savedGraph = signal<readonly SavedSeries[]>([]);
+  /** Shows all of the saved graph while live data plots over it, rather than a window that follows the live data. */
+  protected readonly savedWindow = computed(() => savedSpan(this.savedGraph()));
   isPaused = false;
   togglePause = () => {
     this.isPaused = !this.isPaused;

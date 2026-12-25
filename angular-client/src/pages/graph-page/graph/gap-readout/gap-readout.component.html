@@ -1,0 +1,48 @@
+<p class="m-0 flex justify-between gap-4 pb-1">
+  <span>{{ time() }}</span>
+  <span class="text-fg-muted">Gap = live - saved</span>
+</p>
+<table class="w-full border-collapse">
+  <thead>
+    <tr class="text-xs text-fg-label">
+      <th scope="col" class="p-0 pb-0.5 text-left font-normal">Topic</th>
+      <!-- The marks on the lines: a filled dot for live, an open ring for saved -->
+      <th scope="col" class="p-0 pb-0.5 pl-3 font-normal">
+        <span class="flex items-center justify-end gap-1">
+          <span class="size-2 rounded-full bg-fg-label"></span>
+          Live
+        </span>
+      </th>
+      <th scope="col" class="p-0 pb-0.5 pl-3 font-normal">
+        <span class="flex items-center justify-end gap-1">
+          <span class="size-2.5 rounded-full border-2 border-solid border-fg-label"></span>
+          Saved
+        </span>
+      </th>
+      <th scope="col" class="p-0 pb-0.5 pl-3 text-right font-normal">Gap</th>
+    </tr>
+  </thead>
+  <tbody>
+    @for (row of rows(); track row.key) {
+      <tr class="h-5.5 text-right whitespace-nowrap data-focus:bg-fg/12 max-md:h-4.5" [attr.data-focus]="row.focus || null">
+        <th scope="row" class="p-0 text-left font-normal">
+          <span class="flex items-center">
+            <span class="mr-1.5 size-2.5 flex-none rounded-full" [style.background-color]="row.color"></span>
+            <!-- A long topic is cut in its path before the name at its end -->
+            <span class="max-w-20 truncate text-fg-muted max-md:hidden">{{ row.path }}</span
+            ><span class="max-w-36 truncate">{{ row.name }}</span>
+          </span>
+        </th>
+        <td class="min-w-16 p-0 pl-3 max-md:min-w-12" [class.text-fg-muted]="row.liveHidden">{{ row.live }}</td>
+        <td class="min-w-16 p-0 pl-3 max-md:min-w-12">{{ row.saved }}</td>
+        <td class="min-w-18 p-0 pl-3 max-md:min-w-14" [class]="row.unsure ? 'text-fg-muted' : 'font-bold'">{{ row.gap }}</td>
+      </tr>
+    }
+  </tbody>
+</table>
+@if (hiddenCount(); as count) {
+  <p class="m-0 text-xs text-fg-muted">{{ count }} more, up or down from here</p>
+}
+<p class="m-0 mt-1 border-t border-solid border-border-strong pt-1 text-xs text-fg-label" data-part="source">
+  {{ source() }}
+</p>

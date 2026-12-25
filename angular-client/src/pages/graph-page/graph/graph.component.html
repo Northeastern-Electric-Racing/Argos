@@ -28,14 +28,20 @@
     <canvas
       baseChart
       type="line"
-      class="relative cursor-crosshair"
+      class="relative cursor-crosshair focus-visible:focus-ring"
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"
       role="img"
-      aria-label="Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset."
+      aria-label="Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset. Arrow keys move the crosshair, Escape hides it."
+      tabindex="0"
+      (keydown)="moveCursor($event)"
       (dblclick)="resetZoom()"
     ></canvas>
+    @if (gapReading(); as reading) {
+      <gap-readout [reading]="reading" aria-hidden="true" />
+    }
+    <div class="sr-only" role="status">{{ spokenGap() }}</div>
     @if (!hasData()) {
       <p class="pointer-events-none absolute inset-0 m-0 flex items-center justify-center text-md text-fg-muted">
         {{ valuesSubject().length ? 'Waiting for data' : 'Select a topic to graph' }}

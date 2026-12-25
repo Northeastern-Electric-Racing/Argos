@@ -10,8 +10,15 @@ export type SavedSeries = { key: string; times: Float64Array; values: Float64Arr
 
 type Extent = { min: number; max: number };
 
+/** The time a saved graph covers, from its topics' first sample to their last. */
+export function savedSpan(savedGraph: readonly SavedSeries[]): Extent | undefined {
+  const spans = savedGraph.filter(({ times }) => times.length).map(({ times }) => [times[0], times.at(-1)!]);
+  if (!spans.length) return undefined;
+  return { min: Math.min(...spans.map(([first]) => first)), max: Math.max(...spans.map(([, last]) => last)) };
+}
+
 /** The first index whose time is at least `t` (or, with `after`, past it). */
-function bound(times: Float64Array, t: number, after = false): number {
+export function bound(times: Float64Array, t: number, after = false): number {
   let lo = 0;
   let hi = times.length;
   while (lo < hi) {
@@ -133,9 +140,9 @@ export function measurePlacement(live: Box, saved: Box): Mismatch[] {
 }
 
 /** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
-type SavedLine = { series: SavedSeries; axisId: string; color: string };
+export type SavedLine = { series: SavedSeries; axisId: string; color: string };
 
-function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine[] {
+export function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine[] {
   const live = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
   return saved.map((series, i) => {
     const dataset = live.get(series.key);

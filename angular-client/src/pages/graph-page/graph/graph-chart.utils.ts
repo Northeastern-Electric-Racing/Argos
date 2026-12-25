@@ -40,7 +40,7 @@ const THEME_OUTLINE = Theme.secondaryBorder; // light blue
 type ScaleConfig = NonNullable<ChartOptions<'line'>['scales']>[string];
 
 /** A series' name for people: a single-value topic's series is "<topic> 0", so it goes by the topic alone. */
-function seriesTitle(key: string): string {
+export function seriesTitle(key: string): string {
   return key.replace(/ 0$/, '');
 }
 
@@ -261,11 +261,11 @@ const HOVER_SNAP_PX = 8;
 /** How many of a series' sample periods from its nearest sample the pointer still hovers it (see hoverSample). */
 export const HOVER_REACH_PERIODS = 2;
 
-/** The median interval between a series' samples around index `i`, up to 8 either side; 0 for a lone sample. */
-function typicalPeriod(points: readonly { x: number }[], i: number): number {
+/** The median interval between a series' `count` samples around index `i`, up to 8 either side; 0 for a lone sample. */
+export function typicalPeriod(timeAt: (i: number) => number, count: number, i: number): number {
   const intervals: number[] = [];
-  for (let j = Math.max(1, i - 8); j <= Math.min(points.length - 1, i + 8); j++) {
-    intervals.push(points[j].x - points[j - 1].x);
+  for (let j = Math.max(1, i - 8); j <= Math.min(count - 1, i + 8); j++) {
+    intervals.push(timeAt(j) - timeAt(j - 1));
   }
   intervals.sort((a, b) => a - b);
   return intervals[intervals.length >> 1] ?? 0;
@@ -279,7 +279,7 @@ function typicalPeriod(points: readonly { x: number }[], i: number): number {
 export function hoverSample(points: readonly GraphData[], x: number, snap = 0): GraphData | null {
   const i = nearestIndex(points, x);
   if (i < 0) return null;
-  const reach = Math.max(snap, HOVER_REACH_PERIODS * typicalPeriod(points, i));
+  const reach = Math.max(snap, HOVER_REACH_PERIODS * typicalPeriod((j) => points[j].x, points.length, i));
   return Math.abs(points[i].x - x) <= reach ? points[i] : null;
 }
 
@@ -298,7 +298,7 @@ type HoveredSample = { value: GraphData; x: number; y: number };
  * The sample a dataset shows at a canvas x, or null where it has none (see hoverSample). Its pixel is on the drawn
  * line: a vertex, or, when decimated, inside the min-max stroke of its pixel column.
  */
-function sampleAtPixel(chart: Chart, datasetIndex: number, px: number): HoveredSample | null {
+export function sampleAtPixel(chart: Chart, datasetIndex: number, px: number): HoveredSample | null {
   const xScale = chart.scales['x'];
   const time = xScale.getValueForPixel(px);
   if (time === undefined) return null;
@@ -329,10 +329,10 @@ export const nearestPerSeries: InteractionModeFunction = (chart, event) => {
   });
 };
 
-const TOOLTIP_OFFSET = 12;
+export const TOOLTIP_OFFSET = 12;
 
 /** A pointer position in canvas pixels. */
-type Cursor = { x: number; y: number };
+export type Cursor = { x: number; y: number };
 
 /** Below-right of the cursor, flipped to its other side where the tooltip would cross the plot's right/bottom. */
 export function placeTooltip(
@@ -368,6 +368,11 @@ const cursors = new WeakMap<Chart, Cursor | null>();
 /** The cursor each chart last drew, so pointer moves off the plot don't redraw it for nothing. */
 const drawnCursors = new WeakMap<Chart, Cursor | null>();
 
+/** Where the pointer hovers the chart's plot area, or null while it doesn't, or a zoom or pan gesture is under way. */
+export function cursorOf(chart: Chart): Cursor | null {
+  return chart.isZoomingOrPanning() ? null : cursors.get(chart) ?? null;
+}
+
 /** Of every visible series' hovered sample, the one nearest the pointer's time (the first series' on a tie). */
 function nearestHoveredSample(chart: Chart): GraphData | null {
   const cursor = cursors.get(chart);
@@ -400,7 +405,10 @@ function hideCursor(chart: Chart): void {
 export const cursorPlugin: Plugin<'line'> = {
   id: 'cursor',
   // Runs before the tooltip handles the event, so its title reads this event's position
-  beforeEvent(chart, { event, inChartArea }) {
+  beforeEvent(chart, { event, replay, inChartArea }) {
+    // Each update replays the last pointer move. It is not a new position, which would draw the chart once more, and
+    // must not bring back a cursor a zoom hid.
+    if (replay && (inChartArea || !cursors.get(chart))) return;
     const { type, x, y } = event;
     cursors.set(chart, type !== 'mouseout' && inChartArea && x !== null && y !== null ? { x, y } : null);
   },
@@ -411,7 +419,7 @@ export const cursorPlugin: Plugin<'line'> = {
     }
     // The tooltip was placed before it measured its new rows; place it again if their size flips it
     const { tooltip } = chart;
-    if (cursor && tooltip?.getActiveElements().length) {
+    if (cursor && tooltip?.options.enabled && tooltip.getActiveElements().length) {
       const { xAlign, yAlign } = placeTooltip(cursor, tooltip, chart.chartArea);
       if (xAlign !== tooltip.xAlign || yAlign !== tooltip.yAlign) {
         // Tooltip#update isn't in the TooltipModel type (checked against Chart.js 4.5.1); setActiveElements would also
@@ -425,8 +433,9 @@ export const cursorPlugin: Plugin<'line'> = {
   afterDatasetsDraw(chart) {
     const cursor = cursors.get(chart) ?? null;
     drawnCursors.set(chart, cursor);
-    // The zoom plugin swallows events mid-drag, so the cursor would be stuck where the drag began
-    if (!cursor || chart.isZoomingOrPanning() || chart.data.datasets.every(({ data }) => !data.length)) return;
+    // The zoom plugin swallows events mid-drag, so the cursor would be stuck where the drag began. The x-axis is
+    // hidden while there is no data, live or saved (see syncChart).
+    if (!cursor || chart.isZoomingOrPanning() || !chart.scales['x'].options.display) return;
     const { ctx, chartArea } = chart;
     const x = Math.round(cursor.x) + 0.5;
     const y = Math.round(cursor.y) + 0.5;
