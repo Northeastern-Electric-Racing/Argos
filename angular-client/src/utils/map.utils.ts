@@ -37,13 +37,59 @@ export const traceGeoJson = (trace: Fix[]) => {
   return { type: 'Feature' as const, properties: {}, geometry: { type: 'MultiLineString' as const, coordinates: lines } };
 };
 
-/** The point, if there is one, with the properties its layer's paint reads */
-export const pointGeoJson = (point: Coordinate | null, properties = {}) => ({
-  type: 'FeatureCollection' as const,
-  features: point
-    ? [{ type: 'Feature' as const, properties, geometry: { type: 'Point' as const, coordinates: toLngLat(point) } }]
-    : []
+/**
+ * A trace as one line, gaps and all, for a line-gradient: along a line in several parts, MapLibre measures each part
+ * from its own start. traceGeoJson leaves a GPS gap out; here gradientStops clears it instead.
+ */
+export const lineGeoJson = (trace: Fix[]) => ({
+  type: 'Feature' as const,
+  properties: {},
+  geometry: { type: 'LineString' as const, coordinates: trace.map(toLngLat) }
 });
+
+// The share of the line's length over which a GPS gap's ends fade to clear: too short to see
+const GAP_EDGE = 1e-6;
+const CLEAR = 'rgba(0, 0, 0, 0)';
+
+/**
+ * The stops of a line-gradient along lineGeoJson's line, as MapLibre takes them: how far along the line (0 to 1) then a
+ * color, for each fix, and clear across a GPS gap. They must rise, so a fix no further along than the last (a car
+ * standing still) adds none. None for a line with no length.
+ */
+export const gradientStops = (trace: Fix[], color: (fix: Fix) => string): (number | string)[] => {
+  const along = [0];
+  trace.slice(1).forEach((fix, index) => along.push(along[index] + distanceMetres(fix, trace[index])));
+  const length = along[along.length - 1];
+  if (!length) return [];
+  const stops: (number | string)[] = [];
+  let last = -Infinity;
+  const stop = (at: number, css: string) => {
+    if (at <= last) return;
+    stops.push(at, css);
+    last = at;
+  };
+  trace.forEach((fix, index) => {
+    if (index > 0 && missingGpsBefore(trace, index)) {
+      stop(along[index - 1] / length + GAP_EDGE, CLEAR);
+      stop(along[index] / length - GAP_EDGE, CLEAR);
+    }
+    stop(along[index] / length, color(fix));
+  });
+  return stops;
+};
+
+/** The points, each with the properties their layer's paint reads */
+export const pointsGeoJson = (points: Coordinate[], properties = {}) => ({
+  type: 'FeatureCollection' as const,
+  features: points.map((point) => ({
+    type: 'Feature' as const,
+    properties,
+    geometry: { type: 'Point' as const, coordinates: toLngLat(point) }
+  }))
+});
+
+/** The point, if there is one, with the properties its layer's paint reads */
+export const pointGeoJson = (point: Coordinate | null, properties = {}) => pointsGeoJson(point ? [point] : [], properties);
 
 export const linesGeoJson = (track: Track | null) => ({
   type: 'FeatureCollection' as const,
@@ -322,8 +368,17 @@ const BASEMAP_LAYERS: LayerSpecification[] = [
   }
 ];
 
-/** What a map page draws over the basemap: GeoJSON sources, empty until setOverlay fills them, and their style layers */
-export type OverlayStyle<S extends string = string> = { sources: readonly S[]; layers: LayerSpecification[] };
+/**
+ * What a map page draws over the basemap: GeoJSON sources, empty until setOverlay fills them, and their style layers.
+ * `lineMetrics` names the source whose lines are measured, how far along each point is, which a line-gradient needs. It
+ * keeps every point of them (tolerance 0): a gradient's colors are placed by the whole line's length, and MapLibre would
+ * otherwise drop the wander of a stopped car's GPS, which sets the colors after a stop many meters off.
+ */
+export type OverlayStyle<S extends string = string> = {
+  sources: readonly S[];
+  layers: LayerSpecification[];
+  lineMetrics?: S;
+};
 
 // The basemap is fetched by utils/fetch-basemap.sh and built into the client, so the map needs no internet.
 export const mapStyle = (overlays: OverlayStyle[]): StyleSpecification => ({
@@ -331,8 +386,15 @@ export const mapStyle = (overlays: OverlayStyle[]): StyleSpecification => ({
   sources: {
     basemap: { type: 'vector', url: 'pmtiles:///assets/map/basemap.pmtiles' },
     ...Object.fromEntries(
-      overlays.flatMap(({ sources }) =>
-        sources.map((source) => [source, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }])
+      overlays.flatMap(({ sources, lineMetrics }) =>
+        sources.map((source) => [
+          source,
+          {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+            ...(source === lineMetrics && { lineMetrics: true, tolerance: 0 })
+          }
+        ])
       )
     )
   },

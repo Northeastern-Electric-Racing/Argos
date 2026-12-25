@@ -6,6 +6,7 @@ import {
   linePoints,
   linesGeoJson,
   pointGeoJson,
+  pointsGeoJson,
   toFix,
   traceAt,
   traceBetween,
@@ -90,6 +91,20 @@ describe('pointGeoJson', () => {
 
   it('draws nothing without a point', () => {
     expect(pointGeoJson(null)).toEqual({ type: 'FeatureCollection', features: [] });
+  });
+});
+
+describe('pointsGeoJson', () => {
+  it('draws each point, in longitude, latitude order', () => {
+    expect(
+      pointsGeoJson([
+        { lat: 2, lon: 20 },
+        { lat: 3, lon: 30 }
+      ]).features.map(({ geometry }) => geometry)
+    ).toEqual([
+      { type: 'Point', coordinates: [20, 2] },
+      { type: 'Point', coordinates: [30, 3] }
+    ]);
   });
 });
 

@@ -3,7 +3,7 @@ import { tw } from 'src/ui/recipes/tw';
 import { TickedLap } from '../map-page.service';
 
 /**
- * A ticked lap's name, heading its column in Compare: its line in small, solid for the focus and
+ * A ticked lap's name, heading its column in Compare and the hover readout: its line in small, solid for the focus and
  * dashed for the ghost as the map draws them, then "Lap N", and the live lap's red dot, which screen readers hear as
  * "(live)"
  */

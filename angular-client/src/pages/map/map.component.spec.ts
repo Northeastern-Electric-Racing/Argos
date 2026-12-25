@@ -326,6 +326,7 @@ describe('MapComponent live trace and laps', () => {
     const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
     expect(cells).toEqual([['', '1', '01:12.50', '—', 'Best lap 00:00.00', '—', '—', '—', '—']]);
     expect(page.live()).toBeNull();
+    expect(page.colorScale()).toBeNull();
   });
 
   it('shows the live laps of the selected track on the current run only', () => {
@@ -468,14 +469,11 @@ describe('MapComponent sidebar', () => {
     expect(titles).toEqual(['Track', 'Laps']);
   });
 
-  it('ends the header row with Topics once a lap has completed', async () => {
-    const { storage, fixture } = await shown([placed]);
-    storage.setCurrentRunId(1);
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
-    await fixture.whenStable();
+  it('ends the header row with View options', async () => {
+    const { fixture } = await shown([placed]);
     const lastInHeader = fixture.nativeElement.querySelector('[role="tablist"]').parentElement.lastElementChild;
 
-    expect(lastInHeader?.querySelector('button')?.getAttribute('aria-label')).toBe('Topics');
+    expect(lastInHeader?.querySelector('button')?.getAttribute('aria-label')).toBe('View options');
   });
 
   it('opens on Laps, with nothing in it yet, while the saved track is still to come', async () => {
@@ -581,6 +579,39 @@ describe('MapComponent sidebar', () => {
 
     expect(document.activeElement).toBe(outside);
     outside.remove();
+  });
+
+  it("shows the map key with its braking point entry while the focus lap's braking points are drawn, and no key otherwise", async () => {
+    const { page, storage, fixture } = await shown([placed]);
+    const key = () => fixture.nativeElement.querySelector('map-canvas ~ map-key')?.textContent?.trim() || null;
+    const braked = { ...laps[0], startMs: 72_500, endMs: 145_000, brakingPoints: [fix(42, 80_000)] };
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [laps[0], braked] }, live: {} });
+
+    expect(key()).toBeNull();
+
+    // a lap without braking points, as from a scylla without them or a car not sending the brake pressure
+    tick(page, [0]);
+    await fixture.whenStable();
+
+    expect(key()).toBeNull();
+
+    tick(page, [0, 72_500]);
+    await fixture.whenStable();
+
+    expect(key()).toBe('Braking point');
+  });
+
+  it('hides the map key while a line is placed, as the banner that says what to click goes there', async () => {
+    const { page, fixture } = await shown([placed]);
+    const key = () => fixture.nativeElement.querySelector('map-key');
+
+    expect(key()).not.toBeNull();
+
+    page.placing.set(LINES[0]);
+    await fixture.whenStable();
+
+    expect(key()).toBeNull();
   });
 
   it('says GPS is stale over both tabs', async () => {
@@ -726,11 +757,13 @@ describe('MapComponent map', () => {
     ]);
   });
 
-  it("frames the trace again as the car leaves the map, half a zoom level out at least, so a first lap doesn't move the map with every fix", () => {
+  it("frames the trace again as the car goes behind the map key, half a zoom level out at least, so a first lap doesn't move the map with every fix", () => {
     const view = selected([track(7)]);
     const fitBounds = vi.fn();
-    let inView = true;
-    view.map.onMapLoaded(fakeMap({ fitBounds, getBounds: () => ({ contains: () => inView }), getZoom: () => 17 }));
+    let y = 300;
+    view.map.onMapLoaded(
+      fakeMap({ fitBounds, getBounds: () => ({ contains: () => true }), getZoom: () => 17, project: () => ({ x: 100, y }) })
+    );
     view.storage.setCurrentRunId(1);
     view.fixture.detectChanges();
     const drive = (timeMs: number) => view.storage.addValue(topics.gpsLocation(), liveFix(42 + timeMs / 1e7, timeMs));
@@ -740,7 +773,7 @@ describe('MapComponent map', () => {
 
     expect(fitBounds).not.toHaveBeenCalled();
 
-    inView = false;
+    y = 80;
     drive(3000);
 
     expect(fitBounds).toHaveBeenCalledExactlyOnceWith(expect.anything(), expect.objectContaining({ maxZoom: 16.5 }));
@@ -802,8 +835,8 @@ describe('MapComponent map', () => {
     expect(fitBounds).not.toHaveBeenCalled();
   });
 
-  it("opens on the saved track's lines, with the columns and sidebar width saved with it", () => {
-    saveView({ trackId: 7, columns: showing('energy', 'delta', 'maxPackTemp'), sidebarPx: 400 });
+  it("opens on the saved track's lines, with the columns, sidebar width and coloring saved with it", () => {
+    saveView({ trackId: 7, columns: showing('energy', 'delta', 'maxPackTemp'), sidebarPx: 400, colorBy: 'hv' });
     const view = setup();
     const fitBounds = loadMap(view);
     TestBed.tick();
@@ -818,6 +851,7 @@ describe('MapComponent map', () => {
     ]);
     expect(view.page.shownColumns()).toEqual(['energy', 'delta', 'maxPackTemp']);
     expect(view.page.sidebarPx()).toBe(400);
+    expect(view.page.colorBy()).toBe('hv');
   });
 
   it('saves the view as it changes', () => {
@@ -825,12 +859,14 @@ describe('MapComponent map', () => {
     page.selectTrack(track(8));
     page.columns.set(showing('energy', 'delta', 'whPerKm'));
     page.sizeSidebar(400);
+    page.colorBy.set('off');
     fixture.detectChanges();
 
     expect(loadView()).toEqual({
       trackId: 8,
       columns: showing('energy', 'delta', 'whPerKm'),
-      sidebarPx: 400
+      sidebarPx: 400,
+      colorBy: 'off'
     });
   });
 

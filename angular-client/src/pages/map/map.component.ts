@@ -7,9 +7,11 @@ import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { tw } from 'src/ui/recipes/tw';
 import { fromLngLat } from 'src/utils/map.utils';
+import HoverReadoutComponent from './hover-readout/hover-readout.component';
 import LapsPanelComponent from './laps-panel/laps-panel.component';
 import { drawOverlays } from './layers/overlays';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
+import MapKeyComponent from './map-key/map-key.component';
 import { readoutClass } from './map.classes';
 import MapContextMenuComponent from './map-context-menu/map-context-menu.component';
 import { MapPageService } from './map-page.service';
@@ -18,11 +20,13 @@ import SidebarHandleComponent from './sidebar-handle/sidebar-handle.component';
 import ColumnsMenuComponent from './columns-menu/columns-menu.component';
 import StaleBannerComponent from './stale-banner/stale-banner.component';
 import TrackPanelComponent from './track-panel/track-panel.component';
+import ViewOptionsComponent from './view-options/view-options.component';
 
 /**
  * The map page: the run's trace on the offline map, and a sidebar with two tabs, Track to set up the track's timing
  * lines and Laps to see and compare its laps. The page's state is MapPageService's, which every part reads. What the
- * map draws is in layers/, one file per overlay; the right-click menu is a component over it.
+ * map draws is in layers/, one file per overlay; the hover readout, the right-click menu and the map key are components
+ * over it.
  */
 @Component({
   selector: 'map',
@@ -31,6 +35,8 @@ import TrackPanelComponent from './track-panel/track-panel.component';
   imports: [
     SidebarToggleComponent,
     MapCanvasComponent,
+    MapKeyComponent,
+    HoverReadoutComponent,
     MapContextMenuComponent,
     DatePipe,
     DecimalPipe,
@@ -43,7 +49,8 @@ import TrackPanelComponent from './track-panel/track-panel.component';
     SidebarHandleComponent,
     StaleBannerComponent,
     TrackPanelComponent,
-    LapsPanelComponent
+    LapsPanelComponent,
+    ViewOptionsComponent
   ],
   providers: [MapPageService],
   host: {

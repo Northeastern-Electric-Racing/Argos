@@ -79,6 +79,9 @@ export type LapProfile = {
   // Used since the lap's start, less regen; null from a gap in the motor controller's data on.
   energyWh: (number | null)[];
   packTempC: (number | null)[];
+  // The speed there, and the newest HV power, which is negative under regen.
+  speedKmh: (number | null)[];
+  hvPowerKw: (number | null)[];
 };
 
 export type TimedLap = {
@@ -91,6 +94,8 @@ export type TimedLap = {
   distanceM: number;
   maxPackTempC: number | null;
   profile: LapProfile;
+  // Where the car was as each braking began, by the front brake pressure; oldest first.
+  brakingPoints: Fix[];
   // The newest BMS state of charge at or before the lap's end, no older than 5 s.
   socEndPct: number | null;
 };
@@ -108,6 +113,9 @@ export type LiveLap = {
   maxPackTempC: number | null;
   // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
   untimed: boolean;
+  // So far, as a completed lap's
+  brakingPoints: Fix[];
+  profile: LapProfile;
 };
 
 export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };
