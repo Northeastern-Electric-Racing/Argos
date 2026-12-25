@@ -1241,6 +1241,28 @@ describe('CustomGraphComponent (Chart.js)', () => {
         expect(await hover()).toBe(1);
       });
 
+      it('keeps the first pick when its topic changes axis before the second', async () => {
+        const c = await render({
+          valuesSubject: [topic('I', [{ x: 1_000, y: 900 }]), liveRun()],
+          realTime: true,
+          showMultipleYAxes: true,
+          xWindow: X_WINDOW,
+          savedGraph: SAVED_RUN
+        });
+        await press('Match Points');
+        const { x, y1 } = c.scales;
+        const at = { clientX: x.getPixelForValue(30_000), clientY: y1.getPixelForValue(25), bubbles: true, detail: 1 };
+        c.canvas.dispatchEvent(new MouseEvent('click', at));
+        await settle();
+        expect(prompt()).toContain('live graph');
+
+        fixture.componentRef.setInput('showMultipleYAxes', false);
+        await settle();
+        await click(c, 45_000);
+
+        expect(shift()).toBe(15_000);
+      });
+
       it('starts over with another saved graph', async () => {
         const { c } = await renderOverlay(liveRun(), SAVED_RUN);
         await press('Match Points');

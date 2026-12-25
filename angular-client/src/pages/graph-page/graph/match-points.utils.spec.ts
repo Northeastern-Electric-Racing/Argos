@@ -34,6 +34,13 @@ describe('pickSample', () => {
     expect(pickSample(peak, { x: 112, y: 180 })?.time).toBeCloseTo(115, 0);
   });
 
+  it('takes the turn nearest the pointer when a bigger one is in reach too', () => {
+    const steps = samples((x) => (x < 114 ? 200 : x < 120 ? 180 : 20));
+
+    expect(pickSample(steps, { x: 112, y: 190 })?.time).toBeCloseTo(113.9, 6);
+    expect(pickSample(steps, { x: 119, y: 150 })?.time).toBeCloseTo(119.9, 6);
+  });
+
   it('finds the corner through noise', () => {
     const climb = samples((x, i) => 200 - 5 * Math.max(0, x - 109) + 2 * noise(i));
 

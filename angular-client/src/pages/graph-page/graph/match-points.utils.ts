@@ -11,6 +11,8 @@ export type NearSample = Point & { time: number; value: number };
 
 /** How far (px) along the time axis from the pointer a pick may land. */
 export const SNAP_PX = 12;
+/** How far (px) to look for a turn, nearest first: a long Run has more than one within SNAP_PX. */
+const TURN_REACHES_PX = [4, 8, SNAP_PX];
 /** With this many samples or fewer inside the reach, each can be aimed at on its own. */
 const SPARSE_SAMPLES = 8;
 /** A turn stands out by at least this many pixels, and this many times the line's typical step between samples. */
@@ -48,22 +50,27 @@ function furthest(samples: readonly NearSample[]): { sample: NearSample; height:
  * each graph then lands on the same side of it.
  */
 function sharpestTurn(samples: readonly NearSample[]): NearSample | undefined {
+  if (samples.length < 3) return undefined;
   const { sample, height } = furthest(samples);
   const step = median(samples.slice(1).map(({ y }, i) => Math.abs(y - samples[i].y)));
   if (height < Math.max(MIN_TURN_PX, MIN_TURN_STEPS * step)) return undefined;
-  const before = samples.filter(({ x }) => x >= sample.x - STEP_PX && x <= sample.x);
-  return Math.abs(sample.y - before[0].y) >= height / 2 ? furthest(before).sample : sample;
+  const foot = furthest(samples.filter(({ x }) => x >= sample.x - STEP_PX && x <= sample.x));
+  return foot.height >= height / 2 ? foot.sample : sample;
 }
 
 /**
  * The sample a pick lands on, of a line's samples within SNAP_PX of the pointer. A pixel can span a second of a long
- * Run, so a click alone can't be more exact than that: where samples are packed, it lands on the line's sharpest turn,
+ * Run, so a click alone can't be more exact than that: where samples are packed, it lands on the line's nearest turn,
  * which is what people line Runs up by, or on the sample under the pointer when there is none. Where samples are apart,
  * the nearest one.
  */
 export function pickSample(samples: readonly NearSample[], pointer: Point): NearSample | undefined {
   if (samples.length <= SPARSE_SAMPLES) return nearest(samples, ({ x, y }) => Math.hypot(x - pointer.x, y - pointer.y));
-  return sharpestTurn(samples) ?? nearest(samples, ({ x }) => Math.abs(x - pointer.x));
+  for (const reach of TURN_REACHES_PX) {
+    const turn = sharpestTurn(samples.filter(({ x }) => Math.abs(x - pointer.x) <= reach));
+    if (turn) return turn;
+  }
+  return nearest(samples, ({ x }) => Math.abs(x - pointer.x));
 }
 
 /** How far (px) the pointer is from the line drawn through `points`. */
@@ -112,8 +119,8 @@ type MatchLine = {
   samples: (min: number, max: number) => [number, number][];
 };
 
-/** A picked moment: its time and, when the pointer was on a line, that line and the value of the sample it landed on. */
-type Pick = { time: number; line?: MatchLine; value?: number };
+/** A picked moment: its time and, when the pointer was on a line, that line's key and the value of the sample it hit. */
+type Pick = { time: number; key?: string; value?: number };
 
 /** Which graph the next click picks on. The saved graph's pick is kept at its own time, which no shift changes. */
 type Matching = { step: 'saved' } | { step: 'live'; saved: Pick };
@@ -185,16 +192,9 @@ export function createMatchPoints(source: {
 
   const prompt = computed(() => {
     const step = matching()?.step;
-    if (step === 'saved') {
-      return missed()
-        ? 'No saved data there. Click a moment on the saved graph'
-        : '1 of 2: Click a moment on the saved graph';
-    }
-    if (step === 'live') {
-      return missed()
-        ? 'No live data there. Click the same moment on the live graph'
-        : '2 of 2: Click the same moment on the live graph';
-    }
+    if (step && missed()) return `No ${step} data there. Click again`;
+    if (step === 'saved') return '1 of 2: Click a moment on the saved graph';
+    if (step === 'live') return '2 of 2: Click the same moment on the live graph';
     return source.shiftMs() ? `Saved graph moved ${formatShift(source.shiftMs())}` : 'Saved graph not moved';
   });
 
@@ -203,19 +203,20 @@ export function createMatchPoints(source: {
     source.redraw();
   }
 
-  /** The live line a second click keeps to: the topic picked on the saved graph, if it is live. */
-  function sameTopic(lines: MatchLine[]): MatchLine | undefined {
-    const now = matching();
-    return now?.step === 'live' ? lines.find(({ key }) => key === now.saved.line?.key) : undefined;
+  /** The lines the next click can pick on: the saved ones, then only the live one of the topic picked, if it is live. */
+  function linesToPick(chart: Chart<'line'>, now: Matching): MatchLine[] {
+    if (now.step === 'saved') return savedLines(chart, source.series(), source.shiftMs());
+    const live = liveLines(chart);
+    const same = live.filter(({ key }) => key === now.saved.key);
+    return same.length ? same : live;
   }
 
   /** What a click at a place on the plot would pick on the graph being asked for, or null with no data there. */
-  function pickAt(chart: Chart<'line'>, place: { x: number; y: number }): Pick | null {
+  function pickAt(chart: Chart<'line'>, now: Matching, place: { x: number; y: number }): Pick | null {
     const { x: xScale } = chart.scales;
     const time = xScale.getValueForPixel(place.x)!;
     const reach = (SNAP_PX * (xScale.max - xScale.min)) / xScale.width;
-    const all = matching()?.step === 'saved' ? savedLines(chart, source.series(), source.shiftMs()) : liveLines(chart);
-    const lines = all.filter(({ start, end }) => time >= start - reach && time <= end + reach);
+    const lines = linesToPick(chart, now).filter(({ start, end }) => time >= start - reach && time <= end + reach);
     if (!lines.length) return null;
 
     const near = (line: MatchLine): NearSample[] =>
@@ -225,19 +226,19 @@ export function createMatchPoints(source: {
         time: t,
         value
       }));
-    const same = sameTopic(lines);
-    let line = same;
+    // However far the pointer is from the line of the topic already picked, that is the one
+    let line = now.step === 'live' ? lines.find(({ key }) => key === now.saved.key) : undefined;
     let least = LINE_REACH_PX;
-    for (const candidate of same ? [] : lines) {
+    for (const candidate of line ? [] : lines) {
       const distance = distanceToLine(near(candidate), place);
       if (distance <= least) [line, least] = [candidate, distance];
     }
-    if (!line || exact) return { time, line };
+    if (!line || exact) return { time, key: line?.key };
     const sample = pickSample(
       near(line).filter(({ x }) => Math.abs(x - place.x) <= SNAP_PX),
       place
     );
-    return { time: sample?.time ?? time, line, value: sample?.value };
+    return { time: sample?.time ?? time, key: line.key, value: sample?.value };
   }
 
   /** Picks at a place on the plot: the saved graph's moment, then the live one's, which moves the saved graph. */
@@ -245,7 +246,7 @@ export function createMatchPoints(source: {
     const now = matching();
     if (!now) return;
     beforeClick = { matching: now, shiftMs: source.shiftMs() };
-    const picked = pickAt(chart, place);
+    const picked = pickAt(chart, now, place);
     if (!picked) {
       missed.set(true);
     } else if (now.step === 'saved') {
@@ -258,7 +259,7 @@ export function createMatchPoints(source: {
   }
 
   /** Draws one saved line again, white and over the live lines, so it can be followed, and told from its live line. */
-  function trace(chart: Chart<'line'>, { key }: MatchLine): void {
+  function trace(chart: Chart<'line'>, key: string): void {
     const { ctx, chartArea } = chart;
     ctx.save();
     ctx.beginPath();
@@ -274,8 +275,10 @@ export function createMatchPoints(source: {
   }
 
   /** Marks a picked moment: a line down the plot, a dot on the sample, and a flag that says which graph it is on. */
-  function mark(chart: Chart<'line'>, { time, line, value }: Pick, graph: string, row: number, note = ''): void {
+  function mark(chart: Chart<'line'>, { time, key, value }: Pick, graph: 'Saved' | 'Live', note = ''): void {
     const { ctx, chartArea, scales } = chart;
+    const lines = graph === 'Saved' ? savedLines(chart, source.series(), source.shiftMs()) : liveLines(chart);
+    const line = lines.find((candidate) => candidate.key === key);
     const x = scales['x'].getPixelForValue(time);
     if (x < chartArea.left || x > chartArea.right) return;
     ctx.save();
@@ -298,7 +301,7 @@ export function createMatchPoints(source: {
     const width = ctx.measureText(text).width + 16;
     // Right of the line, or left of it where that would run off the plot; on a phone it may fit neither
     const left = Math.max(chartArea.left, x + 6 + width <= chartArea.right ? x + 6 : x - 6 - width);
-    const top = chartArea.top + 4 + row * 28;
+    const top = chartArea.top + (graph === 'Saved' ? 4 : 32);
     ctx.fillStyle = 'rgba(30, 30, 30, 0.92)'; // as the tooltip
     ctx.fillRect(left, top, width, 24);
     ctx.fillStyle = MARK_COLOR;
@@ -321,10 +324,9 @@ export function createMatchPoints(source: {
     },
     beforeDatasetDraw(chart, { index }) {
       const now = matching();
-      const lit =
-        !now ||
-        (now.step === 'live' && [undefined, chart.data.datasets[index].label].includes(sameTopic(liveLines(chart))?.key));
-      if (!lit) chart.ctx.globalAlpha = DIMMED;
+      const { label } = chart.data.datasets[index];
+      if (!now || (now.step === 'live' && linesToPick(chart, now).some(({ key }) => key === label))) return;
+      chart.ctx.globalAlpha = DIMMED;
     },
     afterDatasetDraw({ ctx }) {
       ctx.globalAlpha = 1;
@@ -332,12 +334,12 @@ export function createMatchPoints(source: {
     afterDatasetsDraw(chart) {
       const now = matching();
       if (!now) return;
-      const next = pointer && !chart.isZoomingOrPanning() ? pickAt(chart, pointer) : null;
+      const next = pointer && !chart.isZoomingOrPanning() ? pickAt(chart, now, pointer) : null;
       const saved = now.step === 'saved' ? next : { ...now.saved, time: now.saved.time + source.shiftMs() };
-      if (saved?.line) trace(chart, saved.line);
-      if (saved) mark(chart, saved, 'Saved', 0);
+      if (saved?.key) trace(chart, saved.key);
+      if (saved) mark(chart, saved, 'Saved');
       if (next && now.step === 'live') {
-        mark(chart, next, 'Live', 1, formatShift(Math.round(next.time - now.saved.time)));
+        mark(chart, next, 'Live', formatShift(Math.round(next.time - now.saved.time)));
       }
     }
   };
