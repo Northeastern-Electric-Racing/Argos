@@ -72,6 +72,10 @@ diesel migration generate --config-file diesel.argos.toml <migration_name>
 
 Write its `up.sql` and `down.sql`, then `diesel migration run --config-file diesel.argos.toml --database-url <ARGOS_DATABASE_URL>` applies it and regenerates `src/argos_schema.rs`.
 
+#### Metadata kinds:
+
+Experimental metadata (Argos-only data that isn't car telemetry) shares the argos database's one `metadata` table, each row tagged with its kind and holding its data as JSON. To add a kind, write its type in a file in `src/metadata_kinds/` and list it in `KINDS`: it needs no migration, routes or storage code. `GET /metadata` lists the kinds with an example of each, `PUT /metadata/{kind}/add` saves a list of `{ "timeMs", "data" }`, and `GET /metadata/{kind}` reads them back, newest first (`fromMs`, `toMs`, `limit`, and `page` from the last list's `nextPage`).
+
 #### Tests:
 
 - Unit tests need no database and run in parallel: `cargo test`.

@@ -13,6 +13,7 @@ pub mod argos_database;
 pub mod controllers;
 pub mod error;
 pub mod lap_timing;
+pub mod metadata_kinds;
 pub mod services;
 
 pub mod argos_inserter;

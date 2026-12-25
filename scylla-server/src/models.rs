@@ -1,6 +1,16 @@
+use std::io::Write;
+
 use chrono::{DateTime, Utc};
-use diesel::prelude::*;
+use diesel::{
+    deserialize::{self, FromSql, FromSqlRow},
+    expression::AsExpression,
+    pg::{Pg, PgValue},
+    prelude::*,
+    serialize::{self, IsNull, Output, ToSql},
+    sql_types::Jsonb,
+};
 use serde::Serialize;
+use serde_json::value::RawValue;
 
 use crate::lap_timing::{GeoPoint, TimingLine};
 
@@ -99,4 +109,51 @@ pub struct NewLap {
     pub trackId: i32,
     pub startMs: f64,
     pub endMs: f64,
+}
+
+/// A metadata payload's JSON, kept as text: parsed into a tree, a big one would take several times its size in memory
+#[derive(Debug, AsExpression, FromSqlRow)]
+#[diesel(sql_type = Jsonb)]
+pub struct Payload(pub Box<RawValue>);
+
+/// The version byte Postgres puts before JSONB's text when it sends and receives it
+const JSONB_VERSION: u8 = 1;
+
+impl FromSql<Jsonb, Pg> for Payload {
+    fn from_sql(value: PgValue<'_>) -> deserialize::Result<Self> {
+        let [JSONB_VERSION, json @ ..] = value.as_bytes() else {
+            return Err("Unknown JSONB version".into());
+        };
+        Ok(Payload(serde_json::from_slice(json)?))
+    }
+}
+
+impl ToSql<Jsonb, Pg> for Payload {
+    fn to_sql<'b>(&'b self, out: &mut Output<'b, '_, Pg>) -> serialize::Result {
+        out.write_all(&[JSONB_VERSION])?;
+        out.write_all(self.0.get().as_bytes())?;
+        Ok(IsNull::No)
+    }
+}
+
+/// A saved row of one kind of metadata
+#[derive(Queryable, Selectable, Debug)]
+#[diesel(table_name = crate::argos_schema::metadata)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct Metadata {
+    pub id: i64,
+    pub time: DateTime<Utc>,
+    pub version: i16,
+    pub payload: Payload,
+}
+
+/// A row to save, made by its kind (`Kind::new_row`), which checks the payload
+#[derive(Insertable, Debug)]
+#[diesel(table_name = crate::argos_schema::metadata)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct NewMetadata {
+    pub(crate) time: DateTime<Utc>,
+    pub(crate) version: i16,
+    pub(crate) kind: &'static str,
+    pub(crate) payload: Payload,
 }
