@@ -1,0 +1,29 @@
+<!-- Always there, so screen readers hear the text arrive -->
+<p role="status" class="m-0 text-sm text-fg">
+  @if (showsDefault()) {
+    Every option is switched off, so you still get the default, {{ defaultLabel() }}.
+  }
+</p>
+@if (hidden().length > 0) {
+  <div class="mt-2 flex flex-wrap items-center gap-2">
+    <span class="text-sm text-fg-label">{{ showsDefault() ? 'Switch any back on:' : 'Switched off:' }}</span>
+    @for (option of hidden(); track option.id) {
+      <button
+        uiButton
+        type="button"
+        variant="neutral"
+        size="sm"
+        [id]="buttonId(option.id)"
+        [attr.aria-label]="'Switch on ' + option.label"
+        (click)="switchOn(option.id)"
+      >
+        <ui-icon name="add" size="xs" />{{ option.label }}
+      </button>
+    }
+  </div>
+}
+@if (!features.kept() && (showsDefault() || hidden().length > 0)) {
+  <p class="m-0 mt-2 text-sm text-fg-muted">
+    This browser isn't keeping your choices, so they last until you reload the page.
+  </p>
+}
