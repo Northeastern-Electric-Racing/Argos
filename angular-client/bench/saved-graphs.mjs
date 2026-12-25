@@ -81,7 +81,7 @@ async function openPage(graphs, format, until = 'ready') {
   const ready = page.waitForFunction((state) => document.body.dataset[state] === '1', until, { timeout: 600_000 });
   const error = await Promise.race([failed, ready.then(() => null)]);
   if (!error) return page;
-  // Chromium now and then can't read a big file that IndexedDB has only just written; a later try can
+  // Chromium sometimes fails to read a 28 MB JSON file back from IndexedDB (ten in a row, mostly); a later try works
   console.error(`page error, trying again: ${error.message}`);
   ready.catch(() => {});
   await page.close();

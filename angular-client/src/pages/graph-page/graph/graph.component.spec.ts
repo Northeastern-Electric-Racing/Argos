@@ -959,17 +959,30 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
       it('draws every sample in view once they fit, with a dot on each when there is room', async () => {
         const { layer } = layerOf(() => [saved('V 0', everySecondUntil(100_000))]);
+        const dotRadius = () => savedChart().getDatasetMeta(0).data[0].options['radius'];
         const drawn = vi.fn();
         await renderLayers([layer]);
         fixture.componentInstance.savedChartDrawn.subscribe(drawn);
 
         expect(drawnPoints().length).toBe(101);
-        expect(savedChart().data.datasets[0]).toMatchObject({ pointRadius: 0 });
+        expect(dotRadius()).toBe(0);
 
         fixture.componentInstance.zoomBy(1.5);
 
         expect(drawn.mock.lastCall![0]).toMatchObject({ drawn: 51, saved: 51 });
-        expect(savedChart().data.datasets[0]).toMatchObject({ pointRadius: 2 });
+        expect(dotRadius()).toBe(2);
+      });
+
+      it('keeps the dots in the color of a line that changes color', async () => {
+        const inColor = (color: string) => layerOf(() => [{ ...SAVED[0], color }]).layer;
+        const dotColor = () => savedChart().getDatasetMeta(0).data[0].options['backgroundColor'];
+        await renderLayers([inColor('#ff0000')]);
+        expect(dotColor()).toBe('#ff0000d9');
+
+        fixture.componentRef.setInput('savedLayers', [inColor('#00ff00')]);
+        await settle();
+
+        expect(dotColor()).toBe('#00ff00d9');
       });
 
       it('says how many of the samples saved in the view it drew, when a thinned copy stands in for them', async () => {

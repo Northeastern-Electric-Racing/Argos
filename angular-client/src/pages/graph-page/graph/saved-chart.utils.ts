@@ -337,22 +337,22 @@ export function createSavedChart(source: {
     const closed = new Set(datasets.keys());
     target.data.datasets = lines.map(({ series, axisId, color }) => {
       targetScales[axisId] ??= hiddenScale('y', scales[axisId].min, scales[axisId].max);
-      const id = idOf(series);
-      closed.delete(id);
-      let dataset = datasets.get(id);
-      if (!dataset) {
-        dataset = { label: id, data: [] };
-        datasets.set(id, dataset);
-      }
       const { points, drawn, saved: inView, dots } = lineFor(series, view, columns);
       coverage.drawn += drawn;
       coverage.saved += inView;
+      // Chart.js 4.5.1 keeps a dataset's first point options through every update('none'), so a line needs a new dataset
+      // to gain or lose its dots, or change their color
+      const id = dots ? `${idOf(series)} dots ${color}` : idOf(series);
+      closed.delete(id);
+      let dataset = datasets.get(id);
+      if (!dataset) {
+        const pointRadius = dots ? DOT_RADIUS : 0;
+        dataset = { label: idOf(series), data: [], pointRadius, pointBackgroundColor: color, pointBorderWidth: 0 };
+        datasets.set(id, dataset);
+      }
       dataset.data = points;
       dataset.yAxisID = axisId;
       dataset.borderColor = color;
-      dataset.pointRadius = dots ? DOT_RADIUS : 0;
-      dataset.pointBackgroundColor = dataset.borderColor;
-      dataset.pointBorderWidth = 0;
       return dataset;
     });
     for (const id of closed) datasets.delete(id);
