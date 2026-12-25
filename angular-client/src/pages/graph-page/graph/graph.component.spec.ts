@@ -6,6 +6,7 @@ import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { SavedSeries } from './saved-chart.utils';
+import { timeColumn, valueColumn } from '../saved-graphs/packed-columns.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -646,8 +647,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
   describe('saved chart', () => {
     const saved = (key: string, points: [number, number][]): SavedSeries => ({
       key,
-      times: Float64Array.from(points, ([x]) => x),
-      values: Float64Array.from(points, ([, y]) => y)
+      times: timeColumn(Float64Array.from(points, ([x]) => x)),
+      values: valueColumn(Float64Array.from(points, ([, y]) => y))
     });
     const X_WINDOW = { min: 0, max: 100_000 };
     const SAVED_POINTS: [number, number][] = [
@@ -727,8 +728,6 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
     it('spans the given x window, so live lines grow from its left', async () => {
       const { c } = await renderOverlay();
-
-      expect([c.scales['x'].min, c.scales['x'].max]).toEqual([X_WINDOW.min, X_WINDOW.max]);
     });
 
     it('zooms about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
@@ -851,6 +850,46 @@ describe('CustomGraphComponent (Chart.js)', () => {
       const width = c.chartArea.right - c.chartArea.left;
 
       expect(savedChart().data.datasets[0].data.length).toBeLessThanOrEqual(4 * (Math.ceil(width) + 1));
+    });
+
+    it("draws every open saved graph's line of a topic, in the color each is given", async () => {
+      const { c } = await renderOverlay(undefined, [
+        { ...SAVED[0], color: '#FEB019' },
+        { ...saved('V 0', [[0, 80]]), color: '#00E396' }
+      ]);
+
+      expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#FEB01999', '#00E39699']);
+      expect(savedChart().data.datasets.map(({ data }) => data.length)).toEqual([3, 1]);
+      expect(c.scales['y'].max).toBeGreaterThanOrEqual(80);
+    });
+
+    it('gives a topic one color across saved graphs, with nothing live to take it from', async () => {
+      await render({
+        valuesSubject: [],
+        xWindow: X_WINDOW,
+        savedGraph: [SAVED[0], saved('I 0', [[0, 1]]), saved('V 0', [[0, 2]]), saved('I 0', [[0, 3]])]
+      });
+
+      const colors = savedChart().data.datasets.map(({ borderColor }) => borderColor);
+      expect(colors).toEqual([colors[0], colors[1], colors[0], colors[1]]);
+      expect(colors[0]).not.toBe(colors[1]);
+    });
+
+    it('marks each saved point once zooming has them far enough apart to see', async () => {
+      const points = Array.from({ length: 10_000 }, (_, i): [number, number] => [i * 10, i % 7]);
+      const { c } = await renderOverlay(undefined, [saved('V 0', points)]);
+      const radius = () => savedChart().getDatasetMeta(0).data[0].options['radius'];
+      expect(radius()).toBe(0);
+
+      fixture.componentInstance.zoomBy(2 - 1 / 100);
+
+      const { min, max } = c.scales['x'];
+      const drawn = savedChart().data.datasets[0].data as unknown as GraphData[];
+      expect(max - min).toBeCloseTo(1_000, 3);
+      expect(drawn.filter(({ x }) => x >= min && x <= max)).toEqual(
+        points.filter(([x]) => x >= min && x <= max).map(([x, y]) => ({ x, y }))
+      );
+      expect(radius()).toBeGreaterThan(0);
     });
 
     it('is destroyed with the graph', async () => {

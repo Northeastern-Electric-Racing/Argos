@@ -1,3 +1,4 @@
+import { timeAt, valueAt } from 'src/pages/graph-page/saved-graphs/packed-columns.utils';
 import {
   benchValue,
   buildSavedGraph,
@@ -26,7 +27,7 @@ describe('buildSavedGraph', () => {
   });
 
   it('covers 20 minutes at 100 Hz from the moment live plotting starts', () => {
-    const [{ times }] = saved;
+    const times = saved[0].times.raw;
     expect(times.length).toBe(120_000);
     expect(times[0]).toBe(start);
     expect(times[1] - times[0]).toBe(10);
@@ -35,7 +36,7 @@ describe('buildSavedGraph', () => {
 
   it('is shifted 1 s from the live lines, so the two differ', () => {
     const { times, values } = saved.at(4)!;
-    expect(values[500]).toBeCloseTo(benchValue(4, times[500] + 1_000), 12);
+    expect(valueAt(values, 500)).toBeCloseTo(benchValue(4, timeAt(times, 500) + 1_000), 12);
   });
 });
 

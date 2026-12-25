@@ -1,73 +1,87 @@
 import { Chart, type ChartConfiguration, type ChartDataset, type ChartOptions, type Plugin } from 'chart.js';
 import { GraphData } from 'src/utils/types.utils';
+import { TimeColumn, timeAt, ValueColumn, valueAt } from 'src/pages/graph-page/saved-graphs/packed-columns.utils';
 import { SERIES_COLORS } from './graph-chart.utils';
 
 /**
- * A saved graph's series: sample times (epoch ms, sorted) and their values, keyed like the live series it overlays
- * ("<topic> <index>"). Two flat buffers hold a 20-minute 100 Hz Run's 120k samples, rather than 120k objects.
+ * A saved graph's series: its points' times and values, keyed like the live series it overlays ("<topic> <index>").
+ * Packed columns hold a 20-minute 100 Hz Run's 120k points in 6 to 9 bytes each, rather than as 120k objects.
  */
-export type SavedSeries = { key: string; times: Float64Array; values: Float64Array };
+export type SavedSeries = {
+  key: string;
+  times: TimeColumn;
+  values: ValueColumn;
+  /** Drawn in this color, to tell several saved graphs apart, rather than its topic's. */
+  color?: string;
+};
 
 type Extent = { min: number; max: number };
 
 /** The first index whose time is at least `t` (or, with `after`, past it). */
-function bound(times: Float64Array, t: number, after = false): number {
+function bound({ base, raw }: TimeColumn, t: number, after = false): number {
+  const offset = t - base;
   let lo = 0;
-  let hi = times.length;
+  let hi = raw.length;
   while (lo < hi) {
     const mid = (lo + hi) >> 1;
-    if (times[mid] < t || (after && times[mid] === t)) lo = mid + 1;
+    if (raw[mid] < offset || (after && raw[mid] === offset)) lo = mid + 1;
     else hi = mid;
   }
   return lo;
 }
 
 /** The samples in [min, max], plus the one either side, so a line runs on to the plot's edges. */
-export function visibleSlice(times: Float64Array, min: number, max: number): { start: number; end: number } {
-  return { start: Math.max(0, bound(times, min) - 1), end: Math.min(times.length, bound(times, max, true) + 1) };
+export function visibleSlice(times: TimeColumn, min: number, max: number): { start: number; end: number } {
+  return { start: Math.max(0, bound(times, min) - 1), end: Math.min(times.raw.length, bound(times, max, true) + 1) };
 }
 
 /** The value range of the samples in [min, max], which a y-axis fits as Chart.js fits one to live data. */
-export function seriesExtent(times: Float64Array, values: Float64Array, min: number, max: number): Extent | undefined {
+export function seriesExtent(times: TimeColumn, values: ValueColumn, min: number, max: number): Extent | undefined {
+  const start = bound(times, min);
   const end = bound(times, max, true);
-  let lo = Infinity;
-  let hi = -Infinity;
-  for (let i = bound(times, min); i < end; i++) {
-    lo = Math.min(lo, values[i]);
-    hi = Math.max(hi, values[i]);
+  if (start >= end) return undefined;
+  const { raw } = values;
+  let lo = start;
+  let hi = start;
+  for (let i = start + 1; i < end; i++) {
+    if (raw[i] < raw[lo]) lo = i;
+    if (raw[i] > raw[hi]) hi = i;
   }
-  return lo <= hi ? { min: lo, max: hi } : undefined;
+  return { min: valueAt(values, lo), max: valueAt(values, hi) };
 }
 
 /**
- * The samples worth drawing from times[start..end), as Chart.js points at their own times: in each pixel column of a
+ * The samples worth drawing from start up to end, as Chart.js points at their own times: in each pixel column of a
  * plot `width` px wide showing [min, max], the first, lowest, highest and last samples, in time order (M4). Their
  * line rasterizes like the full-resolution one, so the saved chart gets a few thousand points a series, not 120k.
+ * Only those are read out of their packed columns; the rest are compared as they are stored.
  */
 export function thinToColumns(
-  times: Float64Array,
-  values: Float64Array,
+  times: TimeColumn,
+  values: ValueColumn,
   start: number,
   end: number,
   { min, max, width }: { min: number; max: number; width: number }
 ): GraphData[] {
   const out: GraphData[] = [];
-  const scale = width / (max - min);
-  const columnOf = (i: number) => Math.floor((times[i] - min) * scale);
+  const offsets = times.raw;
+  const { raw } = values;
+  const from = min - times.base;
+  const columnWidth = (max - min) / width;
   let emitted = -1;
   const emit = (i: number) => {
     if (i <= emitted) return;
-    out.push({ x: times[i], y: values[i] });
+    out.push({ x: timeAt(times, i), y: valueAt(values, i) });
     emitted = i;
   };
   for (let i = start; i < end; ) {
-    const column = columnOf(i);
+    const nextColumn = from + (Math.floor((offsets[i] - from) / columnWidth) + 1) * columnWidth;
     let lo = i;
     let hi = i;
     let j = i + 1;
-    for (; j < end && columnOf(j) === column; j++) {
-      if (values[j] < values[lo]) lo = j;
-      if (values[j] > values[hi]) hi = j;
+    for (; j < end && offsets[j] < nextColumn; j++) {
+      if (raw[j] < raw[lo]) lo = j;
+      if (raw[j] > raw[hi]) hi = j;
     }
     emit(i);
     emit(Math.min(lo, hi));
@@ -132,14 +146,16 @@ export function measurePlacement(live: Box, saved: Box): Mismatch[] {
   return (['left', 'top', 'width', 'height'] as const).flatMap((side) => compare(`canvas.${side}`, live[side], saved[side]));
 }
 
-/** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
+/** A saved series as drawn: on the y-axis of the live series with its key, and in its color unless given another. */
 type SavedLine = { series: SavedSeries; axisId: string; color: string };
 
 function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine[] {
   const live = new Map(chart.data.datasets.map((dataset) => [dataset.label, dataset]));
-  return saved.map((series, i) => {
+  const keys = [...new Set(saved.map(({ key }) => key))];
+  return saved.map((series) => {
     const dataset = live.get(series.key);
-    const color = (dataset?.borderColor as string | undefined) ?? SERIES_COLORS[i % SERIES_COLORS.length];
+    const topicColor = SERIES_COLORS[keys.indexOf(series.key) % SERIES_COLORS.length];
+    const color = series.color ?? (dataset?.borderColor as string | undefined) ?? topicColor;
     return { series, axisId: dataset?.yAxisID ?? 'y', color };
   });
 }
@@ -158,6 +174,9 @@ function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
  * 1 px (a hairline, which Skia rasterizes far faster than wider lines without a GPU) at 60% opacity.
  */
 const SAVED_LINE = { width: 1, alpha: '99' };
+
+/** Saved points this far apart (px), or more, are each marked with a dot, `radius` px, so the points themselves show. */
+const SAVED_POINT = { spacing: 5, radius: 2 };
 
 /** A scale that only maps values to pixels: no ticks, grid or room in the layout, and exactly [min, max]. */
 const hiddenScale = (axis: 'x' | 'y', min: number, max: number) => ({
@@ -225,9 +244,9 @@ export function createSavedChart(source: {
   let gaveUp = false;
   let drawnView: unknown[] | undefined;
   let extentBounds: Extent | undefined;
-  const extents = new Map<string, Extent | undefined>();
+  const extents = new Map<SavedSeries, Extent | undefined>();
   /** Reused across redraws, so Chart.js keeps each line's state and elements rather than rebuilding them. */
-  const datasets = new Map<string, ChartDataset<'line', GraphData[]>>();
+  const datasets = new Map<SavedSeries, ChartDataset<'line', GraphData[]>>();
   /** Bumped by each draw of the saved chart, to tell whether a resize drew it. */
   let draws = 0;
   const countDraws: Plugin<'line'> = {
@@ -269,15 +288,18 @@ export function createSavedChart(source: {
     const view = { min: x.min, max: x.max, width: area.right - area.left };
     target.data.datasets = lines.map(({ series, axisId, color }) => {
       targetScales[axisId] ??= hiddenScale('y', scales[axisId].min, scales[axisId].max);
-      let dataset = datasets.get(series.key);
+      let dataset = datasets.get(series);
       if (!dataset) {
         dataset = { label: series.key, data: [] };
-        datasets.set(series.key, dataset);
+        datasets.set(series, dataset);
       }
       const { start, end } = visibleSlice(series.times, x.min, x.max);
       dataset.data = thinToColumns(series.times, series.values, start, end, view);
+      dataset.pointRadius = (end - start) * SAVED_POINT.spacing <= view.width ? SAVED_POINT.radius : 0;
       dataset.yAxisID = axisId;
       dataset.borderColor = color + SAVED_LINE.alpha;
+      dataset.pointBackgroundColor = color;
+      dataset.pointBorderWidth = 0;
       return dataset;
     });
     options.scales = targetScales as NonNullable<typeof options.scales>;
@@ -290,7 +312,8 @@ export function createSavedChart(source: {
     // A resize updates and draws the chart itself, reading the device pixel ratio from the window as the live chart
     // does; it skips both when the canvas' pixels stay the same size
     if (resized) target.resize(chart.width, chart.height);
-    if (draws === before) target.update('none');
+    // Not update('none'), which keeps the dots' first radius (Chart.js 4.5.1); animation is off for the whole chart
+    if (draws === before) target.update();
     return chartStart;
   }
 
@@ -348,10 +371,10 @@ export function createSavedChart(source: {
     let max = -Infinity;
     for (const { series, axisId: id } of linesOf(chart, source.series())) {
       if (id !== axisId) continue;
-      if (!extents.has(series.key)) {
-        extents.set(series.key, seriesExtent(series.times, series.values, bounds.min, bounds.max));
+      if (!extents.has(series)) {
+        extents.set(series, seriesExtent(series.times, series.values, bounds.min, bounds.max));
       }
-      const extent = extents.get(series.key);
+      const extent = extents.get(series);
       min = Math.min(min, extent?.min ?? Infinity);
       max = Math.max(max, extent?.max ?? -Infinity);
     }
@@ -390,6 +413,8 @@ export function createSavedChart(source: {
     invalidate(): void {
       drawnView = undefined;
       extentBounds = undefined;
+      const open = new Set(source.series());
+      for (const series of datasets.keys()) if (!open.has(series)) datasets.delete(series);
     },
     /**
      * Suggested bounds for a y scale that take in the saved lines on it, as data does: user limits still win, and
