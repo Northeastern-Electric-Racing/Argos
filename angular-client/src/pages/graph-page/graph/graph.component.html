@@ -4,6 +4,8 @@
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
     title="Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset"
   >
+    <!-- The page's own controls for the graph -->
+    <ng-content />
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
@@ -19,12 +21,17 @@
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">
     @if (savedGraph().length) {
-      <!-- The saved graph, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
-           savedChart plugin sizes, lines up and redraws -->
-      <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
+      <!-- The saved graph, under the live chart's transparent canvas: a box over the plot, clipping the tiles the live
+           chart's savedChart plugin draws, lines up and slides -->
+      <div
+        #savedLayer
+        data-layer="saved"
+        class="pointer-events-none absolute top-0 left-0 overflow-hidden"
+        aria-hidden="true"
+      ></div>
     }
     <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
-         saved chart. -->
+         saved graph. -->
     <canvas
       baseChart
       type="line"

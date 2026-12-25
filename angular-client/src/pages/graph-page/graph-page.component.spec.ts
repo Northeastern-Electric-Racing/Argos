@@ -11,6 +11,7 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
+import CustomGraphComponent from './graph/graph.component';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
@@ -259,6 +260,87 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       expect(shown()).toEqual(['desktop']);
       expect(selected()).toEqual([both]);
       expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeA, dataTypeB]);
+    });
+  });
+
+  describe('comparing a past Run with live data', () => {
+    const run: Run = { id: 12, driverName: '', locationName: '', notes: '', time: new Date(5_000) };
+    const button = (label: string) =>
+      [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent.trim() === label);
+    const graph = () =>
+      fixture.debugElement.query(By.directive(CustomGraphComponent)).componentInstance as CustomGraphComponent;
+    const settle = async () => {
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      // The graph syncs its chart, and says whether it has data, in the next frame
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+      fixture.detectChanges();
+    };
+    const points = [
+      { x: 5_000, y: 1.25 },
+      { x: 5_100, y: 2 }
+    ];
+
+    async function showRun() {
+      topicService.setSelectedDataTypes([dataTypeA]);
+      await mountLoaded();
+      fixture.componentInstance.onRunSelected(run);
+      await settle();
+    }
+
+    async function compareLive() {
+      await showRun();
+      fixture.componentInstance.selectedDataTypeValuesSubject[0].updates.next([points]);
+      await settle();
+      button('Compare Live')!.click();
+      await settle();
+    }
+
+    it('is offered on a historical graph once it has data, and not in real time', async () => {
+      await mountLoaded();
+      expect(button('Compare Live')).toBeUndefined();
+
+      await showRun();
+      expect(button('Compare Live')!.disabled).toBe(true);
+
+      fixture.componentInstance.selectedDataTypeValuesSubject[0].updates.next([points]);
+      await settle();
+      expect(button('Compare Live')!.disabled).toBe(false);
+    });
+
+    it("switches to real time with the Run's lines kept under it, as they were, from now on", async () => {
+      await compareLive();
+
+      expect(fixture.componentInstance.realTime).toBe(true);
+      expect(graph().realTime()).toBe(true);
+      expect(graph().savedGraph()).toEqual([
+        { key: `${dataTypeA.name} 0`, times: Float64Array.from([5_000, 5_100]), values: Float64Array.from([1.25, 2]) }
+      ]);
+      expect(graph().savedGraphFromLive()).toBe(true);
+      expect((fixture.nativeElement as HTMLElement).textContent).toContain('Thin lines: Run #12');
+    });
+
+    it('keeps the saved graph through a new time range, until it is removed', async () => {
+      await compareLive();
+      fixture.componentInstance.rangeValue = 10;
+      fixture.componentInstance.onGraphConfigChange();
+      await settle();
+      expect(graph().savedGraph().length).toBe(1);
+
+      button('Remove Saved')!.click();
+      await settle();
+      expect(graph().savedGraph()).toEqual([]);
+      expect(button('Remove Saved')).toBeUndefined();
+    });
+
+    it('drops the saved graph when another Run is opened', async () => {
+      await compareLive();
+
+      fixture.componentInstance.onRunSelected(run);
+      await settle();
+
+      expect(graph().savedGraph()).toEqual([]);
     });
   });
 });

@@ -2,6 +2,7 @@ import {
   AlignedChart,
   measureAlignment,
   measurePlacement,
+  PlacedTile,
   sameView,
   seriesExtent,
   thinToColumns,
@@ -114,46 +115,66 @@ describe('measureAlignment', () => {
     max,
     getPixelForValue: (value: number) => from + ((value - min) / (max - min)) * (to - from)
   });
-  const chart = ({ left = 40, yMin = -10 } = {}): AlignedChart => ({
-    chartArea: { left, top: 10, right: 500, bottom: 250 },
-    scales: { x: scale(0, 1000, left, 500), y: scale(yMin, 10, 250, 10) }
+  /** 1000 ms over 460 px from 40 px, so 2.17 ms a pixel, and -10..10 up a plot 240 px high. */
+  const live: AlignedChart = {
+    chartArea: { left: 40, top: 10, right: 500, bottom: 250 },
+    scales: { x: scale(0, 1000, 40, 500), y: scale(-10, 10, 250, 10) }
+  };
+  /** The tile of the times 500..600: 46 px wide, and in line at 270 px. */
+  const tile = ({ x = 270, left = 0, fit = {}, scales = {} } = {}): PlacedTile => ({
+    chart: {
+      chartArea: { left, top: 10, right: 46, bottom: 250 },
+      scales: { x: scale(500, 600, 0, 46), y: scale(-10, 10, 250, 10), ...scales }
+    },
+    area: { left: 0, top: 10, right: 46, bottom: 250 },
+    times: { min: 500, max: 600 },
+    x,
+    fit: { scaleX: 1, scaleY: 1, y: 0, exact: true, ...fit }
   });
-  const measures = (live: AlignedChart, saved: AlignedChart) => measureAlignment(live, saved).map(({ measure }) => measure);
+  const measures = (placed: PlacedTile, dpr = 2) => measureAlignment(live, placed, dpr).map(({ measure }) => measure);
 
-  it('finds nothing when both charts put the plot area and every axis end on the same pixels', () => {
-    expect(measureAlignment(chart(), chart())).toEqual([]);
+  it('finds nothing when a tile puts its times and the axis ends on the same pixels as the live chart', () => {
+    expect(measureAlignment(live, tile(), 2)).toEqual([]);
   });
 
-  it('allows up to half a pixel', () => {
-    expect(measureAlignment(chart(), chart({ left: 40.5 }))).toEqual([]);
+  it('allows half a pixel, besides the half device pixel a sliding tile is rounded by', () => {
+    expect(measures(tile({ x: 270.74 }), 2)).toEqual([]);
+    expect(measures(tile({ x: 270.76 }), 2)).toEqual(['x.getPixelForValue(min)', 'x.getPixelForValue(max)']);
+    expect(measures(tile({ x: 270.76 }), 1)).toEqual([]);
   });
 
-  it('reports a plot area off by more than half a pixel, with both values', () => {
-    expect(measureAlignment(chart(), chart({ left: 41 }))).toEqual([
-      { measure: 'chartArea.left', live: 40, saved: 41 },
-      { measure: 'x.getPixelForValue(min)', live: 40, saved: 41 }
-    ]);
+  it('reports a plot area other than the one the tile was drawn for, with both values', () => {
+    expect(measureAlignment(live, tile({ left: 3 }), 2)).toEqual([{ measure: 'tile.chartArea.left', live: 0, saved: 3 }]);
   });
 
   it("reports an axis with another range, by where each chart draws the live axis's ends", () => {
-    // From -20 rather than -10: the saved chart draws -10 at 170 px, above the plot's bottom at 250 px
-    expect(measureAlignment(chart(), chart({ yMin: -20 }))).toEqual([
+    // From -20 rather than -10: the tile draws -10 at 170 px, above the plot's bottom at 250 px
+    expect(measureAlignment(live, tile({ scales: { y: scale(-20, 10, 250, 10) } }), 2)).toEqual([
       { measure: 'y.getPixelForValue(min)', live: 250, saved: expect.closeTo(170, 9) }
     ]);
   });
 
-  it('reports a scale that gives NaN pixels, as a broken one would', () => {
-    const saved = chart();
-    saved.scales['y'] = { min: -10, max: 10, getPixelForValue: () => NaN };
+  it('takes a stretch into account', () => {
+    // Drawn for -10..20, whose 360 px at the live scale are 1.5 times the 240 px of its plot
+    const scales = { y: scale(-10, 20, 250, 10) };
+    expect(measures(tile({ scales, fit: { scaleY: 1.5, y: -125, exact: false } }))).toEqual([]);
+    expect(measures(tile({ scales }))).toEqual(['y.getPixelForValue(max)']);
+  });
 
-    expect(measures(chart(), saved)).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
+  it('takes a saved graph drawn later than its own times into account', () => {
+    const early = { ...tile({ scales: { x: scale(-1500, -1400, 0, 46) } }), times: { min: -1500, max: -1400 } };
+    expect(measureAlignment(live, early, 2, 2_000)).toEqual([]);
+    expect(measureAlignment(live, early, 2, 2_100).length).toBe(2);
+  });
+
+  it('reports a scale that gives NaN pixels, as a broken one would', () => {
+    const broken = { min: -10, max: 10, getPixelForValue: () => NaN };
+
+    expect(measures(tile({ scales: { y: broken } }))).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
   });
 
   it('reports a saved axis the live chart lacks', () => {
-    const saved = chart();
-    saved.scales['y1'] = scale(0, 1, 250, 10);
-
-    expect(measures(chart(), saved)).toEqual(['scale y1 (missing from the live chart)']);
+    expect(measures(tile({ scales: { y1: scale(0, 1, 250, 10) } }))).toEqual(['scale y1 (missing from the live chart)']);
   });
 });
 
