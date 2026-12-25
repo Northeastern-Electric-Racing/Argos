@@ -406,8 +406,9 @@ export const cursorPlugin: Plugin<'line'> = {
   id: 'cursor',
   // Runs before the tooltip handles the event, so its title reads this event's position
   beforeEvent(chart, { event, replay, inChartArea }) {
-    // Each update replays the last pointer move, which would bring back a cursor a zoom hid
-    if (replay && !cursors.get(chart)) return;
+    // Each update replays the last pointer move. It is not a new position, which would draw the chart once more, and
+    // must not bring back a cursor a zoom hid.
+    if (replay && (inChartArea || !cursors.get(chart))) return;
     const { type, x, y } = event;
     cursors.set(chart, type !== 'mouseout' && inChartArea && x !== null && y !== null ? { x, y } : null);
   },

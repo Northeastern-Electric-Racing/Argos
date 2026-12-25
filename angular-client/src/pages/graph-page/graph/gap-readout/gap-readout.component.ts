@@ -1,25 +1,28 @@
 import { ChangeDetectionStrategy, Component, computed, ElementRef, inject, input } from '@angular/core';
-import { formatRowTime, formatTooltipDate, formatTooltipTime, seriesTitle, TOOLTIP_OFFSET } from '../graph-chart.utils';
-import { type GapReading, type GapRow, nearestRows, placeReadout } from '../saved-gap.utils';
+import { formatTooltipTime, seriesTitle, TOOLTIP_OFFSET } from '../graph-chart.utils';
+import { type GapReading, type GapRow, MAX_DECIMALS, nearestRows, placeReadout } from '../saved-gap.utils';
 
-/** The readout's widest, its max-w-md (px): a graph with room for that either side of any pointer has it beside it. */
-const MAX_WIDTH = 448;
+/** The readout's widest, its max-w-lg (px): a graph with room for that either side of any pointer has it beside it. */
+const MAX_WIDTH = 512;
 /** A row's height, and everything else's at its tallest (px), for how many rows fit. */
 const ROW_HEIGHT = 22;
-const CHROME_HEIGHT = 128;
-/** The most rows on a graph too narrow for the readout beside the pointer, where it covers the lines (phones). */
-const NARROW_ROWS = 5;
+const CHROME_HEIGHT = 124;
+/** On a graph under this wide (px), as on phones, the readout spans it and covers the lines, so it has few rows. */
+const PHONE_WIDTH = 640;
+const PHONE_ROWS = 5;
 
 const NONE = '—';
 
-/** A number with exactly `decimals` decimals; `signed`, with a + too. */
-function formatNumber(value: number, decimals: number, signed = false): string {
-  return value.toLocaleString('en-US', {
-    minimumFractionDigits: decimals,
-    maximumFractionDigits: decimals,
-    signDisplay: signed ? 'exceptZero' : 'auto'
-  });
-}
+/** Number formats with 0, 1, 2... decimals. Made once: 30 numbers a frame are formatted, and making one is slow. */
+const numberFormats = (signDisplay: 'auto' | 'exceptZero') =>
+  Array.from(
+    { length: MAX_DECIMALS + 1 },
+    (_, decimals) =>
+      new Intl.NumberFormat('en-US', { minimumFractionDigits: decimals, maximumFractionDigits: decimals, signDisplay })
+  );
+const PLAIN = numberFormats('auto');
+const SIGNED = numberFormats('exceptZero');
+const SAMPLE = new Intl.NumberFormat('en-US', { maximumFractionDigits: MAX_DECIMALS });
 
 /** A row's values as shown: a dash where there is no data. */
 function formatValues({ live, saved, gap, decimals, liveHidden, unsure }: GapRow): {
@@ -28,9 +31,9 @@ function formatValues({ live, saved, gap, decimals, liveHidden, unsure }: GapRow
   gap: string;
 } {
   return {
-    live: live === null ? (liveHidden ? 'hidden' : NONE) : formatNumber(live, decimals),
-    saved: saved === null ? NONE : formatNumber(saved, decimals),
-    gap: gap === null ? NONE : (unsure ? '≈ ' : '') + formatNumber(gap, decimals, true)
+    live: live === null ? (liveHidden ? 'hidden' : NONE) : PLAIN[decimals].format(live),
+    saved: saved === null ? NONE : PLAIN[decimals].format(saved),
+    gap: gap === null ? NONE : (unsure ? '≈ ' : '') + SIGNED[decimals].format(gap)
   };
 }
 
@@ -43,13 +46,11 @@ function sourceOf({ reading, live, liveHidden, inSaved, time, unsure }: GapRow):
   const samples =
     before === after
       ? 'Saved has a sample at this exact time.'
-      : `Saved is read between ${formatSample(before.y)} (${formatInterval(time - before.x)} before) and ` +
-        `${formatSample(after.y)} (${formatInterval(after.x - time)} after).`;
+      : `Saved is read between ${SAMPLE.format(before.y)} (${formatInterval(time - before.x)} before) and ` +
+        `${SAMPLE.format(after.y)} (${formatInterval(after.x - time)} after).`;
   if (unsure) return `${samples} Live is between them too, so the gap could be either way.`;
   return live === null && !liveHidden ? `No live data at this time. ${samples}` : samples;
 }
-
-const formatSample = (value: number) => value.toLocaleString('en-US', { maximumFractionDigits: 4 });
 
 /** The topic nearest the pointer in words, for screen readers. */
 export function describeGap({ rows, cursor }: GapReading): string {
@@ -67,7 +68,7 @@ export function describeGap({ rows, cursor }: GapReading): string {
   templateUrl: './gap-readout.component.html',
   host: {
     class:
-      'pointer-events-none absolute top-0 left-0 block max-w-md rounded-xs border border-solid border-border-strong bg-surface-1/92 px-2.5 py-2 font-sans text-sm text-fg tabular-nums max-md:max-w-full max-md:px-2 max-md:text-xs'
+      'pointer-events-none absolute top-0 left-0 block w-max max-w-lg rounded-xs border border-solid border-border-strong bg-surface-1/92 px-2.5 py-2 font-sans text-sm text-fg tabular-nums max-md:max-w-full max-md:px-2 max-md:text-xs'
   },
   changeDetection: ChangeDetectionStrategy.OnPush
 })
@@ -77,12 +78,14 @@ export class GapReadoutComponent {
 
   private nearest = computed(() => {
     const { cursor, rows, box } = this.reading();
+    // Beside the pointer it can use the graph's whole height; above or below it, only that side's
     const beside = box.width >= 2 * (MAX_WIDTH + TOOLTIP_OFFSET);
-    const limit = beside ? Math.max(1, Math.floor((box.height - CHROME_HEIGHT) / ROW_HEIGHT)) : NARROW_ROWS;
-    return nearestRows(rows, cursor.y, limit);
+    const room = beside ? box.height : Math.max(cursor.y, box.height - cursor.y) - TOOLTIP_OFFSET;
+    const fit = Math.max(1, Math.floor((room - CHROME_HEIGHT) / ROW_HEIGHT));
+    return nearestRows(rows, cursor.y, box.width < PHONE_WIDTH ? Math.min(fit, PHONE_ROWS) : fit);
   });
-  protected date = computed(() => formatTooltipDate(this.nearest().focus.time));
-  protected dateTime = computed(() => formatTooltipTime(this.nearest().focus.time, this.reading().spanMs));
+  /** When the row nearest the pointer is from: topics sample on their own clocks, so each has a moment of its own. */
+  protected time = computed(() => formatTooltipTime(this.nearest().focus.time, this.reading().spanMs));
   protected source = computed(() => sourceOf(this.nearest().focus));
   protected hiddenCount = computed(() => this.reading().rows.length - this.nearest().shown.length);
   protected rows = computed(() => {
@@ -95,8 +98,7 @@ export class GapReadoutComponent {
         ...formatValues(row),
         focus: row === focus,
         path: title.slice(0, leaf),
-        name: title.slice(leaf),
-        time: formatRowTime(row.time, focus.time, this.reading().spanMs)
+        name: title.slice(leaf)
       };
     });
   });

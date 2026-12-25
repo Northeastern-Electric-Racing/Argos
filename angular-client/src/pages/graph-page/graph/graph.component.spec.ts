@@ -3,6 +3,7 @@ import { BehaviorSubject } from 'rxjs';
 import { Chart, type Plugin } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
+import { GapReadoutComponent } from './gap-readout/gap-readout.component';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { SavedSeries } from './saved-chart.utils';
@@ -963,6 +964,29 @@ describe('CustomGraphComponent (Chart.js)', () => {
         voltage.updates.next([[{ x: 50_000, y: 3 }]]);
         await settle();
 
+        expect(readRows()).toEqual([['V', '3', '-50', '+53']]);
+      });
+
+      it('renders once a frame, though live data and a pointer move each draw the chart in it', async () => {
+        const { c, voltage } = await renderOverlay(topic('V', [{ x: 49_000, y: 1 }]));
+        await hover(c, 50_000);
+        const place = vi.spyOn(GapReadoutComponent.prototype, 'place');
+        const move = (time: number) => {
+          const init = { clientX: c.scales['x'].getPixelForValue(time), clientY: 100, bubbles: true };
+          c.canvas.dispatchEvent(new PointerEvent('pointermove', init));
+          c.canvas.dispatchEvent(new MouseEvent('mousemove', init));
+        };
+
+        voltage.updates.next([[{ x: 49_500, y: 2 }]]);
+        move(49_400);
+        await settle();
+        expect(place).toHaveBeenCalledTimes(1);
+        expect(readRows()).toEqual([['V', '2', '-49', '≈ +51']]);
+
+        move(50_500);
+        voltage.updates.next([[{ x: 50_500, y: 3 }]]);
+        await settle();
+        expect(place).toHaveBeenCalledTimes(2);
         expect(readRows()).toEqual([['V', '3', '-50', '+53']]);
       });
 

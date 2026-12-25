@@ -34,7 +34,7 @@ export function readSavedLine({ times, values }: SavedSeries, t: number): SavedR
 }
 
 /** As many decimals as the graph's tooltip shows. */
-const MAX_DECIMALS = 4;
+export const MAX_DECIMALS = 4;
 
 const roundTo = (value: number, decimals: number) => +value.toFixed(decimals);
 
@@ -181,7 +181,7 @@ export function placeReadout({ x, y }: Cursor, { width, height }: Size, box: Siz
   if (beside !== null) return { x: beside, y: Math.max(0, Math.min(y + TOOLTIP_OFFSET, box.height - height)) };
   return {
     x: Math.max(0, Math.min(x - width / 2, box.width - width)),
-    y: y < box.height / 2 ? y + TOOLTIP_OFFSET : Math.max(0, y - TOOLTIP_OFFSET - height)
+    y: y < box.height / 2 ? Math.min(y + TOOLTIP_OFFSET, box.height - height) : Math.max(0, y - TOOLTIP_OFFSET - height)
   };
 }
 

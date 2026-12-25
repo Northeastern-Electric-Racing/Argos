@@ -132,7 +132,10 @@ export default class CustomGraphComponent implements OnDestroy {
   protected readonly spokenGap = signal('');
   private keyMoved = false;
   /** Where the arrow keys have the crosshair, ahead of the frame that draws it there; null once the pointer moves. */
-  protected keyCursor: Cursor | null = null;
+  private keyCursor: Cursor | null = null;
+  /** True from a pointer move until just before Chart.js, which handles moves once a frame, draws it. */
+  private movePending = false;
+  private gapRenderQueued = false;
   private savedGap = createSavedGap({ series: () => this.comparedGraph(), onRead: (reading) => this.showGaps(reading) });
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
@@ -152,6 +155,8 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly chartPlugins = [this.savedGap, cursorPlugin, this.savedChart.plugin];
 
   constructor() {
+    // Not in the template, where each move would check the whole view
+    inject<ElementRef<HTMLElement>>(ElementRef).nativeElement.addEventListener('pointermove', () => this.pointerMoved());
     afterNextRender(() => this.updateChart());
     effect(() => {
       if (this.isPaused()) {
@@ -294,9 +299,13 @@ export default class CustomGraphComponent implements OnDestroy {
       this.spokenGap.set(describeGap(reading));
       this.keyMoved = false;
     }
+    // Live data and a pointer move can each draw the chart in one frame; only the last one's reading is rendered
+    if (this.frame !== undefined || this.movePending || this.gapRenderQueued) return;
+    this.gapRenderQueued = true;
     // Rendered in the frame the chart drew in, once its own work is done; left to Angular, the table would trail the
     // crosshair by a frame
     queueMicrotask(() => {
+      this.gapRenderQueued = false;
       if (this.destroyRef.destroyed) return;
       this.changeDetector.detectChanges();
       this.gapReadout()?.place();
@@ -407,6 +416,13 @@ export default class CustomGraphComponent implements OnDestroy {
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
   }
 
+  /** The pointer takes the crosshair over from the arrow keys, and will draw the chart later in this frame. */
+  private pointerMoved(): void {
+    this.keyCursor = null;
+    this.movePending = true;
+    requestAnimationFrame(() => (this.movePending = false));
+  }
+
   /** Moves the crosshair with the arrow keys, 1 px at a time or 10 with Shift, as the pointer would; Escape hides it. */
   protected moveCursor(event: KeyboardEvent): void {
     const { chart } = this;
@@ -421,7 +437,7 @@ export default class CustomGraphComponent implements OnDestroy {
       x: Math.max(left, Math.min(from.x + dx * step, right)),
       y: Math.max(top, Math.min(from.y + dy * step, bottom))
     };
-    this.keyMoved = true;
+    this.keyMoved = event.key !== 'Escape';
     const box = chart.canvas.getBoundingClientRect();
     chart.canvas.dispatchEvent(
       new MouseEvent(event.key === 'Escape' ? 'mouseout' : 'mousemove', {

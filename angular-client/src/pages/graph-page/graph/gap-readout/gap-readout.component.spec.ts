@@ -28,21 +28,23 @@ describe('GapReadoutComponent', () => {
     fixture.detectChanges();
   }
 
-  it("shows each topic's live and saved values, the signed gap between them, and when they are from", () => {
+  it("shows each topic's live and saved values and the signed gap between them", () => {
     render([row('BMS/Pack/Voltage 0', 1, 12.5), row('BMS/Cells 3', 1, 9)]);
 
-    expect(Array.from(el().querySelectorAll('thead th'), (th) => text(th))).toEqual([
-      'Topic',
-      'Live',
-      'Saved',
-      'Gap',
-      'Time'
-    ]);
+    expect(Array.from(el().querySelectorAll('thead th'), (th) => text(th))).toEqual(['Topic', 'Live', 'Saved', 'Gap']);
     expect(rows()).toEqual([
-      ['BMS/Pack/Voltage', '12.5', '11.0', '+1.5', '13:50:01'],
-      ['BMS/Cells 3', '9', '11', '-2', '13:50:01']
+      ['BMS/Pack/Voltage', '12.5', '11.0', '+1.5'],
+      ['BMS/Cells 3', '9', '11', '-2']
     ]);
-    expect(text(el())).toContain('10/17/2026');
+  });
+
+  it('is titled with the moment the topic nearest the pointer is read at, to the millisecond when zoomed in', () => {
+    // Topics sample on their own clocks, so each row can be from a moment of its own
+    render([row('A 0', 1, 12), row('B 0', 0.004, 12, true, 200)], { y: 50 });
+    expect(text(el())).toContain('10/17/2026, 13:50:01');
+
+    render([row('A 0', 1, 12), row('B 0', 0.004, 12, true, 200)], { y: 250, spanMs: 2_000 });
+    expect(text(el())).toContain('10/17/2026, 13:50:00.004');
   });
 
   it('shows a dash, not a gap, for whichever of the two has no data there', () => {
@@ -85,7 +87,7 @@ describe('GapReadoutComponent', () => {
 
   it('keeps the topics nearest the pointer when not all fit, and counts the rest', () => {
     const many = Array.from({ length: 12 }, (_, i) => row(`T${i} 0`, 1, 12, true, i * 20));
-    render(many, { y: 160, box: { width: 340, height: 330 } });
+    render(many, { y: 160, box: { width: 340, height: 700 } });
 
     const shown = rows().map(([topic]) => topic);
     expect(shown.length).toBeLessThan(6);
@@ -95,10 +97,5 @@ describe('GapReadoutComponent', () => {
     render(many, { y: 160, box: { width: 1_200, height: 600 } });
     expect(rows().length).toBe(12);
     expect(text(el())).not.toContain('more,');
-  });
-
-  it('shows times to the millisecond when zoomed in', () => {
-    render([row('A 0', 0.004, 12)], { spanMs: 2_000 });
-    expect(rows()[0][4]).toBe('13:50:00.004');
   });
 });

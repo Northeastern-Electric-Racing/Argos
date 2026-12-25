@@ -1,6 +1,5 @@
 <p class="m-0 flex justify-between gap-4 pb-1">
-  <span class="md:hidden">{{ dateTime() }}</span>
-  <span class="max-md:hidden">{{ date() }}</span>
+  <span>{{ time() }}</span>
   <span class="text-fg-muted">Gap = live - saved</span>
 </p>
 <table class="w-full border-collapse">
@@ -21,7 +20,6 @@
         </span>
       </th>
       <th scope="col" class="p-0 pb-0.5 pl-3 text-right font-normal">Gap</th>
-      <th scope="col" class="p-0 pb-0.5 pl-3 text-right font-normal max-md:hidden">Time</th>
     </tr>
   </thead>
   <tbody>
@@ -31,14 +29,13 @@
           <span class="flex items-center">
             <span class="mr-1.5 size-2.5 flex-none rounded-full" [style.background-color]="row.color"></span>
             <!-- A long topic is cut in its path before the name at its end -->
-            <span class="max-w-28 truncate text-fg-muted max-md:max-w-12">{{ row.path }}</span
-            ><span class="max-w-36 truncate max-md:max-w-24">{{ row.name }}</span>
+            <span class="max-w-20 truncate text-fg-muted max-md:hidden">{{ row.path }}</span
+            ><span class="max-w-36 truncate">{{ row.name }}</span>
           </span>
         </th>
         <td class="min-w-16 p-0 pl-3 max-md:min-w-12" [class.text-fg-muted]="row.liveHidden">{{ row.live }}</td>
         <td class="min-w-16 p-0 pl-3 max-md:min-w-12">{{ row.saved }}</td>
         <td class="min-w-18 p-0 pl-3 max-md:min-w-14" [class]="row.unsure ? 'text-fg-muted' : 'font-bold'">{{ row.gap }}</td>
-        <td class="p-0 pl-3 text-fg-muted max-md:hidden">{{ row.time }}</td>
       </tr>
     }
   </tbody>
