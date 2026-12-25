@@ -3,6 +3,7 @@
 //! its type in a file here and list it in [`KINDS`]; nothing else changes.
 
 mod pit_note;
+mod setup_change;
 mod vibration_capture;
 mod weather;
 
@@ -16,6 +17,7 @@ pub static KINDS: &[Kind] = &[
     Kind::of::<pit_note::PitNote>(),
     Kind::of::<weather::Weather>(),
     Kind::of::<vibration_capture::VibrationCapture>(),
+    Kind::of::<setup_change::SetupChange>(),
 ];
 
 /// The most JSON one request adds or one page returns, since scylla shares its memory with telemetry
