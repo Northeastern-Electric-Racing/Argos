@@ -77,7 +77,8 @@ describe('SaveGraphDialogComponent', () => {
       expect(result(option)).not.toMatch(/^(Saving…)?$/);
     });
   };
-  const result = (option: SaveOptionId) => row(option).querySelector('[data-result]')!.textContent!.trim();
+  const result = (option: SaveOptionId) =>
+    row(option).querySelector('[data-result]')!.textContent!.replace(/\s+/g, ' ').trim();
 
   it('offers all four ways to save, with no hint, to start with', async () => {
     await open();
@@ -163,6 +164,19 @@ describe('SaveGraphDialogComponent', () => {
     expect(result('scylla-server')).toBe(`Not saved. ${message}`);
     expect(rows().length).toBe(2);
     expect(el().querySelectorAll('feature-hint button').length).toBe(2);
+  });
+
+  it('points to the switched-off options when the only one shown fails, until another is on', async () => {
+    fetchMock.mockRejectedValue(new TypeError('Failed to fetch'));
+    await open(['link', 'file', 'png']);
+    await save('scylla-server');
+    expect(result('scylla-server')).toBe("Not saved. Couldn't reach scylla-server. Switch on another way below.");
+
+    el().querySelector<HTMLButtonElement>('[aria-label="Switch on File"]')!.click();
+    await fixture.whenStable();
+    expect(result('scylla-server')).toBe("Not saved. Couldn't reach scylla-server.");
+    await save('file');
+    expect(downloads.has('json')).toBe(true);
   });
 
   it('does not send a second save while one is on its way', async () => {

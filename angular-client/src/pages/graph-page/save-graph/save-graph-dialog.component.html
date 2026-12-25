@@ -16,6 +16,9 @@
           <!-- Always there, so screen readers hear the result arrive -->
           <div data-result role="status" class="text-sm wrap-anywhere">
             <span [class.text-danger]="row.result?.failed">{{ row.result?.message }}</span>
+            @if (row.result?.failed && rows().length === 1) {
+              Switch on another way below.
+            }
             @if (row.result?.link) {
               <input
                 #link
