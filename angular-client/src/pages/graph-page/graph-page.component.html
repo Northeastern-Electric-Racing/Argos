@@ -141,7 +141,46 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
-          />
+            [savedGraph]="savedGraphs.series()"
+            [xWindow]="savedGraphWindow()"
+            (savedChartDrawn)="savedTopicColors.set($event.colors)"
+          >
+            <saved-graphs-bar
+              [saved]="savedGraphs"
+              [live]="this.realTime === true && savedGraphs.startAt() !== undefined"
+              [topicColors]="savedTopicColors()"
+              (restart)="lineUpWithLive()"
+              (allClosed)="focusOpenSaved()"
+            />
+            <argos-button
+              #openSaved
+              [onClick]="this.pickSavedGraphs"
+              [label]="openingSavedGraphs() ? 'Opening…' : 'Open Saved'"
+              [disabled]="openingSavedGraphs()"
+              size="sm"
+              variant="tonal"
+              title="Open saved graphs over this one"
+            />
+            <argos-button
+              [onClick]="this.saveGraph"
+              label="Save Graph"
+              [disabled]="!canSaveGraph()"
+              size="sm"
+              variant="tonal"
+              [title]="
+                canSaveGraph() ? 'Save every point of this graph to a file' : 'Load a Run or time range to save its graph'
+              "
+            />
+            <input
+              #savedGraphFiles
+              type="file"
+              multiple
+              accept=".argosgraph,.json"
+              class="hidden"
+              aria-hidden="true"
+              (change)="openSavedGraphs(savedGraphFiles)"
+            />
+          </graph>
         </div>
         @if (isMobile()) {
           <graph-sidebar [dataTypes]="dataTypes" />

@@ -10,9 +10,13 @@ import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
+import { DataValue } from 'src/utils/socket.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
+import CustomGraphComponent from './graph/graph.component';
+import { timeAt, timeColumn, valueAt, valueColumn } from './saved-graphs/packed-columns.utils';
+import { packSavedGraph, unpackSavedGraph } from './saved-graphs/saved-graph-file.utils';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
   let fixture: ComponentFixture<GraphPageComponent>;
@@ -265,6 +269,214 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
 // #847 removed the landing page, which was where mobile users found the nav drawer's toggle.
 // The graph page is the new landing spot, so it carries the toggle now; CSS hides it on desktop.
+describe('GraphPageComponent — saved graphs', () => {
+  const voltage: DataType = { name: 'BMS/Pack/Voltage', unit: 'V' };
+  const speed: DataType = { name: 'MPU/State/Speed', unit: 'mph' };
+  const START = 1_766_620_000_000;
+  let fixture: ComponentFixture<GraphPageComponent>;
+  let page: GraphPageComponent;
+  let storage: Storage;
+  let toasts: ToastService;
+  const datapoint = (time: number, ...values: number[]) => ({ time, values }) as unknown as DataValue;
+
+  beforeEach(async () => {
+    // What scylla-server answers
+    const answers: Record<string, unknown> = {
+      '/datatypes': [voltage, speed],
+      '/runs': [],
+      [`/data/${encodeURIComponent(voltage.name)}/12`]: [
+        datapoint(START, 401.3),
+        datapoint(START + 10, 0.33333334),
+        datapoint(START + 20, 401.123456)
+      ],
+      [`/data/${encodeURIComponent(speed.name)}/12`]: [datapoint(START + 5, 31, -2.5), datapoint(START + 15, 32, -2.25)]
+    };
+    vi.stubGlobal('fetch', async (url: string) => {
+      const path = Object.keys(answers).find((ending) => url.endsWith(ending));
+      return path ? Response.json(answers[path]) : new Response('Not found', { status: 404 });
+    });
+
+    await TestBed.configureTestingModule({
+      imports: [GraphPageComponent],
+      providers: [
+        fakeViewport(1024).provider,
+        {
+          provide: ActivatedRoute,
+          useValue: {
+            queryParamMap: new BehaviorSubject(convertToParamMap({})),
+            snapshot: { queryParamMap: convertToParamMap({}) }
+          }
+        },
+        { provide: Router, useValue: { url: '/graph', navigate: vi.fn().mockResolvedValue(true) } }
+      ]
+    }).compileComponents();
+    storage = TestBed.inject(Storage);
+    toasts = TestBed.inject(ToastService);
+    TestBed.inject(TopicSelectionService).setSelectedDataTypes([voltage, speed]);
+    fixture = TestBed.createComponent(GraphPageComponent);
+    document.body.appendChild(fixture.nativeElement as HTMLElement);
+    page = fixture.componentInstance;
+    await vi.waitFor(() => expect(button('Open Saved')).toBeTruthy());
+  });
+
+  afterEach(() => {
+    fixture.destroy();
+    vi.unstubAllGlobals();
+  });
+
+  const button = (label: string) =>
+    Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button')).find(
+      ({ textContent }) => textContent.trim() === label
+    )!;
+  const graph = () =>
+    fixture.debugElement.query(By.directive(CustomGraphComponent)).componentInstance as CustomGraphComponent;
+  const drawnFrom = () =>
+    graph()
+      .savedGraph()
+      .map(({ times }) => timeAt(times, 0));
+
+  async function selectRun() {
+    page.onRunSelected({ id: 12 } as Run);
+    fixture.componentRef.changeDetectorRef.markForCheck();
+    await vi.waitFor(() =>
+      expect(page.selectedDataTypeValuesSubject.every(({ updates }) => updates.value.length)).toBe(true)
+    );
+    await fixture.whenStable();
+  }
+
+  /** A saved graph's file, its one point at `time`. */
+  const savedFile = async (name: string, time: number, topic = voltage.name) =>
+    new File(
+      [
+        await packSavedGraph({
+          name: 'Saved',
+          source: 'Run #1',
+          savedAt: 0,
+          series: [
+            {
+              topic,
+              unit: 'V',
+              lines: [{ times: timeColumn(Float64Array.of(time)), values: valueColumn(Float64Array.of(400.5)) }]
+            }
+          ]
+        })
+      ],
+      name
+    );
+
+  /** Picks files in the page's file input, as its Open Saved button's picker does. */
+  async function open(...files: File[]) {
+    const input = (fixture.nativeElement as HTMLElement).querySelector<HTMLInputElement>('input[type="file"]')!;
+    Object.defineProperty(input, 'files', { value: files, configurable: true });
+    input.dispatchEvent(new Event('change'));
+    await fixture.whenStable();
+    await vi.waitFor(() => expect(button('Open Saved')?.disabled).toBe(false));
+    await fixture.whenStable();
+  }
+
+  it('saves every point of the Run on screen as scylla-server sent it, not as rounded for the graph', async () => {
+    const blobs: Blob[] = [];
+    vi.stubGlobal(
+      'URL',
+      Object.assign(URL, { createObjectURL: (blob: Blob) => blobs.push(blob), revokeObjectURL: vi.fn() })
+    );
+    const clicked = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+    expect(button('Save Graph').disabled).toBe(true);
+    await selectRun();
+    expect(button('Save Graph').disabled).toBe(false);
+
+    button('Save Graph').click();
+    await vi.waitFor(() => expect(blobs.length).toBe(1));
+
+    const link = clicked.mock.instances[0] as unknown as HTMLAnchorElement;
+    expect(link.download).toBe('Run 12 2025-12-24 18.46.40.argosgraph');
+    const saved = await unpackSavedGraph(new Uint8Array(await blobs[0].arrayBuffer()));
+    expect(saved).toMatchObject({ name: 'Run 12 2025-12-24 18.46.40', source: 'Run #12' });
+    expect(
+      saved.series.map(({ topic, unit, lines }) => [
+        topic,
+        unit,
+        ...lines.map(({ times, values }) => Array.from(times.raw, (_, i) => [timeAt(times, i), valueAt(values, i)]))
+      ])
+    ).toEqual([
+      [
+        voltage.name,
+        'V',
+        [
+          [START, 401.3],
+          [START + 10, 0.33333334],
+          [START + 20, 401.123456]
+        ]
+      ],
+      [
+        speed.name,
+        'mph',
+        [
+          [START + 5, 31],
+          [START + 15, 32]
+        ],
+        [
+          [START + 5, -2.5],
+          [START + 15, -2.25]
+        ]
+      ]
+    ]);
+  });
+
+  it("opens several files over the Run on screen, named by file and lined up with the Run's start", async () => {
+    await selectRun();
+    await open(await savedFile('Lap 1.argosgraph', 5_000), await savedFile('Lap 2.argosgraph', 90_000));
+
+    expect(button('Lap 1').getAttribute('aria-pressed')).toBe('true');
+    expect(button('Lap 2')).toBeTruthy();
+    expect(drawnFrom()).toEqual([START, START]);
+    // Wide enough for the Run too
+    expect(graph().xWindow()).toEqual({ min: START, max: START + 20 });
+  });
+
+  it('goes back to the graph as it was once they are all closed, with focus on Open Saved', async () => {
+    await selectRun();
+    await open(await savedFile('Lap 1.argosgraph', 5_000), await savedFile('Lap 2.argosgraph', 90_000));
+    button('Close All').click();
+    await fixture.whenStable();
+
+    expect([graph().savedGraph(), graph().xWindow()]).toEqual([[], undefined]);
+    expect(document.activeElement).toBe(button('Open Saved'));
+  });
+
+  it('says which file it could not open, and opens the rest', async () => {
+    await open(new File(['time,Voltage'], 'export.csv'), await savedFile('Lap 1.argosgraph', 5_000));
+
+    expect(toasts.toasts().map(({ summary, detail }) => [summary, detail])).toEqual([
+      ["Couldn't open export.csv", 'Not a saved graph']
+    ]);
+    expect(button('Lap 1')).toBeTruthy();
+  });
+
+  it('starts them where live data is, and from its latest point again on request', async () => {
+    const live = (time: number) => storage.addValue(voltage.name, datapoint(time, 400));
+    live(START);
+    await open(await savedFile('Lap 1.argosgraph', 5_000));
+    expect(drawnFrom()).toEqual([START]);
+
+    live(START + 700);
+    await fixture.whenStable();
+    expect(drawnFrom()).toEqual([START]);
+    button('Restart From Now').click();
+    await fixture.whenStable();
+    expect(drawnFrom()).toEqual([START + 700]);
+  });
+
+  it('shows them at their own times until live data arrives', async () => {
+    await open(await savedFile('Lap 1.argosgraph', 5_000));
+    expect(drawnFrom()).toEqual([5_000]);
+
+    storage.addValue(voltage.name, datapoint(START, 400));
+    await fixture.whenStable();
+    expect(drawnFrom()).toEqual([START]);
+  });
+});
+
 describe('GraphPageComponent — mobile nav toggle', () => {
   beforeEach(async () => {
     const neverLoads = {

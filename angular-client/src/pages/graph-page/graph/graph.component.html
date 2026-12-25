@@ -4,12 +4,15 @@
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
     title="Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset"
   >
+    <!-- The page's own buttons for the graph, if any, at the other end of the row -->
+    <div class="mr-auto flex flex-wrap gap-1.5 empty:hidden"><ng-content /></div>
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
   </div>
+  <ng-content select="saved-graphs-bar" />
   @if (savedChartMisaligned() && savedGraph().length) {
     <!-- The saved chart stays hidden rather than draw its lines in the wrong place (see createSavedChart) -->
     <div role="alert" class="mb-1 flex-none rounded-md border border-danger bg-panel px-3 py-2 text-sm text-fg">

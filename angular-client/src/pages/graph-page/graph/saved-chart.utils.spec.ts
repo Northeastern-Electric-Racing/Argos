@@ -1,3 +1,4 @@
+import { timeColumn, valueAt, valueColumn } from '../saved-graphs/packed-columns.utils';
 import {
   AlignedChart,
   measureAlignment,
@@ -8,7 +9,8 @@ import {
   visibleSlice
 } from './saved-chart.utils';
 
-const times = (...values: number[]) => Float64Array.from(values);
+const times = (...values: number[]) => timeColumn(Float64Array.from(values));
+const values = (...numbers: number[]) => valueColumn(Float64Array.from(numbers));
 
 describe('visibleSlice', () => {
   it('covers the window plus one point either side, so lines reach the plot edges', () => {
@@ -32,13 +34,21 @@ describe('visibleSlice', () => {
 describe('seriesExtent', () => {
   it('is the value range of the points inside the window only, as Chart.js fits a y-axis', () => {
     const t = times(0, 10, 20, 30);
-    const v = Float64Array.from([100, 5, -3, -100]);
+    const v = values(100, 5, -3, -100);
 
     expect(seriesExtent(t, v, 5, 25)).toEqual({ min: -3, max: 5 });
   });
 
+  it('is in the values as saved, however they are packed', () => {
+    expect(seriesExtent(times(0, 10, 20), values(401.3, 398.7, 400), 0, 20)).toEqual({ min: 398.7, max: 401.3 });
+    expect(seriesExtent(times(0, 10), values(0.33333334, 1.2345678e-7), 0, 20)).toEqual({
+      min: 1.2345678e-7,
+      max: 0.33333334
+    });
+  });
+
   it('is undefined when no point is in the window', () => {
-    expect(seriesExtent(times(0, 10), Float64Array.from([1, 2]), 20, 30)).toBeUndefined();
+    expect(seriesExtent(times(0, 10), values(1, 2), 20, 30)).toBeUndefined();
   });
 });
 
@@ -47,7 +57,7 @@ describe('thinToColumns', () => {
 
   it('passes sparse points through as Chart.js points, at their own times', () => {
     const t = times(0, 50, 100);
-    const v = Float64Array.from([1, 2, 3]);
+    const v = values(1, 2, 3);
 
     expect(thinToColumns(t, v, 0, 3, view)).toEqual([
       { x: 0, y: 1 },
@@ -58,23 +68,22 @@ describe('thinToColumns', () => {
 
   it('keeps each pixel column to its first, lowest, highest and last points, in time order', () => {
     // 10 points in one pixel column (x 10.0..10.9 ms)
-    const t = Float64Array.from({ length: 10 }, (_, i) => 10 + i / 10);
-    const v = Float64Array.from([5, 7, 9, 1, 4, 6, 8, 2, 3, 6]);
+    const at = Array.from({ length: 10 }, (_, i) => 10 + i / 10);
 
-    expect(thinToColumns(t, v, 0, 10, view)).toEqual([
+    expect(thinToColumns(times(...at), values(5, 7, 9, 1, 4, 6, 8, 2, 3, 6), 0, 10, view)).toEqual([
       { x: 10, y: 5 },
-      { x: t[2], y: 9 },
-      { x: t[3], y: 1 },
-      { x: t[9], y: 6 }
+      { x: at[2], y: 9 },
+      { x: at[3], y: 1 },
+      { x: at[9], y: 6 }
     ]);
   });
 
   it('keeps at most four points per column however dense the series, and every extreme', () => {
     const n = 100_000;
-    const t = Float64Array.from({ length: n }, (_, i) => (i * 100) / n);
+    const t = timeColumn(Float64Array.from({ length: n }, (_, i) => (i * 100) / n));
     const v = Float64Array.from({ length: n }, (_, i) => Math.sin(i));
 
-    const thinned = thinToColumns(t, v, 0, n, view);
+    const thinned = thinToColumns(t, valueColumn(v), 0, n, view);
     expect(thinned.length).toBeLessThanOrEqual(4 * 101);
     expect(Math.max(...thinned.map(({ y }) => y))).toBe(Math.max(...v));
     expect(Math.min(...thinned.map(({ y }) => y))).toBe(Math.min(...v));
@@ -82,9 +91,26 @@ describe('thinToColumns', () => {
     expect(thinned.every(({ x }, i) => i === 0 || x > thinned[i - 1].x)).toBe(true);
   });
 
+  it('gives back every point as saved once each has a pixel column to itself', () => {
+    const start = 1766620000000;
+    const signals = [
+      Array.from({ length: 90 }, (_, i) => Math.round(4000 + 37 * Math.sin(i)) / 10),
+      Array.from({ length: 90 }, (_, i) => Number(Math.fround(Math.sin(i)).toPrecision(9))),
+      Array.from({ length: 90 }, (_, i) => Math.sin(i))
+    ];
+    for (const signal of signals) {
+      const v = values(...signal);
+      const t = times(...signal.map((_, i) => start + i));
+      const thinned = thinToColumns(t, v, 0, 90, { min: start, max: start + 100, width: 100 });
+
+      expect(thinned).toEqual(signal.map((y, i) => ({ x: start + i, y })));
+      expect(signal.every((y, i) => Object.is(valueAt(v, i), y))).toBe(true);
+    }
+  });
+
   it('thins only the slice it is given', () => {
     const t = times(0, 10, 20, 30);
-    const v = Float64Array.from([1, 2, 3, 4]);
+    const v = values(1, 2, 3, 4);
 
     expect(thinToColumns(t, v, 1, 3, view)).toEqual([
       { x: 10, y: 2 },

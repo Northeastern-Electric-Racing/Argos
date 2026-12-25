@@ -25,7 +25,7 @@ export function buildSavedGraph(start: number): SavedSeries[] {
       values[k] = benchValue(i, times[k] + SAVED_SHIFT_MS);
     }
     // Keyed as the graph keys a single-value topic's live series
-    return { key: `${benchTopic(i)} 0`, times, values };
+    return { key: `${benchTopic(i)} 0`, times: { base: 0, raw: times }, values: { raw: values, divisor: 1 } };
   });
 }
 

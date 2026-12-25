@@ -12,8 +12,7 @@
 // opens Google Chrome in a visible window at the display's own pixel ratio and refresh rate, on the GPU unless BENCH_SW=1.
 // Frames come from a Chrome trace, one per vsync: fresh (the live chart moved on screen), stale (the screen updated
 // without the main thread's update), dropped (nothing presented for a vsync that had something to show).
-import { execSync } from 'node:child_process';
-import { createRequire } from 'node:module';
+import { launchChromium } from './browser.mjs';
 
 const WARM_UP_MS = 5_000;
 const MEASURE_MS = 30_000;
@@ -21,16 +20,6 @@ const MEASURE_MS = 30_000;
 const SLOW_FRAME_MS = 20;
 /** How long after a zoom or pan its frames count towards afterChange. */
 const AFTER_CHANGE_MS = 250;
-
-/** Playwright isn't a dependency of the client; use a global install when the client doesn't have it. */
-async function loadPlaywright() {
-  try {
-    return await import('playwright');
-  } catch {
-    const root = execSync('npm root -g', { encoding: 'utf8' }).trim();
-    return createRequire(`${root}/`)('playwright');
-  }
-}
 
 const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
@@ -158,35 +147,8 @@ function webglRenderer() {
   return info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
 }
 
-const { chromium } = await loadPlaywright();
 const headed = args.includes('--headed');
-// Headed: BENCH_SW=1 turns the GPU off (software compositing, SwiftShader for WebGL), and occluded-window throttling
-// is off so a covered window keeps drawing.
-const browser = await chromium.launch(
-  headed
-    ? {
-        channel: 'chrome',
-        headless: false,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          '--window-size=1440,1000',
-          '--window-position=0,0',
-          '--disable-backgrounding-occluded-windows',
-          '--disable-renderer-backgrounding',
-          '--disable-background-timer-throttling',
-          ...(process.env.BENCH_SW ? ['--disable-gpu', '--enable-unsafe-swiftshader'] : [])
-        ]
-      }
-    : {
-        headless: true,
-        args: [
-          '--use-mock-keychain',
-          '--enable-precise-memory-info',
-          ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
-        ]
-      }
-);
+const browser = await launchChromium({ headed });
 
 /**
  * Frames the page's compositor reported in the trace (the PipelineReporter events behind DevTools' frames track), one

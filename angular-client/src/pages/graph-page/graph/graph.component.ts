@@ -298,8 +298,10 @@ export default class CustomGraphComponent implements OnDestroy {
         }
       });
 
-      // Trim after processing all points in this series batch
-      if (this.realTime() && line.length > 0) {
+      // Trim after processing all points in this series batch, keeping what a fixed x window still shows (untracked, as
+      // an effect subscribes, and runs this for the subject's current value)
+      const inWindow = line.length > 0 && line[0].x >= (untracked(this.xWindow)?.min ?? Infinity);
+      if (this.realTime() && line.length > 0 && !inWindow) {
         const config = this.graphConfig();
         const latestX = line[line.length - 1].x;
 
@@ -307,9 +309,8 @@ export default class CustomGraphComponent implements OnDestroy {
           // remove point if outside the time range + 10% buffer (for better UX)
           const buffer = config.timeRangeMs * 0.1;
           const cutoff = latestX - config.timeRangeMs - buffer;
-          if (line[0].x < cutoff) {
-            line.shift();
-          }
+          // Usually one point; all a fixed x window kept, once it moves on
+          if (line[0].x < cutoff) line.splice(0, binarySearchInsertIndex(line, cutoff));
         } else if (line.length > config.maxPoints * 1.1) {
           const shiftedPoint = line.shift();
           // point based trim requires is to calculate the max time range we can show that

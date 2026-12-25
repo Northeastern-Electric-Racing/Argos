@@ -1,0 +1,81 @@
+@if (saved().graphs().length) {
+  <div class="flex flex-col gap-1.5 pb-1.5">
+    <div [class]="classes.row" role="group" aria-label="Saved graphs">
+      @for (graph of saved().graphs(); track graph.id; let i = $index) {
+        <span [class]="classes.chip">
+          <button
+            type="button"
+            [class]="classes.name"
+            [attr.aria-pressed]="graph.shown"
+            [title]="describe(graph)"
+            (click)="saved().toggle(graph.id)"
+          >
+            @if (graph.shown && saved().coloredByGraph()) {
+              <span data-swatch [class]="classes.swatch" [style.background-color]="graph.color"></span>
+            } @else if (!graph.shown) {
+              <ui-icon name="visibility_off" size="xs" />
+            }
+            {{ graph.name }}
+          </button>
+          <button
+            type="button"
+            data-close
+            [class]="classes.close"
+            [attr.aria-label]="'Close ' + graph.name"
+            (click)="close(graph.id, i)"
+          >
+            <ui-icon name="close" size="xs" />
+          </button>
+        </span>
+      }
+      @if (live()) {
+        <argos-button
+          class="shrink-0"
+          label="Restart From Now"
+          size="sm"
+          variant="tonal"
+          title="Line the saved graphs' starts up with the latest live data"
+          [onClick]="onRestart"
+        />
+      } @else {
+        <argos-button
+          class="shrink-0"
+          [label]="saved().atOwnTimes() ? 'Own Times' : 'Starts Lined Up'"
+          size="sm"
+          variant="tonal"
+          title="Switch between lining up the graphs' starts and showing each at the time it was taken"
+          [onClick]="toggleOwnTimes"
+        />
+      }
+      @if (saved().graphs().length > 1) {
+        <argos-button class="shrink-0" label="Close All" size="sm" variant="tonal" [onClick]="closeAll" />
+      }
+      <span role="status" class="ml-auto shrink-0 pl-2 text-xs whitespace-nowrap text-fg-muted">{{ total() }}</span>
+    </div>
+    @if (saved().topics().length > 1) {
+      <div [class]="classes.row" role="group" aria-label="Saved topics">
+        <span [class]="classes.chip">
+          <button type="button" [class]="classes.name" [attr.aria-pressed]="allTopics()" (click)="toggleAllTopics()">
+            All Topics
+          </button>
+        </span>
+        @for (topic of saved().topics(); track topic) {
+          <span [class]="classes.chip">
+            <button
+              type="button"
+              [class]="classes.name"
+              [attr.aria-pressed]="saved().shownTopics().has(topic)"
+              [title]="topic"
+              (click)="saved().toggleTopic(topic)"
+            >
+              @if (topicColor(topic); as color) {
+                <span data-swatch [class]="classes.swatch" [style.background-color]="color"></span>
+              }
+              {{ shortName(topic) }}
+            </button>
+          </span>
+        }
+      </div>
+    }
+  </div>
+}

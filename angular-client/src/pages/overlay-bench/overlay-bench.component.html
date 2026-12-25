@@ -3,7 +3,11 @@
   [realTime]="true"
   [valuesSubject]="topics"
   [graphConfig]="config"
-  [xWindow]="xWindow"
-  [savedGraph]="savedGraph"
+  [xWindow]="xWindow()"
+  [savedGraph]="savedGraph()"
   (savedChartDrawn)="savedChartDrawn($event)"
-/>
+>
+  @if (runs) {
+    <saved-graphs-bar [saved]="savedRuns" [live]="true" [topicColors]="topicColors()" (restart)="restart()" />
+  }
+</graph>
