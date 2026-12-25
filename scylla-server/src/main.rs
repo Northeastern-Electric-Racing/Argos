@@ -23,6 +23,7 @@ use scylla_server::{
         self, OutputDirectory, VideoSuffix,
         car_command_controller::{self},
         data_type_controller, file_insertion_controller,
+        metadata_controller::metadata_router,
         rule_controller::rule_router,
         run_controller, scylla_config_controller, trace_controller, track_controller,
         video_streamer_controller::{self},
@@ -370,7 +371,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
                 .route("/trace/{runId}", get(trace_controller::get_trace))
-                .layer(Extension(argos_pool))
+                .layer(Extension(argos_pool.clone()))
                 .layer(Extension(tracks_changed))
                 .layer(Extension(live_run)),
         )
@@ -445,6 +446,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .layer(DefaultBodyLimit::disable()),
         )
         .merge(rule_router(rules_manager))
+        .merge(metadata_router(argos_pool))
         // for CORS handling
         .layer(
             CorsLayer::new()

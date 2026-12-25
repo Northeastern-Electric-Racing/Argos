@@ -11,6 +11,16 @@ diesel::table! {
 }
 
 diesel::table! {
+    metadata (id) {
+        id -> Int8,
+        time -> Timestamptz,
+        version -> Int2,
+        kind -> Text,
+        payload -> Jsonb,
+    }
+}
+
+diesel::table! {
     track (id) {
         id -> Int4,
         name -> Text,
@@ -21,4 +31,4 @@ diesel::table! {
 
 diesel::joinable!(lap -> track (trackId));
 
-diesel::allow_tables_to_appear_in_same_query!(lap, track,);
+diesel::allow_tables_to_appear_in_same_query!(lap, metadata, track,);
