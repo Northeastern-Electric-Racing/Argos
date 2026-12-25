@@ -38,6 +38,7 @@ import {
   toFix,
   traceGeoJson
 } from 'src/utils/map.utils';
+import { requestJson } from 'src/utils/api.utils';
 import { lapTable } from 'src/utils/lap-timer.types';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
@@ -265,7 +266,7 @@ export default class MapComponent {
 
   // The live trace draws while this loads, so a failure toasts instead of covering the map.
   private history(runId: number) {
-    return from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
+    return from(requestJson<Fix[]>(this.toastService, 'GPS History Unavailable', () => getTrace(runId))).pipe(
       tap((history) => {
         if (!history) return;
         const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
@@ -324,20 +325,9 @@ export default class MapComponent {
   private async write<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
     if (this.saving) return null;
     this.saving = true;
-    const result = await this.request<T>(summary, send);
+    const result = await requestJson<T>(this.toastService, summary, send);
     this.saving = false;
     return result;
-  }
-
-  private async request<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
-    try {
-      const response = await send();
-      if (response.ok) return await response.json();
-      this.toastService.add({ severity: 'error', summary, detail: await response.text() });
-    } catch {
-      this.toastService.add({ severity: 'error', summary, detail: 'Network error' });
-    }
-    return null;
   }
 
   private fit(points: Coordinate[]) {

@@ -23,6 +23,17 @@ export type SavedGraph = {
 /** The recorded data to save: a whole Run's, or from one time to another (epoch ms, both included). */
 export type RecordedSpan = { runId: number } | { fromMs: number; toMs: number };
 
+/** Recorded data that is on the graph page, to save as a graph. */
+export type RecordedGraph = {
+  /** What it is, such as "Run #3". */
+  source: string;
+  topics: string[];
+  span: RecordedSpan;
+};
+
+/** Some lines over one time window, in their own times. */
+export type ViewWindow = { from: number; to: number; lineIds: number[] };
+
 /** When a saved graph starts and ends, over all its lines. */
 export function savedSpan({ lines }: SavedGraph): { startMs: number; endMs: number } {
   return {

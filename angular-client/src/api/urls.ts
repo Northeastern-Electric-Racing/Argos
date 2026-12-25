@@ -47,6 +47,15 @@ const addTrack = () => `${baseURL}/tracks/add`;
 const editTrackLine = (id: number, kind: LineKind) => `${baseURL}/tracks/edit/${id}/${kind}`;
 const deleteTrack = (id: number) => `${baseURL}/tracks/delete/${id}`;
 
+/* Saved graphs */
+const listSavedGraphs = () => `${baseURL}/graphs`;
+const viewSavedLines = (columns: number, windows: string[]) =>
+  `${baseURL}/graphs/view?columns=${columns}${windows.map((window) => `&window=${window}`).join('')}`;
+const saveRecordedGraph = () => `${baseURL}/graphs/add/recorded`;
+const importSavedGraph = () => `${baseURL}/graphs/add`;
+const exportSavedGraph = (id: number) => `${baseURL}/graphs/export/${id}`;
+const deleteSavedGraph = (id: number) => `${baseURL}/graphs/delete/${id}`;
+
 /* Trace */
 const getTrace = (runId: number) => `${baseURL}/trace/${runId}`;
 
@@ -92,6 +101,13 @@ export const urls = {
   addTrack,
   editTrackLine,
   deleteTrack,
+
+  listSavedGraphs,
+  viewSavedLines,
+  saveRecordedGraph,
+  importSavedGraph,
+  exportSavedGraph,
+  deleteSavedGraph,
 
   getTrace,
 

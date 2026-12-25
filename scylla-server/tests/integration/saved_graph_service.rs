@@ -56,7 +56,7 @@ fn file(name: &str, series: Vec<(&str, Vec<Line>)>) -> SavedGraphFile {
 }
 
 async fn import(argos_pool: &ArgosPoolHandle, file: SavedGraphFile) -> PublicSavedGraph {
-    saved_graph_controller::import_saved_graph(Extension(argos_pool.clone()), Json(file))
+    saved_graph_controller::import_saved_graph(Extension(argos_pool.clone()), Ok(Json(file)))
         .await
         .unwrap()
         .0

@@ -97,7 +97,7 @@ export function heldSlices(
   if (!detail || !overlaps || covers(overview, { min, max, columnMs })) return overview ? [slice(overview, min, max)] : [];
   const middle = slice(detail, min, max);
   if (!overview || (detail.from <= min && detail.to >= max)) return [middle];
-  const first = detail.times[0];
+  const [first] = detail.times;
   const last = detail.times[detail.times.length - 1];
   const before = slice(overview, min, Math.min(first, max));
   const after = slice(overview, Math.max(last, min), max);

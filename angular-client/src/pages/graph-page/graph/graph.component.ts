@@ -413,6 +413,12 @@ export default class CustomGraphComponent implements OnDestroy {
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
   }
 
+  /** Moves a zoomed view, at the zoom it has, to start at a time. */
+  showFrom(ms: number): void {
+    const { chart } = this;
+    if (chart && this.zoomed()) this.panBy(ms - chart.scales['x'].min);
+  }
+
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
   saveCsv = () => {
     const { chart } = this;

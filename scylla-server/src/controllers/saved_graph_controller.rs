@@ -2,7 +2,7 @@ use std::str::FromStr;
 
 use axum::{
     Extension, Json,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::{StatusCode, header},
     response::IntoResponse,
 };
@@ -239,8 +239,15 @@ pub async fn export_saved_graph(
 /// save an exported graph's file under a new id
 pub async fn import_saved_graph(
     Extension(argos_pool): Extension<ArgosPoolHandle>,
-    Json(SavedGraphFile { name, graph }): Json<SavedGraphFile>,
+    file: Result<Json<SavedGraphFile>, JsonRejection>,
 ) -> Result<Json<PublicSavedGraph>, ScyllaError> {
+    let Json(SavedGraphFile { name, graph }) = file.map_err(|rejection| match rejection {
+        // the file is the user's pick, so say what is wrong with it rather than with the request
+        JsonRejection::JsonDataError(_) | JsonRejection::JsonSyntaxError(_) => {
+            bad_request("That file is not an exported saved graph")
+        }
+        other => ScyllaError::HttpError(other.status(), other.body_text()),
+    })?;
     if graph.version != SAVED_GRAPH_FILE_VERSION {
         return Err(bad_request(format!(
             "Can't read version {} of the saved graph format",
@@ -359,7 +366,7 @@ mod tests {
     async fn import(name: &str, version: u32, points: Vec<(f64, f64)>) -> StatusCode {
         status(import_saved_graph(
             Extension(ArgosPoolHandle::default()),
-            Json(SavedGraphFile {
+            Ok(Json(SavedGraphFile {
                 name: name.to_owned(),
                 graph: SavedGraphFileGraph {
                     version,
@@ -370,7 +377,7 @@ mod tests {
                         lines: vec![points],
                     }],
                 },
-            }),
+            })),
         ))
         .await
     }
@@ -393,6 +400,28 @@ mod tests {
             import("Accel", 1, vec![(2.0, 1.0), (1.0, 1.0)]).await,
             StatusCode::BAD_REQUEST
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_of_something_else_is_refused_by_name() {
+        for body in [r#"{"name":"Pack","topicNames":["a"]}"#, "not json"] {
+            let request = axum::http::Request::put("/")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap();
+            let file = <Json<SavedGraphFile> as axum::extract::FromRequest<()>>::from_request(
+                request,
+                &(),
+            )
+            .await;
+
+            let refused = import_saved_graph(Extension(ArgosPoolHandle::default()), file).await;
+
+            assert!(
+                matches!(refused, Err(ScyllaError::HttpError(StatusCode::BAD_REQUEST, reason))
+                    if reason == "That file is not an exported saved graph")
+            );
+        }
     }
 
     #[tokio::test]

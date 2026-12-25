@@ -1,7 +1,7 @@
 import { computed, signal } from '@angular/core';
 import { SERIES_COLORS } from 'src/pages/graph-page/graph/graph-chart.utils';
 import { SavedLine, SavedView } from 'src/pages/graph-page/graph/saved-chart.utils';
-import { SavedGraph, SavedGraphLine, savedSpan, seriesKey } from 'src/utils/saved-graph.utils';
+import { SavedGraph, SavedGraphLine, savedSpan, seriesKey, ViewWindow } from 'src/utils/saved-graph.utils';
 import { GraphData } from 'src/utils/types.utils';
 import {
   covers,
@@ -14,9 +14,6 @@ import {
   Stretch,
   toGraphData
 } from './saved-view.utils';
-
-/** What to ask scylla-server for: some lines over one time window, in their own times. */
-export type ViewWindow = { from: number; to: number; lineIds: number[] };
 
 /** A saved graph open over the plot. */
 export type OpenGraph = {
@@ -300,6 +297,7 @@ export function createSavedOverlay(source: {
     isOpen,
     open,
     close,
+    closeAll: (): void => graphs().forEach(({ graph }) => close(graph.id)),
     setColorBy: colorChoice.set,
     /** Draws a graph `ms` later than lined up with the others; its points keep their times. */
     nudge: (graphId: number, ms: number): void =>

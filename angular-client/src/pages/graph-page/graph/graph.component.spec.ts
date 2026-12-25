@@ -976,6 +976,17 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expectWindow(c, 0, 150_000);
     });
 
+    it('moves a zoomed view to start at a time, at the zoom it has', async () => {
+      const { c } = await renderOverlay();
+      fixture.componentInstance.showFrom(20_000);
+      expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+
+      fixture.componentInstance.zoomBy(1.5);
+      fixture.componentInstance.showFrom(20_000);
+
+      expectWindow(c, 20_000, 70_000);
+    });
+
     it('stays zoomed on the same part of the saved graphs when they are lined up at another time', async () => {
       const { c } = await renderOverlay();
       const lineUp = async (origin: number) => {

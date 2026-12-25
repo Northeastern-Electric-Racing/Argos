@@ -1,6 +1,5 @@
 import { thinToColumns, visibleSlice } from 'src/pages/graph-page/graph/saved-chart.utils';
-import { SavedGraph, SavedGraphLine } from 'src/utils/saved-graph.utils';
-import { ViewWindow } from './saved-overlay';
+import { SavedGraph, SavedGraphLine, ViewWindow } from 'src/utils/saved-graph.utils';
 import { Points, SeenLine } from './saved-view.utils';
 
 /** A column in scylla-server's packing (saved_points.rs): `scaled` whole numbers over 10^`decimals`. */

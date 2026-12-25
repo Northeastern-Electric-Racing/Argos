@@ -1,0 +1,111 @@
+<section class="flex flex-col gap-1.5 pt-1.5 font-sans text-ctrl-sm text-fg" aria-label="Saved graphs">
+  <div class="flex flex-wrap items-center gap-1.5">
+    <span aria-hidden="true" class="font-semibold">Color by</span>
+    <div [class]="segmented.list" role="group" aria-label="Color saved lines by">
+      <button
+        type="button"
+        [class]="segmented.item"
+        [attr.aria-pressed]="overlay().colorBy() === 'graph'"
+        (click)="overlay().setColorBy('graph')"
+      >
+        Graph
+      </button>
+      <button
+        type="button"
+        [class]="segmented.item"
+        [attr.aria-pressed]="overlay().colorBy() === 'topic'"
+        (click)="overlay().setColorBy('topic')"
+      >
+        Topic
+      </button>
+    </div>
+    <argos-button [label]="allShown() ? 'Hide Topics' : 'Show Topics'" size="sm" variant="tonal" [onClick]="toggleAll" />
+    @if (live()) {
+      <argos-button label="Start at Now" size="sm" variant="tonal" [onClick]="emitStartNow" />
+    }
+    <p
+      class="m-0 ml-auto tabular-nums max-md:ml-0"
+      [class]="overlay().problem() ? 'text-warn' : 'text-fg-muted'"
+      [attr.role]="overlay().problem() ? 'alert' : null"
+    >
+      {{ status() }}
+    </p>
+  </div>
+
+  <div class="relative max-h-44 overflow-auto rounded-md border border-solid border-border">
+    <table [class]="tableClass">
+      <thead>
+        <tr>
+          <th scope="col" class="sticky top-0 left-0 z-2 min-w-36 bg-surface-2 px-2 py-1 text-left">Graph</th>
+          <th
+            scope="col"
+            class="sticky top-0 z-1 bg-surface-2 px-2 py-1 text-left whitespace-nowrap"
+            title="Draw a graph this much later; its points keep their times"
+          >
+            Shift (s)
+          </th>
+          @for (topic of overlay().topics(); track topic.key) {
+            <th scope="col" class="sticky top-0 z-1 min-w-24 bg-surface-2 px-1 py-1 text-left">
+              <button
+                type="button"
+                class="flex min-h-6 cursor-pointer items-center gap-1.5 rounded-sm border-0 bg-transparent px-1 text-ctrl-sm font-semibold whitespace-nowrap text-fg not-aria-pressed:text-fg-muted hover:bg-fg/8 focus-visible:focus-ring"
+                [attr.aria-pressed]="topic.shown"
+                [title]="(topic.shown ? 'Hide ' : 'Show ') + topic.topic"
+                (click)="overlay().toggleTopic(topic.key)"
+              >
+                @if (!topic.shown) {
+                  <ui-icon name="visibility_off" size="xs" />
+                } @else if (overlay().colorBy() === 'topic') {
+                  <span class="size-2.5 flex-none rounded-full" [style.background]="topic.color"></span>
+                }
+                {{ shortName(topic) }}
+                @if (topic.unit) {
+                  <span class="font-normal text-fg-muted">{{ topic.unit }}</span>
+                }
+              </button>
+            </th>
+          }
+        </tr>
+      </thead>
+      <tbody>
+        @for (row of rows(); track row.open.graph.id) {
+          <tr class="*:border-t *:border-solid *:border-border">
+            <th scope="row" class="sticky left-0 max-w-56 bg-surface-1 px-2 py-0.5 text-left font-normal">
+              <span class="flex items-center gap-1.5" [title]="describe(row.open.graph)">
+                @if (overlay().colorBy() === 'graph') {
+                  <span class="size-2.5 flex-none rounded-full" [style.background]="row.open.color"></span>
+                }
+                <span class="truncate">{{ row.open.graph.name }}</span>
+                <button
+                  data-close-graph
+                  uiIconButton
+                  type="button"
+                  size="sm"
+                  class="ml-auto flex-none"
+                  [attr.aria-label]="'Close ' + row.open.graph.name"
+                  (click)="onClose(row.open, $index)"
+                >
+                  <ui-icon name="close" />
+                </button>
+              </span>
+            </th>
+            <td class="px-2 py-0.5">
+              <input
+                type="number"
+                uiInput="sm"
+                [class]="shiftInputClass"
+                step="0.1"
+                [value]="row.open.nudgeMs / 1000"
+                [attr.aria-label]="'Shift ' + row.open.graph.name + ' by seconds'"
+                (change)="onShift(row.open, $event)"
+              />
+            </td>
+            @for (cell of row.cells; track cell.key) {
+              <td class="px-2 py-0.5 tabular-nums" [title]="cell.time">{{ cell.text }}</td>
+            }
+          </tr>
+        }
+      </tbody>
+    </table>
+  </div>
+</section>
