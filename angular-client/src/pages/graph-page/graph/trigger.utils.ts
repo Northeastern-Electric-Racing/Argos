@@ -108,16 +108,19 @@ export function createTrigger(source: {
   const armed = linkedSignal({ source: session, computation: () => false });
   const linedUp = linkedSignal({ source: session, computation: (): Crossing | undefined => undefined });
 
+  /** Armed or lined up. */
+  const inUse = computed(() => armed() || linedUp() !== undefined);
+
   const signals = computed(() =>
     savedGraph()
       .map(({ key }) => key)
       .filter((key) => plottable()(key))
   );
   const key = linkedSignal<{ saved: readonly SavedSeries[]; keys: string[]; inUse: boolean }, string | undefined>({
-    source: () => ({ saved: savedGraph(), keys: signals(), inUse: armed() || linedUp() !== undefined }),
+    source: () => ({ saved: savedGraph(), keys: signals(), inUse: inUse() }),
     // Kept while in use, even off the live graph: the saved graph is lined up on it
-    computation: ({ saved, keys, inUse }, previous) =>
-      previous?.value !== undefined && (keys.includes(previous.value) || (inUse && saved === previous.source.saved))
+    computation: ({ saved, keys, inUse: keep }, previous) =>
+      previous?.value !== undefined && (keys.includes(previous.value) || (keep && saved === previous.source.saved))
         ? previous.value
         : keys[0]
   });
@@ -172,6 +175,7 @@ export function createTrigger(source: {
     range,
     /** Armed and not fired yet: the live lines are held back. */
     waiting,
+    inUse,
     /** The live crossing the saved graph is lined up on. */
     linedUp: linedUp.asReadonly(),
     /** How far the saved graph is moved from where it started (ms, later for positive); 0 until lined up. */

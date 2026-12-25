@@ -11,7 +11,7 @@
         variant="tonal"
         [onClick]="toggleTrigger"
         [ariaPressed]="showTrigger()"
-        [disabled]="trigger.waiting()"
+        [disabled]="trigger.inUse()"
       />
     }
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />

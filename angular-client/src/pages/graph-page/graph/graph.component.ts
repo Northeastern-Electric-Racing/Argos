@@ -151,8 +151,8 @@ export default class CustomGraphComponent implements OnDestroy {
   }
   readonly canTrigger = computed(() => this.realTime() && this.savedGraph().length > 0);
   protected readonly triggerOpen = signal(false);
-  /** Kept in view while it waits, to say why there are no live lines. */
-  protected readonly showTrigger = computed(() => this.canTrigger() && (this.triggerOpen() || this.trigger.waiting()));
+  /** Kept in view while in use: it says why there are no live lines, then that the saved graph is shifted. */
+  protected readonly showTrigger = computed(() => this.canTrigger() && (this.triggerOpen() || this.trigger.inUse()));
   private triggerMarker = createTriggerMarker(() => {
     const [key, level] = [this.trigger.key(), this.trigger.level()];
     if (!this.showTrigger() || key === undefined || level === null) return undefined;

@@ -973,6 +973,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
         expect(shiftShown()).toBe('7000');
         expect(fixture.componentInstance.savedShiftMs()).toBe(7_000);
+        // The shift can't be hidden by closing the trigger
+        expect(button('Start on trigger')!.disabled).toBe(true);
         savedLaunchPx().forEach((px) => expect(px).toBeCloseTo(livePx(c, 13_000 + PERIOD), 0));
         // The live run-up to the launch is drawn too, back to where the saved graph now starts
         expect((c.data.datasets[0] as { samples?: GraphData[] }).samples![0].x).toBe(LIVE_START);
@@ -1033,6 +1035,7 @@ describe('CustomGraphComponent (Chart.js)', () => {
         await click('Put back');
 
         expect(shiftShown()).toBe('0');
+        expect(button('Start on trigger')!.disabled).toBe(false);
         expectWindow(c, WINDOW.min, WINDOW.max);
         expect(savedLaunchPx()).toEqual(before);
         expect(c.data.datasets[0].data.length).toBeGreaterThan(0);
