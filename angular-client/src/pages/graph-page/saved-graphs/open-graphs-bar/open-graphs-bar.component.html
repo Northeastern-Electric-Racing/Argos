@@ -31,5 +31,6 @@
   @if (live()) {
     <argos-button label="Start From Now" size="sm" variant="tonal" [onClick]="onStartFromNow" />
   }
-  <span class="px-1 text-fg-muted tabular-nums" data-detail>{{ detail() }}</span>
+  <!-- On a line of its own, whatever it says, so the graph under it never moves as it zooms -->
+  <p class="m-0 min-h-4 w-full px-1 text-fg-muted tabular-nums" data-detail>{{ detail() }}</p>
 }
