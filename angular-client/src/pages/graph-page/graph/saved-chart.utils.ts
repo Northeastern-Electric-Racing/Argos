@@ -43,9 +43,17 @@ export function seriesExtent(times: TimeColumn, values: ValueColumn, min: number
   const { raw } = values;
   let lo = start;
   let hi = start;
+  let lowest = raw[start];
+  let highest = lowest;
   for (let i = start + 1; i < end; i++) {
-    if (raw[i] < raw[lo]) lo = i;
-    if (raw[i] > raw[hi]) hi = i;
+    const value = raw[i];
+    if (value < lowest) {
+      lowest = value;
+      lo = i;
+    } else if (value > highest) {
+      highest = value;
+      hi = i;
+    }
   }
   return { min: valueAt(values, lo), max: valueAt(values, hi) };
 }
@@ -78,10 +86,19 @@ export function thinToColumns(
     const nextColumn = from + (Math.floor((offsets[i] - from) / columnWidth) + 1) * columnWidth;
     let lo = i;
     let hi = i;
+    let lowest = raw[i];
+    let highest = lowest;
     let j = i + 1;
+    // Each number is read once: the columns' types differ from line to line, which makes reading them the slow part
     for (; j < end && offsets[j] < nextColumn; j++) {
-      if (raw[j] < raw[lo]) lo = j;
-      if (raw[j] > raw[hi]) hi = j;
+      const value = raw[j];
+      if (value < lowest) {
+        lowest = value;
+        lo = j;
+      } else if (value > highest) {
+        highest = value;
+        hi = j;
+      }
     }
     emit(i);
     emit(Math.min(lo, hi));
