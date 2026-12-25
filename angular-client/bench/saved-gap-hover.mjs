@@ -7,6 +7,7 @@
 // <url> is the client's origin, or its /overlay-bench URL when it's served under a path. --baseline is the same page of
 // the build to compare smoothness with (#1099 as it was): each round measures both, taking turns to go first, so other
 // work on the machine falls on both alike. --cpu slows the page's main thread that many times, as a slower laptop would.
+// Software rendering, or the GPU with BENCH_GPU=1 (ANGLE on Metal, macOS), as overlay-bench.mjs.
 //
 // accuracy (?uneven=1: topics at 10 to 1000 ms, with gaps, against curves whose true value is known at any time):
 //   - reading: how far each saved value shown is from this script's own straight line between the saved samples
@@ -218,11 +219,14 @@ async function smoothness(browser, url, hover) {
 }
 
 const { chromium } = await loadPlaywright();
-const flags = ['--use-mock-keychain', '--enable-precise-memory-info'];
+const flags = [
+  '--use-mock-keychain',
+  ...(process.env.BENCH_GPU ? ['--enable-gpu', '--use-angle=metal', '--ignore-gpu-blocklist'] : [])
+];
 const browser = await chromium.launch(
   args.includes('--headed') ? { channel: 'chrome', headless: false, args: flags } : { args: flags }
 );
-const output = { headless: !args.includes('--headed'), cpuSlowedBy: cpu };
+const output = { headless: !args.includes('--headed'), gpu: !!process.env.BENCH_GPU, cpuSlowedBy: cpu };
 try {
   output.accuracy = await accuracy(browser);
   output.smoothness = { away: {}, hover: {} };
