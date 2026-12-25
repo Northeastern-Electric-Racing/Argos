@@ -124,23 +124,32 @@ function createUser(page) {
       await page.mouse.move(to, y, { steps: 8 });
       await page.mouse.up();
     },
-    /** How much later (ms) the live launch is than the saved one, as seen; 0 once the saved line is under the live. */
-    async seeGap() {
+    /**
+     * How much later (ms) the live launch is than the saved one, as seen; 0 once the saved line is under the live. And
+     * how far earlier and later the saved launch can slide and still be well inside the plot.
+     */
+    async look() {
       await settle(page);
       const { live, saved } = await page.evaluate(findLaunches, CLIMB_PX);
       if (live === null || saved === null) throw new Error('no launch in view');
       const { min, max, left, right } = await xAxis(page);
-      const px = live - saved;
-      return Math.abs(px) < HIDDEN_PX ? 0 : (px * (max - min)) / (right - left);
+      const ms = (px) => (px * (max - min)) / (right - left);
+      const gap = Math.abs(live - saved) < HIDDEN_PX ? 0 : ms(live - saved);
+      return { gap, room: { earlier: ms(saved - left - 25), later: ms(right - saved - 25) } };
     }
   };
 }
 
-/** Nudges with whichever step leaves the smallest gap, looking again after each, until none helps. */
+/**
+ * Nudges with whichever step leaves the smallest gap without losing sight of the launch, looking again after each,
+ * until none helps.
+ */
 async function nudgeUntilLinedUp(user, steps, nudge) {
   for (let i = 0; i < 100; i++) {
-    const gap = await user.seeGap();
-    const best = steps.reduce((a, b) => (Math.abs(gap - b.ms) < Math.abs(gap - a.ms) ? b : a));
+    const { gap, room } = await user.look();
+    const best = steps
+      .filter(({ ms }) => ms > -room.earlier && ms < room.later)
+      .reduce((a, b) => (Math.abs(gap - b.ms) < Math.abs(gap - a.ms) ? b : a));
     if (Math.abs(gap - best.ms) >= Math.abs(gap)) return;
     await nudge(best.name);
     user.tally.nudges++;
@@ -172,7 +181,7 @@ const methods = {
       // Read to the 0.1 s the whole Run shows, then to the 0.01 s the zoomed view does
       const step = total === 0 ? 100 : 10;
       for (let i = 0; i < 5; i++) {
-        const gap = Math.round((await user.seeGap()) / step) * step;
+        const gap = Math.round((await user.look()).gap / step) * step;
         if (gap === 0) return;
         total += gap;
         await user.click(field(page), 'field');
@@ -225,7 +234,7 @@ async function trial(browser, method, runs, seed) {
     ...user.tally,
     // At the whole Run, where only nudges redraw the saved graph
     redrawsPerNudge: nudges ? draws / nudges : null,
-    shownAsSet: Number(shown) * 1000 === offset,
+    shownAsSet: Math.round(Number(shown) * 1000) === offset,
     pointsUnchanged: checksumAfter === checksum,
     outOfLinePx
   };
