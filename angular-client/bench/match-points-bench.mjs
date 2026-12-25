@@ -89,18 +89,26 @@ async function findLaunch({ png, scale, saved, steadyPx, colors, brake }) {
   const base = middleOf(first.map((ys) => ys[ys.length - 1])) + margin;
   const steady = Math.max(3, Math.round(steadyPx * scale));
   const stands = rows.map((ys) => ys.some((y) => y >= top && y <= base));
-  // The last column it stands in before it is gone for a while, seen elsewhere at least once: other lines can hide it
-  for (const x of seen) {
-    if (!stands[x] || stands.slice(x + 1, x + 1 + steady).filter(Boolean).length > 0.1 * steady) continue;
-    const moved = rows.slice(x + 1, x + 1 + steady).filter((ys, i) => ys.length && !stands[x + 1 + i]);
-    if (!moved.length) continue;
-    // The tolerance can end the search a little early: on to where it really leaves
-    let last = x;
-    for (let next = x + 1; next <= last + 3 * scale; next++) if (stands[next]) last = next;
-    const middle = (top + base) / 2;
-    return { x: (last + 1) / scale, y: middle / scale, reach: (middleOf(moved.flat()) - middle) / scale };
-  }
-  return null;
+  // Clear of there; well clear on the live graph, whose saved trace can cover all but the line's edges
+  const clear = saved || steadyPx < 10 ? 0 : 15 * scale;
+  const moved = rows.map((ys) => ys.filter((y) => y < top - clear || y > base + clear));
+  const share = (columns, x) => columns.slice(x + 1, x + 1 + steady).filter(Boolean).length / steady;
+  const away = moved.map((ys) => ys.length > 0);
+  // Saved: the last column it stands in before it is gone for a while, though other lines may hide it then. Live: the
+  // first column it is elsewhere in for a while, though the saved trace may hide where it stood.
+  const x = saved
+    ? seen.find((at) => stands[at] && share(stands, at) <= 0.1 && share(away, at) > 0)
+    : seen.find((at) => away[at] && share(away, at) >= 0.6 && share(stands, at) <= 0.2);
+  if (x === undefined) return null;
+  // Either can be a little early or late: on, or back, to where it really leaves
+  let last = saved ? x : stands.lastIndexOf(true, x);
+  if (saved) for (let next = x + 1; next <= last + 3 * scale; next++) if (stands[next]) last = next;
+  const middle = (top + base) / 2;
+  return {
+    x: (x - last > steady ? x : last + 1) / scale,
+    y: middle / scale,
+    reach: (middleOf(moved.slice(x + 1, x + 1 + steady).flat()) - middle) / scale
+  };
 }
 
 /** In a blank page: which of `colors` fills the dot marking a pick, in a screenshot around it, or -1. */
