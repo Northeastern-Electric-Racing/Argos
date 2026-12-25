@@ -1,3 +1,4 @@
+import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { BehaviorSubject } from 'rxjs';
 import { Chart, type Plugin } from 'chart.js';
@@ -5,7 +6,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
-import { SavedSeries } from './saved-chart.utils';
+import { SavedLayer, SavedSeries, TimeView } from './saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -860,6 +861,190 @@ describe('CustomGraphComponent (Chart.js)', () => {
       fixture.destroy();
 
       expect(Chart.getChart(canvas)).toBeUndefined();
+    });
+
+    describe('saved graphs that load as they are viewed', () => {
+      /** A layer that gives what `series` returns for a view, and records the views asked for. */
+      function layerOf(series: (view: TimeView) => SavedSeries[], keys = ['V 0']) {
+        const views: TimeView[] = [];
+        const version = signal(0);
+        const layer: SavedLayer = {
+          keys,
+          version,
+          series: (view) => {
+            views.push(view);
+            return series(view);
+          }
+        };
+        return { layer, version, views };
+      }
+      const renderLayers = (savedLayers: SavedLayer[]) =>
+        render({
+          valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])],
+          realTime: true,
+          xWindow: X_WINDOW,
+          savedLayers
+        });
+      const drawnPoints = (i = 0) => savedChart().data.datasets[i].data as GraphData[];
+      const everySecondUntil = (end: number) =>
+        Array.from({ length: end / 1_000 + 1 }, (_, i): [number, number] => [i * 1_000, i % 7]);
+
+      it('asks for the time and width in view, again on a zoom, and draws what it gets in line', async () => {
+        const { layer, views } = layerOf(() => SAVED);
+        const c = await renderLayers([layer]);
+
+        expect(views.at(-1)).toEqual({ ...X_WINDOW, width: CHART_SIZE.width });
+        expect(drawnPoints()).toEqual(SAVED_POINTS.map(([x, y]) => ({ x, y })));
+        expectInLine(c);
+
+        fixture.componentInstance.zoomBy(1.5);
+
+        expect(views.at(-1)).toEqual({ min: 25_000, max: 75_000, width: CHART_SIZE.width });
+      });
+
+      it('redraws, and fits the y-axis again, once more detail has loaded', async () => {
+        let loaded = SAVED;
+        const { layer, version } = layerOf(() => loaded);
+        const c = await renderLayers([layer]);
+
+        loaded = [saved('V 0', [...SAVED_POINTS.slice(0, 1), [25_000, 900], ...SAVED_POINTS.slice(1)])];
+        version.set(1);
+        await settle();
+
+        expect(drawnPoints().length).toBe(4);
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(900);
+        expectInLine(c);
+      });
+
+      it('leaves the saved chart alone on live frames while nothing more has loaded', async () => {
+        const { layer } = layerOf(() => SAVED);
+        const voltage = topic('V', [{ x: 1_000, y: 1 }]);
+        await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedLayers: [layer] });
+        const drawn = vi.fn();
+        fixture.componentInstance.savedChartDrawn.subscribe(drawn);
+
+        voltage.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+
+        expect(drawn).not.toHaveBeenCalled();
+      });
+
+      it('draws a graph saved at another time where it lines up, leaving its times as saved', async () => {
+        const dayBefore = -86_400_000;
+        const series = saved(
+          'V 0',
+          SAVED_POINTS.map(([x, y]) => [x + dayBefore, y])
+        );
+        const times = Array.from(series.times);
+        const { layer } = layerOf(() => [{ ...series, shiftMs: -dayBefore }]);
+        const c = await renderLayers([layer]);
+
+        expect(drawnPoints()).toEqual(SAVED_POINTS.map(([x, y]) => ({ x, y })));
+        expect(Array.from(series.times)).toEqual(times);
+        expect(c.scales['y'].min).toBeLessThanOrEqual(-50);
+      });
+
+      it('draws the same topic of several graphs apart, each in its own color, and drops a closed one', async () => {
+        const run = (id: string, color: string) => layerOf(() => [{ ...SAVED[0], id, color }]).layer;
+        const first = run('1: V 0', '#ff0000');
+        await renderLayers([first, run('2: V 0', '#00ff00')]);
+
+        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff000099', '#00ff0099']);
+
+        fixture.componentRef.setInput('savedLayers', [first]);
+        await settle();
+
+        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff000099']);
+      });
+
+      it('draws every sample in view once they fit, with a dot on each when there is room', async () => {
+        const { layer } = layerOf(() => [saved('V 0', everySecondUntil(100_000))]);
+        const drawn = vi.fn();
+        await renderLayers([layer]);
+        fixture.componentInstance.savedChartDrawn.subscribe(drawn);
+
+        expect(drawnPoints().length).toBe(101);
+        expect(savedChart().data.datasets[0]).toMatchObject({ pointRadius: 0 });
+
+        fixture.componentInstance.zoomBy(1.5);
+
+        expect(drawn.mock.lastCall![0]).toMatchObject({ drawn: 51, saved: 51 });
+        expect(savedChart().data.datasets[0]).toMatchObject({ pointRadius: 2 });
+      });
+
+      it('says how many of the samples saved in the view it drew, when a thinned copy stands in for them', async () => {
+        const { layer } = layerOf(() => [{ ...SAVED[0], savedInView: 12_000 }]);
+        const drawn = vi.fn();
+        await renderLayers([layer]);
+        fixture.componentInstance.savedChartDrawn.subscribe(drawn);
+
+        fixture.componentInstance.zoomBy(1.5);
+
+        expect(drawn.mock.lastCall![0]).toMatchObject({ drawn: 1, saved: 12_000 });
+      });
+
+      it('gives a topic with no live data its color, legend entry and axis, which live data then joins', async () => {
+        const current = topic('I', []);
+        const series = [SAVED[0], saved('I 0', SAVED_POINTS)];
+        const { layer } = layerOf(() => series, ['V 0', 'I 0']);
+        const c = await render({
+          valuesSubject: [topic('V', []), current],
+          realTime: true,
+          xWindow: X_WINDOW,
+          showMultipleYAxes: true,
+          savedLayers: [layer]
+        });
+
+        expect(c.legend!.legendItems!.map(({ text }) => text)).toEqual(['V 0', 'I 0']);
+        expect(savedChart().data.datasets.map(({ yAxisID }) => yAxisID)).toEqual(['y', 'y1']);
+        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(
+          c.data.datasets.map(({ borderColor }) => `${borderColor as string}99`)
+        );
+
+        current.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+
+        expect(c.data.datasets[1].data).toEqual([{ x: 2_000, y: 3 }]);
+      });
+
+      it("hides a topic's saved lines with its live one, from the legend", async () => {
+        const { layer } = layerOf(() => [SAVED[0], saved('I 0', [[0, 900]])], ['V 0', 'I 0']);
+        const c = await renderLayers([layer]);
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(900);
+
+        c.hide(1);
+
+        expect(savedChart().data.datasets.map(({ label }) => label)).toEqual(['V 0']);
+        expect(c.scales['y'].max).toBeLessThan(100);
+      });
+
+      it('keeps every live point in the saved window, however short the live range', async () => {
+        const voltage = topic('V', [{ x: 1_000, y: 1 }]);
+        const { layer } = layerOf(() => SAVED);
+        const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedLayers: [layer] });
+
+        for (let x = 2_000; x <= 90_000; x += 1_000) voltage.updates.next([[{ x, y: 1 }]]);
+        await settle();
+
+        expect((c.data.datasets[0].data as GraphData[])[0].x).toBe(1_000);
+      });
+
+      it('shares the pixel columns out among many lines, so that ten graphs draw about as fast as four', async () => {
+        const n = 50_000;
+        const points = Array.from({ length: n }, (_, i): [number, number] => [(i * X_WINDOW.max) / n, Math.sin(i)]);
+        const lines = Array.from({ length: 200 }, (_, i) => ({ ...saved('V 0', points.slice(0, 20_000)), id: `${i}` }));
+        const { layer, views } = layerOf(
+          () => lines,
+          lines.map(({ key }) => key)
+        );
+        await renderLayers([layer]);
+
+        const total = savedChart().data.datasets.reduce((sum, { data }) => sum + data.length, 0);
+        expect(views.at(-1)!.width).toBe(200);
+        expect(total).toBeLessThanOrEqual(4 * 40_200);
+        // The peaks are still there
+        expect(Math.max(...drawnPoints().map(({ y }) => y))).toBe(Math.max(...points.slice(0, 20_000).map(([, y]) => y)));
+      });
     });
 
     describe('alignment guard', () => {
