@@ -29,6 +29,67 @@ export function buildSavedGraph(start: number): SavedSeries[] {
   });
 }
 
+/** The uneven bench's saved graph is short, so single samples are visible. */
+export const UNEVEN_DURATION_MS = 2 * 60 * 1000;
+
+/**
+ * A topic of the uneven bench (`?uneven=1`): its curve over the ms since the start, and how often each graph samples it
+ * (never, without a period), with or without the 3 s in every 10 that a dropout loses.
+ */
+type UnevenTopic = {
+  label: string;
+  curve: (t: number) => number;
+  livePeriodMs?: number;
+  savedPeriodMs?: number;
+  liveGaps?: boolean;
+  savedGaps?: boolean;
+};
+
+const swing = (i: number) => (t: number) => 20 * i + 10 * Math.sin((2 * Math.PI * t) / ((5 + i) * 1000));
+
+/** Topics as uneven as a car's: other rates in each graph, dropouts in either, and topics only one of them has. */
+export const UNEVEN_TOPICS: UnevenTopic[] = [
+  { label: 'Bench/Fast', curve: (t) => benchValue(0, t), livePeriodMs: 10, savedPeriodMs: 10 },
+  { label: 'Bench/Half', curve: (t) => benchValue(1, t), livePeriodMs: 10, savedPeriodMs: 20 },
+  { label: 'Bench/Tenth', curve: swing(2), livePeriodMs: 20, savedPeriodMs: 100 },
+  { label: 'Bench/Slow', curve: swing(3), livePeriodMs: 100, savedPeriodMs: 500 },
+  // Saved too slowly for its 137 ms ripple, which no reading between its samples can show
+  { label: 'Bench/Undersampled', curve: (t) => benchValue(4, t), livePeriodMs: 10, savedPeriodMs: 1000 },
+  { label: 'Bench/Slowest', curve: swing(5), livePeriodMs: 1000, savedPeriodMs: 1000 },
+  { label: 'Bench/SavedGaps', curve: swing(6), livePeriodMs: 10, savedPeriodMs: 10, savedGaps: true },
+  { label: 'Bench/LiveGaps', curve: swing(7), livePeriodMs: 10, savedPeriodMs: 100, liveGaps: true },
+  { label: 'Bench/LiveOnly', curve: swing(8), livePeriodMs: 10 },
+  // Steps between whole-number states
+  { label: 'Bench/State', curve: (t) => 180 + 5 * (Math.floor(t / 3000) % 3), livePeriodMs: 100, savedPeriodMs: 100 },
+  { label: 'Bench/SavedOnly', curve: swing(10), savedPeriodMs: 100 }
+];
+
+const inDropout = (t: number) => t % 10_000 >= 6_500 && t % 10_000 < 9_500;
+/** Two decimals, as telemetry comes, rather than a double's every digit. */
+const measured = (value: number) => Math.round(value * 100) / 100;
+
+/** The live value of a topic `t` ms (a multiple of BENCH_PERIOD_MS) after the start, or undefined when none is due. */
+export function unevenSample({ curve, livePeriodMs, liveGaps }: UnevenTopic, t: number): number | undefined {
+  if (!livePeriodMs || t % livePeriodMs !== 0 || (liveGaps && inDropout(t))) return undefined;
+  return measured(curve(t));
+}
+
+/** The uneven bench's saved graph: the same curves 1 s later, each topic on its own clock. */
+export function buildUnevenGraph(start: number): SavedSeries[] {
+  return UNEVEN_TOPICS.flatMap(({ label, curve, savedPeriodMs, savedGaps }) => {
+    if (!savedPeriodMs) return [];
+    const times: number[] = [];
+    for (let t = 3; t <= UNEVEN_DURATION_MS; t += savedPeriodMs) if (!savedGaps || !inDropout(t)) times.push(t);
+    return [
+      {
+        key: `${label} 0`,
+        times: Float64Array.from(times, (t) => start + t),
+        values: Float64Array.from(times, (t) => measured(curve(t + SAVED_SHIFT_MS)))
+      }
+    ];
+  });
+}
+
 /** The sample times due from `next` up to `now`, every BENCH_PERIOD_MS, so a late timer catches up. */
 export function dueTimes(next: number, now: number): number[] {
   const times: number[] = [];
