@@ -1,5 +1,4 @@
-import { Component, inject, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Component, computed, inject, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -13,30 +12,21 @@ import VStackComponent from 'src/components/vstack/vstack.component';
   changeDetection: ChangeDetectionStrategy.Eager,
   imports: [InfoBackgroundComponent, ConnectionDotWithMessageComponent, TypographyComponent, VStackComponent]
 })
-export class CRCComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
+export class CRCComponent {
   storage = inject(Storage);
-  pecErrorChip: number | undefined = undefined;
-
-  ngOnInit(): void {
-    this.storage
-      .get(topics.pecErrorChip())
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        if (parseFloat(value.time) > Date.now() - 4000) {
-          this.pecErrorChip = parseInt(value.values[0]);
-        } else {
-          this.pecErrorChip = undefined;
-        }
-      });
-  }
+  private readonly latest = this.storage.watch(() => topics.pecErrorChip());
+  /** The chip of the last error, while it is under 4 s old when it arrives. */
+  private readonly pecErrorChip = computed(() => {
+    const value = this.latest();
+    return value !== undefined && parseFloat(value.time) > Date.now() - 4000 ? parseInt(value.values[0]) : undefined;
+  });
 
   getStatusColor = (): string => {
-    const dotColor = this.pecErrorChip === undefined ? '#19ff30' : 'red';
+    const dotColor = this.pecErrorChip() === undefined ? '#19ff30' : 'red';
     return dotColor;
   };
 
   getStatusMessage = (): string => {
-    return this.pecErrorChip === undefined ? 'Clear' : 'Warning!';
+    return this.pecErrorChip() === undefined ? 'Clear' : 'Warning!';
   };
 }

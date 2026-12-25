@@ -1,4 +1,14 @@
-import { Component, computed, effect, inject, input, OnInit, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
+import {
+  Component,
+  computed,
+  effect,
+  inject,
+  input,
+  OnInit,
+  DestroyRef,
+  ChangeDetectionStrategy,
+  signal
+} from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Segment } from 'src/utils/bms.utils';
 import { HeatMapService, HeatMapView } from 'src/services/heat-map.service';
@@ -67,7 +77,9 @@ export class SegmentHeatmapComponent implements OnInit {
 
   alphaCells!: Readonly<CellReading[]>;
   betaCells!: Readonly<CellReading[]>;
-  view!: HeatMapView;
+  readonly view = signal<HeatMapView>(HeatMapView.Voltage);
+  /** Read with the cells: the service changes them in place, and counts each change here. */
+  private cellsRevision = computed(() => this.cellService.revisionOf(this.segment())());
 
   constructor() {
     // Holds its segment's cell topics while shown; the segment page reuses this component for the next segment, so the hold follows it.
@@ -80,7 +92,7 @@ export class SegmentHeatmapComponent implements OnInit {
       // Initialize view from the service (ties it to the per-segment BehaviorSubject)
       const viewSub = this.heatMapService.getCurrentView(this.segment());
       if (viewSub) {
-        this.view = viewSub.value;
+        this.view.set(viewSub.value);
       }
     });
   }
@@ -89,7 +101,7 @@ export class SegmentHeatmapComponent implements OnInit {
     const viewSub = this.heatMapService.getCurrentView(this.segment());
     if (viewSub) {
       viewSub.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((view) => {
-        this.view = view;
+        this.view.set(view);
       });
     }
   }
@@ -128,7 +140,8 @@ export class SegmentHeatmapComponent implements OnInit {
 
   /** Beta chip cells (top row in the hex grid, reversed to match physical layout) */
   get betaDisplayCells(): DisplayCell[] {
-    if (this.view === HeatMapView.Temperature) {
+    this.cellsRevision();
+    if (this.view() === HeatMapView.Temperature) {
       return this.toThermDisplayCells(this.betaCells, BETA_THERM_CELL_MAP, true).reverse();
     }
     return this.toDisplayCells(this.betaCells).reverse();
@@ -136,31 +149,32 @@ export class SegmentHeatmapComponent implements OnInit {
 
   /** Alpha chip cells (bottom row in the hex grid) */
   get alphaDisplayCells(): DisplayCell[] {
-    if (this.view === HeatMapView.Temperature) {
+    this.cellsRevision();
+    if (this.view() === HeatMapView.Temperature) {
       return this.toThermDisplayCells(this.alphaCells, ALPHA_THERM_CELL_MAP);
     }
     return this.toDisplayCells(this.alphaCells);
   }
 
   private getCellValue(cell: CellReading): number | undefined {
-    if (this.view === HeatMapView.Temperature) return cell.temp;
-    if (this.view === HeatMapView.Voltage) return cell.voltage;
-    if (this.view === HeatMapView.SVolts) return cell.svolts;
+    if (this.view() === HeatMapView.Temperature) return cell.temp;
+    if (this.view() === HeatMapView.Voltage) return cell.voltage;
+    if (this.view() === HeatMapView.SVolts) return cell.svolts;
     return undefined;
   }
 
   private getCellBoolValue(cell: CellReading): boolean | undefined {
-    if (this.view === HeatMapView.Balancing) return cell.balancing;
-    if (this.view === HeatMapView.CvsFailure) return cell.cvs;
-    if (this.view === HeatMapView.OpenWire) return cell.ow;
+    if (this.view() === HeatMapView.Balancing) return cell.balancing;
+    if (this.view() === HeatMapView.CvsFailure) return cell.cvs;
+    if (this.view() === HeatMapView.OpenWire) return cell.ow;
     return undefined;
   }
 
   getColor(cell: DisplayCell): string {
-    if (this.view === HeatMapView.CvsFailure || this.view === HeatMapView.OpenWire)
+    if (this.view() === HeatMapView.CvsFailure || this.view() === HeatMapView.OpenWire)
       return this.getCvsFailureColor(cell.boolValue);
-    if (this.view === HeatMapView.Balancing) return this.getBalancingColor(cell.boolValue);
-    if (this.view === HeatMapView.Temperature) return this.getTempColor(cell.value);
+    if (this.view() === HeatMapView.Balancing) return this.getBalancingColor(cell.boolValue);
+    if (this.view() === HeatMapView.Temperature) return this.getTempColor(cell.value);
     return this.getVoltColor(cell.value);
   }
 

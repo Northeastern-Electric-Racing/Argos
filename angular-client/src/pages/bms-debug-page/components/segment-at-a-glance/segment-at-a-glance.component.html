@@ -2,7 +2,7 @@
   <hstack justifyContent="space-evenly">
     <!-- Voltage -->
     <info-value-display
-      [value]="this.voltage"
+      [value]="voltage()"
       unit="V"
       [precision]="2"
       subtitle="Avg Voltage"
@@ -13,30 +13,30 @@
 
     <!-- Temperature -->
     <info-value-display
-      [value]="temperature"
+      [value]="temperature()"
       unit="C"
       subtitle="Average Temperature"
-      [widget]="this.thermometerConfigSegment"
+      [widget]="thermometerConfigSegment()"
       [enableWidget]="this.enableWidgets"
     />
     <div class="h-12.5 w-0.5 bg-border-strong"></div>
 
     <!-- Chip Alpha Temperature -->
     <info-value-display
-      [value]="this.alphaChipTemp"
+      [value]="alphaChipTemp()"
       unit="C"
       subtitle="Chip Alpha Temperature"
-      [widget]="this.thermometerConfigAlphaChip"
+      [widget]="thermometerConfigAlphaChip()"
       [enableWidget]="this.enableWidgets"
     />
     <div class="h-12.5 w-0.5 bg-border-strong"></div>
 
     <!-- Chip Beta Temperature -->
     <info-value-display
-      [value]="this.betaChipTemp"
+      [value]="betaChipTemp()"
       unit="C"
       subtitle="Chip Beta Temperature"
-      [widget]="this.thermometerConfigBetaChip"
+      [widget]="thermometerConfigBetaChip()"
       [enableWidget]="this.enableWidgets"
     />
     <div class="h-12.5 w-0.5 bg-border-strong"></div>
