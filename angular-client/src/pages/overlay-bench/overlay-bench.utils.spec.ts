@@ -62,6 +62,13 @@ describe('misalignmentPx', () => {
     expect(misalignmentPx(view(40, -20), view())).toBeCloseTo(80, 9);
   });
 
+  it('is 0 for a saved chart drawing every time as much later as it is shifted', () => {
+    const shifted = { ...view(), scales: { ...view().scales, x: linear(-250, 750, 40, 500) } };
+
+    expect(misalignmentPx(shifted, view(), 250)).toBeCloseTo(0, 9);
+    expect(misalignmentPx(shifted, view())).toBeCloseTo(115, 9);
+  });
+
   it("counts a difference in the canvases' sizes", () => {
     const saved = { ...view(), canvas: { width: 538, height: 300 } };
     expect(misalignmentPx(saved, view())).toBe(2);

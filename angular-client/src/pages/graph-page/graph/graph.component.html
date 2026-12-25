@@ -1,9 +1,31 @@
-<div class="flex size-full flex-col">
+<div class="flex size-full flex-col" (keydown.escape)="matching.cancel()">
   <!-- Above the canvas, so it never covers the plot, an axis or a tooltip; wraps where it doesn't fit (phones) -->
   <div
     class="flex flex-none flex-wrap justify-end gap-1.5 pb-1"
     title="Drag to zoom, shift-drag to pan, ctrl-scroll to zoom, double-click to reset"
   >
+    @if (savedGraph().length && !savedChartMisaligned()) {
+      <div
+        class="mr-auto flex flex-wrap items-center gap-1.5"
+        title="Click the same moment on both graphs to slide the saved one there. Zoom in first for a closer match; Alt-click picks exactly under the pointer."
+      >
+        <argos-button
+          #matchButton
+          [label]="matching.active() ? 'Cancel Match' : 'Match Points'"
+          size="sm"
+          variant="tonal"
+          [onClick]="toggleMatching"
+        />
+        <argos-button label="Reset Shift" size="sm" variant="tonal" [onClick]="resetShift" [disabled]="!savedShiftMs()" />
+        <p
+          role="status"
+          class="m-0 text-sm"
+          [class]="matching.active() ? 'rounded-sm bg-secondary px-2.5 py-1 font-bold text-on-accent' : 'text-fg'"
+        >
+          {{ matching.prompt() }}
+        </p>
+      </div>
+    }
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
@@ -21,7 +43,13 @@
     @if (savedGraph().length) {
       <!-- The saved graph, under the live chart's transparent canvas: a second Chart.js chart, which the live chart's
            savedChart plugin sizes, lines up and redraws -->
-      <canvas #savedCanvas data-layer="saved" class="pointer-events-none absolute top-0 left-0" aria-hidden="true"></canvas>
+      <canvas
+        #savedCanvas
+        data-layer="saved"
+        class="pointer-events-none absolute top-0 left-0"
+        [class.opacity-40]="matching.savedPicked()"
+        aria-hidden="true"
+      ></canvas>
     }
     <!-- A crosshair over the zoomable plot; the legend sets a pointer over its items. Positioned, so it paints over the
          saved chart. -->
@@ -32,9 +60,17 @@
       [data]="chartData"
       [options]="chartOptions"
       [plugins]="chartPlugins"
-      role="img"
-      aria-label="Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset."
-      (dblclick)="resetZoom()"
+      [attr.role]="matching.active() ? 'application' : 'img'"
+      [attr.tabindex]="matching.active() ? 0 : null"
+      [attr.aria-label]="
+        matching.active()
+          ? matching.prompt() + '. Arrow keys move the pointer, Enter picks, Escape cancels.'
+          : 'Telemetry graph of the selected topics. Drag to zoom, shift-drag to pan, double-click to reset.'
+      "
+      (pointerdown)="matching.press($event)"
+      (click)="matching.click($event)"
+      (keydown)="matching.key($event)"
+      (dblclick)="doubleClick()"
     ></canvas>
     @if (!hasData()) {
       <p class="pointer-events-none absolute inset-0 m-0 flex items-center justify-center text-md text-fg-muted">
