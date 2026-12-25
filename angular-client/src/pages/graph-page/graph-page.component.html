@@ -34,6 +34,17 @@
             @if (realTime === true) {
               <argos-button [onClick]="this.togglePause" [label]="isPaused ? 'Play' : 'Pause'" size="sm" variant="tonal" />
             }
+            @if (!onFaultPage) {
+              <argos-button [onClick]="onOpenGraph" label="Open Graph" size="sm" variant="tonal" />
+              <input
+                #savedGraphInput
+                type="file"
+                accept=".json,.png"
+                class="hidden"
+                aria-hidden="true"
+                (change)="onSavedGraphFile($event)"
+              />
+            }
           </div>
 
           <!-- Graph Configuration Inputs -->
@@ -97,7 +108,7 @@
                 [onRunSelected]="onRunSelected"
                 [onClearDataType]="clearDataType"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
+                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.savedGraph !== undefined"
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"
@@ -141,6 +152,7 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
+            [title]="this.savedGraph?.source ?? this.rightHeader"
           />
         </div>
         @if (isMobile()) {

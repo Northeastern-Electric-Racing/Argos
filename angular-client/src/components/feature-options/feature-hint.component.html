@@ -1,5 +1,5 @@
 <!-- Always there, so screen readers hear the text arrive -->
-<p role="status" class="m-0 text-sm text-fg">
+<p role="status" class="m-0 text-sm text-fg" [class.mt-1]="showsDefault()">
   @if (showsDefault()) {
     Every option is switched off, so you still get the default, {{ defaultLabel() }}.
   }

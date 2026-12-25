@@ -47,6 +47,10 @@ const addTrack = () => `${baseURL}/tracks/add`;
 const editTrackLine = (id: number, kind: LineKind) => `${baseURL}/tracks/edit/${id}/${kind}`;
 const deleteTrack = (id: number) => `${baseURL}/tracks/delete/${id}`;
 
+/* Saved graphs */
+const saveGraph = () => `${baseURL}/graphs/add`;
+const getSavedGraph = (id: number) => `${baseURL}/graphs/${id}`;
+
 /* Trace */
 const getTrace = (runId: number) => `${baseURL}/trace/${runId}`;
 
@@ -92,6 +96,9 @@ export const urls = {
   addTrack,
   editTrackLine,
   deleteTrack,
+
+  saveGraph,
+  getSavedGraph,
 
   getTrace,
 
