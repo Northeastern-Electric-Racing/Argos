@@ -1,0 +1,35 @@
+@for (graph of graphs(); track graph.id) {
+  <div class="flex max-w-56 items-stretch rounded-sm border border-solid border-border bg-surface-2">
+    <button
+      type="button"
+      class="flex min-h-7 min-w-0 cursor-pointer items-center gap-1.5 rounded-l-sm border-0 bg-transparent px-2 font-sans text-xs font-bold text-fg hover:bg-fg/8 focus-visible:focus-ring aria-[pressed=false]:text-fg-muted aria-[pressed=false]:line-through max-md:min-h-8"
+      [attr.aria-pressed]="!graph.hidden"
+      [title]="(graph.hidden ? 'Show ' : 'Hide ') + graph.name"
+      (click)="toggle(graph.id)"
+    >
+      @if (colored()) {
+        <span
+          class="h-1 w-4 flex-none rounded-full"
+          [style.background-color]="graph.hidden ? 'transparent' : graph.color"
+          [style.box-shadow]="'inset 0 0 0 1px ' + graph.color"
+          aria-hidden="true"
+        ></span>
+      }
+      <span class="truncate">{{ graph.name }}</span>
+    </button>
+    <button
+      type="button"
+      class="grid w-7 cursor-pointer place-items-center rounded-r-sm border-0 bg-transparent p-0 text-fg-muted hover:bg-fg/8 hover:text-fg focus-visible:focus-ring"
+      [attr.aria-label]="'Close ' + graph.name"
+      (click)="close(graph.id)"
+    >
+      <ui-icon name="close" size="xs" />
+    </button>
+  </div>
+}
+@if (graphs().length) {
+  @if (live()) {
+    <argos-button label="Start From Now" size="sm" variant="tonal" [onClick]="onStartFromNow" />
+  }
+  <span class="px-1 text-fg-muted tabular-nums" data-detail>{{ detail() }}</span>
+}

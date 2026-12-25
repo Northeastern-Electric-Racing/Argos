@@ -165,7 +165,7 @@ export function measurePlacement(live: Box, saved: Box): Mismatch[] {
   return (['left', 'top', 'width', 'height'] as const).flatMap((side) => compare(`canvas.${side}`, live[side], saved[side]));
 }
 
-/** A saved series as drawn: on the y-axis, and in the color, of the live series with its key. */
+/** A saved series as drawn: on the y-axis of the live series with its key, and in its color unless it has its own. */
 type SavedLine = { series: SavedSeries; axisId: string; color: string };
 
 /** The saved lines to draw: a series hidden from the legend takes its saved lines with it. */
@@ -178,7 +178,9 @@ function linesOf(chart: Chart<'line'>, saved: readonly SavedSeries[]): SavedLine
     .map((series, i) => {
       const dataset = live.get(series.key);
       const liveColor = dataset?.borderColor as string | undefined;
-      const color = series.color ?? liveColor ?? SERIES_COLORS[i % SERIES_COLORS.length];
+      const color = series.color
+        ? series.color + SAVED_LINE.ownColorAlpha
+        : (liveColor ?? SERIES_COLORS[i % SERIES_COLORS.length]) + SAVED_LINE.alpha;
       return { series, axisId: dataset?.yAxisID ?? 'y', color };
     });
 }
@@ -202,9 +204,10 @@ function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
 
 /**
  * The saved lines' look: thinner and fainter than the live lines (3 px), so live data reads on top; as #1091's layer,
- * 1 px (a hairline, which Skia rasterizes far faster than wider lines without a GPU) at 60% opacity.
+ * 1 px (a hairline, which Skia rasterizes far faster than wider lines without a GPU) at 60% opacity. A line in its own
+ * color is told apart from others by it, not only from its live line, so it is stronger, at 85%.
  */
-const SAVED_LINE = { width: 1, alpha: '99' };
+const SAVED_LINE = { width: 1, alpha: '99', ownColorAlpha: 'd9' };
 
 /** A scale that only maps values to pixels: no ticks, grid or room in the layout, and exactly [min, max]. */
 const hiddenScale = (axis: 'x' | 'y', min: number, max: number) => ({
@@ -346,7 +349,7 @@ export function createSavedChart(source: {
       coverage.saved += inView;
       dataset.data = points;
       dataset.yAxisID = axisId;
-      dataset.borderColor = color + SAVED_LINE.alpha;
+      dataset.borderColor = color;
       dataset.pointRadius = dots ? DOT_RADIUS : 0;
       dataset.pointBackgroundColor = dataset.borderColor;
       dataset.pointBorderWidth = 0;

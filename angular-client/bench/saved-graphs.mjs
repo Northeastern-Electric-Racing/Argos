@@ -7,6 +7,7 @@
 // <url> is the client's origin (http://localhost:4222). Runs headless at 1x on software rendering, in a new browser
 // profile so the graphs are read from disk, with ten live topics plotting at 100 Hz. Requests to other origins (a local
 // scylla-server) are blocked. Progress goes to stderr. Each case is a new tab:
+//   saveMs     writing one graph and storing it, on the main thread
 //   openMs     opening each graph, one after another: reading it and, for JSON, parsing it
 //   drawnMs    from opening the first graph to all of them being drawn in the detail the view needs
 //   heapMB     the tab's JavaScript heap after garbage collection, typed arrays included, less an empty graph's
@@ -150,11 +151,14 @@ async function resetZoom(page) {
 
 const times = (zooms) => ({ first: summary(zooms.map(({ first }) => first)), full: summary(zooms.map(({ full }) => full)) });
 
-const output = { origin, headless: true, cases: {} };
+const output = { origin, headless: true, saveMs: {}, cases: {} };
 try {
   for (const format of formats) {
     console.error(`saving ${Math.max(...counts)} graphs as ${format}`);
-    await (await openPage(Math.max(...counts), format, 'saved')).close();
+    const page = await openPage(Math.max(...counts), format, 'saved');
+    const saves = await page.evaluate(() => performance.getEntriesByName('saved').map(({ duration }) => duration));
+    output.saveMs[format] = summary(saves);
+    await page.close();
   }
   const empty = await openPage(0, 'json');
   const base = await memory(empty);

@@ -194,7 +194,7 @@ export async function openGraphFile(read: ByteSource): Promise<GraphReader> {
   }
 
   /** The samples of a level's tiles in [min, max], each tile not loaded yet filled in from the next coarser level. */
-  function collect({ levels }: SavedLineLevels, at: number, min: number, max: number): { runs: Samples[]; whole: boolean } {
+  function collect(levels: readonly Level[], at: number, min: number, max: number): { runs: Samples[]; whole: boolean } {
     const { tiles } = levels[at];
     const { from, to } = tilesIn(levels[at], min, max);
     const runs: Samples[] = [];
@@ -208,8 +208,7 @@ export async function openGraphFile(read: ByteSource): Promise<GraphReader> {
       whole = false;
       const start = tiles[i].first;
       const end = tiles[i + 1]?.first ?? Infinity;
-      const coarser = collect({ levels } as SavedLineLevels, at + 1, start, end);
-      runs.push(...coarser.runs.map((run) => between(run, start, end)));
+      runs.push(...collect(levels, at + 1, start, end).runs.map((run) => between(run, start, end)));
     }
     return { runs, whole };
   }
@@ -223,7 +222,7 @@ export async function openGraphFile(read: ByteSource): Promise<GraphReader> {
     const key = `${at} ${from} ${to} ${version()}`;
     let last = shown.get(line);
     if (last?.key !== key) {
-      const { runs, whole } = collect(line, at, view.min, view.max);
+      const { runs, whole } = collect(line.levels, at, view.min, view.max);
       last = { key, samples: joined(runs), whole };
       shown.set(line, last);
     }
@@ -240,12 +239,11 @@ export async function openGraphFile(read: ByteSource): Promise<GraphReader> {
   // Before the first view: the coarsest copies, which every later view falls back on
   await readTiles(coarsest);
 
+  const allTiles = header.lines.flatMap(({ levels }) => levels.flatMap(({ tiles }) => tiles));
   let lastView: { view: TimeView; topics: string; version: number; lines: ShownLine[] } | undefined;
   return {
     header,
-    bytes:
-      tilesAt +
-      header.lines.flatMap(({ levels }) => levels).reduce((s, { tiles }) => tiles.reduce((t, { bytes }) => t + bytes, s), 0),
+    bytes: allTiles.reduce((sum, { bytes }) => sum + bytes, tilesAt),
     lines(view, wanted = () => true) {
       const lines = header.lines.filter(({ topic }) => wanted(topic));
       const topics = lines.map(({ topic, index }) => `${topic} ${index}`).join('\n');

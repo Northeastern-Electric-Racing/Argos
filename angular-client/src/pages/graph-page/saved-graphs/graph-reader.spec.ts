@@ -165,6 +165,13 @@ describe('saved graph file', () => {
     ]);
   });
 
+  it('opens a graph with no samples at all', async () => {
+    const { reader } = await open([line('Empty', [], [])]);
+
+    expect([reader.header.start, reader.header.end]).toEqual([0, 0]);
+    expect((await detail(reader, { min: 0, max: 1_000 })).map(({ times }) => times.length)).toEqual([0]);
+  });
+
   it('adds under two thirds to the file for its copies', async () => {
     const { reader } = await open([noisy('Speed', 120_000)]);
     const bytes = reader.header.lines[0].levels.map(({ tiles }) => tiles.reduce((sum, tile) => sum + tile.bytes, 0));

@@ -70,6 +70,10 @@ export class SavedGraphsService {
     this.openGraphs.update((open) => open.filter((graph) => graph.id !== id));
   }
 
+  closeAll(): void {
+    this.openGraphs.set([]);
+  }
+
   toggleHidden(id: number): void {
     this.openGraphs.update((open) => open.map((graph) => (graph.id === id ? { ...graph, hidden: !graph.hidden } : graph)));
   }

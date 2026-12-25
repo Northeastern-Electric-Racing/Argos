@@ -119,8 +119,8 @@ export async function writeGraphFile(
 ): Promise<Blob> {
   const lines = given.map(inTimeOrder);
   const filled = lines.filter(({ times }) => times.length > 0);
-  const start = Math.min(...filled.map(({ times }) => times[0]));
-  const end = Math.max(...filled.map(({ times }) => times.at(-1)!));
+  const start = filled.length ? Math.min(...filled.map(({ times }) => times[0])) : 0;
+  const end = filled.length ? Math.max(...filled.map(({ times }) => times.at(-1)!)) : 0;
 
   const packed: { bucketMs: number; tile: Tile; content: Uint8Array }[] = [];
   const header: GraphFileHeader = { ...info, start, end, lines: [] };

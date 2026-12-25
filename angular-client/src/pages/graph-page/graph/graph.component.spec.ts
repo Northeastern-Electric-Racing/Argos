@@ -949,12 +949,12 @@ describe('CustomGraphComponent (Chart.js)', () => {
         const first = run('1: V 0', '#ff0000');
         await renderLayers([first, run('2: V 0', '#00ff00')]);
 
-        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff000099', '#00ff0099']);
+        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff0000d9', '#00ff00d9']);
 
         fixture.componentRef.setInput('savedLayers', [first]);
         await settle();
 
-        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff000099']);
+        expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#ff0000d9']);
       });
 
       it('draws every sample in view once they fit, with a dot on each when there is room', async () => {

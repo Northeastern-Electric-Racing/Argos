@@ -7,6 +7,7 @@ import { SavedChartDraw, SavedSeries } from 'src/pages/graph-page/graph/saved-ch
 import { writeGraphFile } from 'src/pages/graph-page/saved-graphs/graph-file.utils';
 import { linesFromJson, SavedGraphJson } from 'src/pages/graph-page/saved-graphs/graph-snapshot.utils';
 import { browserGraphStore, GRAPH_STORE, GraphStore } from 'src/pages/graph-page/saved-graphs/graph-store';
+import { OpenGraphsBarComponent } from 'src/pages/graph-page/saved-graphs/open-graphs-bar/open-graphs-bar.component';
 import { overlayLayers, overlayWindow } from 'src/pages/graph-page/saved-graphs/overlay.utils';
 import { SavedGraphsService } from 'src/pages/graph-page/saved-graphs/saved-graphs.service';
 import {
@@ -51,7 +52,7 @@ declare global {
 @Component({
   selector: 'saved-graphs-bench',
   host: { class: 'flex h-[calc(100vh-60px)] flex-col p-4' },
-  imports: [CustomGraphComponent],
+  imports: [CustomGraphComponent, OpenGraphsBarComponent],
   templateUrl: './saved-graphs-bench.component.html',
   // Its own saved graphs, apart from the graph page's
   providers: [{ provide: GRAPH_STORE, useFactory: () => browserGraphStore('argos-bench-graphs') }, SavedGraphsService],
@@ -144,11 +145,13 @@ export default class SavedGraphsBenchComponent {
       this.status.set(`Saving ${name} of ${this.count}, 1.2M points`);
       await new Promise((resolve) => setTimeout(resolve, 50));
       const lines = benchRun(run);
+      performance.mark('save');
       const savedAt = benchRunStart(run) + SAVED_DURATION_MS;
       const file = this.fromJson
         ? new Blob([JSON.stringify(runAsJson(run, lines))])
         : await writeGraphFile({ name, savedAt, source: `Run #${run + 1}` }, lines);
       byName.set(name, await store.add({ name, savedAt, file }));
+      performance.measure('saved', 'save');
     }
     return Array.from({ length: this.count }, (_, run) => byName.get(benchRunName(run))!);
   }

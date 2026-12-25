@@ -44,12 +44,13 @@ describe('overlaying saved graphs', () => {
     expect(new Set(series.map(({ id }) => id)).size).toBe(4);
   });
 
-  it("takes the topics' colors for one graph, and a color each for several", () => {
-    const colors = (graphs: OpenGraph[]) =>
-      overlayLayers(graphs).map((layer) => layer.series({ min: 1_000_000, max: 1_010_000, width: 100 })[0].color);
+  it("takes the topics' colors for a graph on its own, and a color each for several or over other data", () => {
+    const colors = (graphs: OpenGraph[], at?: number) =>
+      overlayLayers(graphs, { at }).map((layer) => layer.series({ min: 0, max: 2 * DAY_MS, width: 100 })[0].color);
 
     expect(colors([open[0]])).toEqual([undefined]);
     expect(colors(open)).toEqual(['#000001', '#000002']);
+    expect(colors([open[0]], 5_000)).toEqual(['#000001']);
   });
 
   it('draws only the topics wanted, and no hidden graph', () => {

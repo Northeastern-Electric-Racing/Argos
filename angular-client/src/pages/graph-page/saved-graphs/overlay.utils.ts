@@ -17,15 +17,21 @@ export function overlayWindow(open: readonly OpenGraph[], at?: number): { min: n
 }
 
 /**
+ * Whether each open graph's lines take its own color, to tell them from the other graphs' and from the data they are
+ * lined up with (at `at`). One graph on its own takes its topics' colors instead, to tell those apart.
+ */
+export const colorByGraph = (open: readonly OpenGraph[], at?: number): boolean => open.length > 1 || at !== undefined;
+
+/**
  * The open graphs as the chart draws them, their starts lined up so that Runs compare: each is drawn later or earlier
- * than its times, which stay as saved. Only the topics wanted are drawn, and loaded. One graph takes its topics'
- * colors; several take a color each.
+ * than its times, which stay as saved. Only the topics wanted are drawn, and loaded.
  */
 export function overlayLayers(
   open: readonly OpenGraph[],
   { at, wanted = () => true }: { at?: number; wanted?: (topic: string) => boolean } = {}
 ): SavedLayer[] {
   const start = overlayStart(open, at);
+  const byGraph = colorByGraph(open, at);
   return open
     .filter(({ hidden }) => !hidden)
     .map(({ id, color, reader }): SavedLayer => {
@@ -44,7 +50,7 @@ export function overlayLayers(
               times,
               values,
               shiftMs,
-              color: open.length > 1 ? color : undefined,
+              color: byGraph ? color : undefined,
               savedInView: whole ? undefined : savedInView
             }));
             last = { lines, series };

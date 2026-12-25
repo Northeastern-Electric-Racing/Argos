@@ -1,4 +1,6 @@
-<p class="m-0 h-6 flex-none text-sm text-fg-muted" role="status">{{ status() }}</p>
+@if (status()) {
+  <p class="m-0 flex-none pb-2 text-sm text-fg-muted" role="status">{{ status() }}</p>
+}
 <graph
   class="min-h-0 flex-auto"
   [realTime]="true"
@@ -8,4 +10,8 @@
   [savedGraph]="jsonSeries()"
   [savedLayers]="layers()"
   (savedChartDrawn)="savedChartDrawn($event)"
-/>
+>
+  @if (graphs.open().length) {
+    <open-graphs-bar [draw]="draw()" [colored]="true" />
+  }
+</graph>
