@@ -1,7 +1,7 @@
 // The benchmark for sliding the saved graph by dragging it (#1133), on two Runs whose launches don't line up
 // (/overlay-bench?runs=launch and ?runs=messy). Prints one JSON object; progress goes to stderr.
 //
-//   node bench/drag-saved-graph.mjs <url> [--headed] [--trials=<n>]
+//   node bench/drag-saved-graph.mjs <url> [--headed] [--trials=<n>] [--only=accuracy|gestures|smoothness]
 //
 // Everything goes through the page's own controls with real mouse and keyboard input. The simulated user finds each
 // launch by reading the pixels of the two canvases, never the data; the Runs' true offset is only read to score where a
@@ -28,6 +28,8 @@ import {
 const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4203';
 const trials = Number(args.find((arg) => arg.startsWith('--trials='))?.split('=')[1] ?? 12);
+const only = args.find((arg) => arg.startsWith('--only='))?.split('=')[1];
+const wants = (section) => only === undefined || only === section;
 const headed = args.includes('--headed');
 const benchUrl = new URL('/overlay-bench', target);
 
@@ -35,6 +37,8 @@ const benchUrl = new URL('/overlay-bench', target);
 const AIM_SD_PX = 2;
 const SWEEP_MS = 10_000;
 const SLOWDOWN = 4;
+/** Pointer moves sent before the page has handled the first: enough for one every frame, as a real mouse gives. */
+const MOVES_IN_FLIGHT = 4;
 const SLIDER = { name: 'Saved graph shift' };
 
 const VIEWS = [
@@ -269,12 +273,17 @@ async function smoothness(browser, seconds) {
     await page.evaluate(startMeasure);
     const startedAt = performance.now();
     let moves = 0;
+    const inFlight = new Set();
     for (let t = 0; t < SWEEP_MS; t = performance.now() - startedAt) {
       // 300 px either way, there and back every 3 s
-      await page.mouse.move(left + width / 2 + 300 * Math.sin((2 * Math.PI * t) / 3_000), laneY);
+      const move = page.mouse.move(left + width / 2 + 300 * Math.sin((2 * Math.PI * t) / 3_000), laneY);
+      inFlight.add(move);
+      move.finally(() => inFlight.delete(move));
       moves++;
-      await pause(4);
+      if (inFlight.size >= MOVES_IN_FLIGHT) await Promise.race(inFlight);
+      await pause(8);
     }
+    await Promise.all(inFlight);
     const result = await page.evaluate(stopMeasure, MEASURE_ARGS);
     result.frames = framesFromTrace(await browser.stopTracing(), SWEEP_MS / 1000);
     result.pointerMoves = moves;
@@ -288,12 +297,13 @@ async function smoothness(browser, seconds) {
 const browser = await launchBrowser({ headed });
 const output = { url: benchUrl.origin, aimSdPx: AIM_SD_PX, accuracy: {}, gestures: {}, smoothness: {} };
 try {
-  for (const runs of ['launch', 'messy']) {
-    output.accuracy[runs] = {};
-    for (const view of VIEWS) output.accuracy[runs][view.name] = await accuracy(browser, runs, view);
+  for (const pair of wants('accuracy') ? ['launch', 'messy'] : []) {
+    output.accuracy[pair] = {};
+    for (const view of VIEWS) output.accuracy[pair][view.name] = await accuracy(browser, pair, view);
   }
-  output.gestures = await gestures(browser);
-  for (const seconds of [60, 1200]) output.smoothness[`${seconds} s in view`] = await smoothness(browser, seconds);
+  if (wants('gestures')) output.gestures = await gestures(browser);
+  for (const seconds of wants('smoothness') ? [60, 1200] : [])
+    output.smoothness[`${seconds} s in view`] = await smoothness(browser, seconds);
 } finally {
   await browser.close();
 }
