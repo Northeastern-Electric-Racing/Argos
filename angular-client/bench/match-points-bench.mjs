@@ -1,25 +1,27 @@
 // The "Match Points" benchmark (#1134): lines two Runs that don't match up by clicking a point on each graph, as a
 // person would, and measures how far off they end up, what it took and what it cost. Prints one JSON object.
 //
-//   node bench/match-points-bench.mjs <url> [--seeds=8] [--headed]
+//   node bench/match-points-bench.mjs <url> [--seeds=8] [--aim=2] [--headed]
 //
 // Everything goes through the page's own buttons and real mouse input. The scripted user finds each launch in a
 // screenshot: where the saved brake's line leaves where it stood and stays away, then where the live line the page
-// lights up does (every topic but two moves at the launch, and any will do). They aim with a 2 px standard error, move
-// up or down off a line that doesn't move there, and read the result off the page. Only then is the page asked for the true shift, to score with.
+// lights up does (every topic but two moves at the launch, and any will do). They aim with a standard error of --aim
+// px, move up or down off a line that doesn't move there, and read the result off the page. Only then is the page
+// asked for the true shift, to score with.
 //   view: full, all 20 minutes; zoomed, a drag-zoom to the first 2.5 minutes; close, a drag-zoom to about 12 s around
 //     each launch, by drag and double-click between the two clicks.
 //   pick: snap, a plain click; exact, an Alt-click, which takes the time under the pointer.
 // drag is not measured, as nothing here drags the saved graph: it is worked out for one drag along the same view,
-// which can only end on a whole pixel, by a perfect hand (best) and by one with the same 2 px error (aimed).
+// which can only end on a whole pixel, by a perfect hand (best) and by one with the same error (aimed).
 import { framesFromTrace, launchBrowser, openBench } from './bench-page.mjs';
 
 const args = process.argv.slice(2);
 const target = args.find((arg) => !arg.startsWith('--')) ?? 'http://localhost:4212';
 const benchUrl = new URL('/overlay-bench', target);
-const seeds = Number(args.find((arg) => arg.startsWith('--seeds='))?.slice(8) ?? 8);
+const option = (name, otherwise) => Number(args.find((arg) => arg.startsWith(`--${name}=`))?.split('=')[1] ?? otherwise);
+const seeds = option('seeds', 8);
+const AIM_ERROR_PX = option('aim', 2);
 const headed = args.includes('--headed');
-const AIM_ERROR_PX = 2;
 const PACING_MS = 10_000;
 /** SERIES_COLORS, in topic order (RUN_TOPICS). */
 const COLORS = [
