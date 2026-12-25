@@ -1,34 +1,69 @@
 @if (rows().length > 0) {
   <table [class]="classes.table">
     <thead [class]="classes.head">
-      <tr>
-        <th scope="col" [class]="classes.numberHeader">#</th>
-        <th scope="col" [class]="classes.header">Time</th>
-        <th scope="col" [class]="classes.header">Energy</th>
-        <th scope="col" [class]="classes.header">Δ best</th>
+      <tr mapColumnDrag #drag="mapColumnDrag">
+        @for (column of columns(); track column.id) {
+          <th
+            scope="col"
+            [class]="column.class"
+            [style.width.px]="column.px"
+            [attr.aria-sort]="column.sort"
+            [attr.data-column]="column.id"
+            [attr.draggable]="!column.pinned || null"
+            [attr.data-dragged]="drag.dragged() === column.id || null"
+            [attr.data-drop]="drag.edge(column.id)"
+          >
+            @if (!column.pinned) {
+              <ui-icon name="drag_indicator" size="xs" [class]="classes.handle" />
+            }
+            <button
+              type="button"
+              [class]="column.pinned ? classes.sortButton : classes.scrolledSortButton"
+              [attr.aria-keyshortcuts]="column.pinned ? null : 'Shift+ArrowLeft Shift+ArrowRight'"
+              (click)="sortBy(column.id)"
+            >
+              {{ column.title }}
+              @if (column.sort) {
+                <ui-icon [name]="column.sort === 'ascending' ? 'arrow_upward' : 'arrow_downward'" [class]="classes.arrow" />
+              }
+            </button>
+          </th>
+        }
       </tr>
     </thead>
     <tbody>
       @for (row of rows(); track row.startMs) {
         <tr [attr.data-stale]="(row.live && page.gpsStale()) || null">
-          <td [class]="classes.number">
-            {{ row.number }}
-            @if (row.live) {
-              <span role="img" aria-label="live" [class]="classes.liveDot"></span>
+          @for (column of columns(); track column.id) {
+            @switch (column.id) {
+              @case ('number') {
+                <td [class]="classes.number">
+                  {{ row.number }}
+                  @if (row.live) {
+                    <span role="img" aria-label="live" [class]="classes.liveDot"></span>
+                  }
+                </td>
+              }
+              @case ('time') {
+                <td [class]="classes.time">{{ row.time }}</td>
+              }
+              @case ('delta') {
+                <td [class]="classes.delta" [attr.data-tone]="row.tone">
+                  @if (row.tone === 'good' && !row.live) {
+                    <span class="sr-only">Best lap</span>
+                  }
+                  {{ row.delta }}
+                </td>
+              }
+              @default {
+                @if (row.cells[column.id]; as cell) {
+                  <td [class]="cell.quiet ? classes.label : classes.cell" [attr.title]="cell.title">
+                    {{ cell.text }}
+                  </td>
+                }
+              }
             }
-          </td>
-          <td [class]="classes.time">{{ row.time }}</td>
-          @if (row.energy) {
-            <td [class]="classes.cell">{{ row.energy }}</td>
-          } @else {
-            <td [class]="classes.label" [title]="gapTitle">—</td>
           }
-          <td [class]="classes.delta" [attr.data-tone]="row.tone">
-            @if (row.tone === 'good' && !row.live) {
-              <span class="sr-only">Best lap</span>
-            }
-            {{ row.delta }}
-          </td>
         </tr>
       }
     </tbody>

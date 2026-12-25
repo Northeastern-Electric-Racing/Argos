@@ -36,8 +36,12 @@
   <!-- Under the map on a phone, as wide as the page -->
   <aside
     ngTabs
-    class="relative flex min-h-0 w-90 shrink-0 flex-col border-l border-border bg-panel text-fg max-md:w-auto max-md:shrink max-md:border-l-0"
+    class="relative flex min-h-0 shrink-0 flex-col border-l border-border bg-panel text-fg max-md:shrink max-md:border-l-0"
+    [style.width.px]="isMobile() ? null : page.sidebarPx()"
   >
+    @if (!isMobile() && page.maxSidebarPx() > normalSidebarPx) {
+      <map-sidebar-handle />
+    }
     <div class="flex h-10 shrink-0 items-stretch border-b border-border px-2.5">
       <div
         ngTabList
@@ -49,10 +53,13 @@
         <div ngTab value="track" [class]="tabClass">Track</div>
         <div ngTab value="laps" [class]="tabClass">Laps</div>
       </div>
+      <!-- At the right end, in line with the sections' content below -->
+      <map-columns-menu class="mr-2.5 ml-auto self-center" />
     </div>
     <map-stale-banner />
     <div ngTabPanel value="track" [preserveContent]="true" [class]="tabPanel">
-      <ng-template ngTabContent><map-track-panel /></ng-template>
+      <!-- As wide as in a normal sidebar, so the buttons stay by the lines they're for -->
+      <ng-template ngTabContent><map-track-panel class="max-w-90" /></ng-template>
     </div>
     <div ngTabPanel value="laps" [preserveContent]="true" [class]="tabPanel">
       <ng-template ngTabContent><map-laps-panel /></ng-template>

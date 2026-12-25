@@ -11,7 +11,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, distinctUntilChanged, filter, first, from, interval, map, merge, switchMap, tap } from 'rxjs';
+import { EMPTY, distinctUntilChanged, filter, first, from, fromEvent, interval, map, merge, switchMap, tap } from 'rxjs';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
@@ -20,6 +20,8 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
+import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
+import { loadView, saveView } from './saved-view';
 
 const FIT_PADDING = 60;
 const MAX_FIT_ZOOM = 19;
@@ -28,6 +30,8 @@ const LINES_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
+// The least the map keeps as the sidebar widens
+const MIN_MAP_PX = 360;
 // How much of the trace is drawn: a whole lap of a course and the drive back from it. All of a long run's laps would
 // pile up into a wide band.
 const RECENT_TRACE_M = 1_500;
@@ -42,7 +46,8 @@ const GPS_STALE_MS = 2_000;
 const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
-const NOT_SENT = { energyWh: null };
+const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
+const NOT_SENT_COMPLETED = { socEndPct: null };
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -50,14 +55,20 @@ type SidebarTab = 'track' | 'laps';
 /** A lap being driven, with when it began on the browser's clock, which its running time counts from */
 type ShownLiveLap = LiveLap & { startedAt: number };
 type ShownRunLaps = Omit<RunLaps, 'live'> & { live: Record<number, ShownLiveLap> };
+/** The laps table's order, by a column title; the directions are aria-sort's */
+type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 /**
- * The live laps' starts as the page was last left, for coming back to it: with GPS gone, a live lap's newest fix no
- * longer says how long it has run
+ * The sort and the live laps' starts as the page was last left, for coming back to it. In memory only: they're about
+ * one run's laps.
  */
-const LEFT = new InjectionToken<{ liveStarts?: Map<number, number> }>('LEFT', { providedIn: 'root', factory: () => ({}) });
+const LEFT = new InjectionToken<{
+  sort?: LapSort | null;
+  // With GPS gone, its newest fix no longer says how long the live lap has run
+  liveStarts?: Map<number, number>;
+}>('LEFT', { providedIn: 'root', factory: () => ({}) });
 
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
@@ -75,6 +86,8 @@ export class MapPageService {
   private storage = inject(Storage);
   private toastService = inject(ToastService);
   private confirmService = inject(ConfirmService);
+  // As the engineer last left the page, in this browser
+  private saved = loadView();
   private left = inject(LEFT);
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
@@ -87,7 +100,12 @@ export class MapPageService {
   // A dropped socket clears the current run; keep this Run's trace and the engineer's view until another Run starts.
   runId = toSignal(this.storage.getCurrentRunId().pipe(filter((runId) => runId !== undefined)));
   tracks = toSignal(this.storage.getTracks(), { requireSync: true, equal: sameJson });
-  selectedTrackId = signal<number | null>(null);
+  selectedTrackId = signal(this.saved.trackId);
+  /**
+   * Whether the saved track is still to come: scylla sends the tracks up to a second after the page opens. It sends the
+   * laps right after them, so once those have come, no tracks means there are none.
+   */
+  readonly trackLoading = computed(() => this.selectedTrackId() !== null && this.tracks().length === 0 && !this.liveLaps());
   selectedTrack = computed(() => this.tracks().find((track) => track.id === this.selectedTrackId()) ?? null);
   // When each live lap began on the browser's clock, by its start: see showLive
   private liveStarts = this.left.liveStarts ?? new Map<number, number>();
@@ -118,6 +136,25 @@ export class MapPageService {
     },
     { equal: sameJson }
   );
+  /** How the laps table sorts its completed laps; newest first while null */
+  lapSort = signal<LapSort | null>(this.left.sort ?? null);
+  /** The laps table's columns after # and Time: the Topics menu shows and hides them, dragging a title orders them */
+  columns = signal(this.saved.columns);
+  /** Those the table shows */
+  shownColumns = computed(() => this.columns().flatMap(({ id, shown }) => (shown ? [id] : [])), { equal: sameJson });
+  private pageWidthPx = toSignal(fromEvent(window, 'resize').pipe(map(() => window.innerWidth)), {
+    initialValue: window.innerWidth
+  });
+  // As wide as the sidebar was last made. It can be narrower, while its columns or the page don't need or fit that
+  private askedPx = signal(this.saved.sidebarPx);
+  /** As wide as the sidebar goes: enough for the laps table's columns, as more would only take from the map */
+  maxSidebarPx = computed(() =>
+    Math.max(SIDEBAR_PX, Math.min(widthFor(this.shownColumns()), this.pageWidthPx() - MIN_MAP_PX))
+  );
+  /** The sidebar's width, on both tabs so that switching doesn't move the map */
+  sidebarPx = computed(() => Math.min(this.askedPx(), this.maxSidebarPx()));
+  /** Whether the laps table is wider than the sidebar, so it scrolls sideways */
+  tableScrolls = computed(() => widthFor(this.shownColumns()) > this.sidebarPx());
   private saving = false;
   /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
   placing = linkedSignal<number | undefined, LineSpec | null>({
@@ -135,9 +172,12 @@ export class MapPageService {
   cursor = signal<Cursor | null>(null);
   // A computed, so a moved start line or another track with one keeps the tab the user picked.
   private hasStartLine = computed(() => !!this.selectedTrack()?.startLine);
-  /** The sidebar's tab: Laps once the selected track has a start line to time laps, Track until then */
+  /**
+   * The sidebar's tab: Laps once the selected track has a start line to time laps, Track until then. Laps too while the
+   * saved track is still to come, as it most likely has one, so that the page doesn't open on Track for a moment.
+   */
   tab = linkedSignal<boolean, SidebarTab>({
-    source: () => this.hasStartLine(),
+    source: () => this.hasStartLine() || this.trackLoading(),
     computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
   });
   // When the last fix reached the page, on the browser's clock. Until the first, when the page opened, so a car whose
@@ -156,10 +196,20 @@ export class MapPageService {
   readonly gpsStale = computed(() => this.gpsStaleForMs() > GPS_STALE_MS);
 
   constructor() {
-    inject(DestroyRef).onDestroy(() => (this.left.liveStarts = this.liveStarts));
-    // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
-    // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
-    // already.
+    inject(DestroyRef).onDestroy(() => {
+      this.left.sort = this.lapSort();
+      this.left.liveStarts = this.liveStarts;
+    });
+    effect(() =>
+      saveView({
+        trackId: this.selectedTrackId(),
+        columns: this.columns(),
+        sidebarPx: this.askedPx()
+      })
+    );
+    // Frames the track's lines once there's a map and a track, whichever comes last: scylla sends the tracks up to a
+    // second after the page opens, so the saved one can come after the map. Only as another is selected, as a line being
+    // placed or moved shouldn't move the map, and not over a trace, which is most likely on that track already.
     const trackToFrame = computed(() => this.map() && this.selectedTrack()?.id);
     effect(() => {
       if (trackToFrame() !== undefined && untracked(this.trace).length === 0) untracked(() => this.frame());
@@ -212,14 +262,29 @@ export class MapPageService {
     });
     this.liveStarts = starts;
     const laps = Object.entries(runLaps.laps).map(
-      ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...lap }))] as const
+      ([trackId, laps]) => [trackId, laps.map((lap) => ({ ...NOT_SENT, ...NOT_SENT_COMPLETED, ...lap }))] as const
     );
     return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
+  }
+
+  /** Moves a column of the laps table to `target`'s place */
+  moveColumn(column: OptionalColumn, target: OptionalColumn) {
+    this.columns.update((columns) => withMoved(columns, column, target));
+  }
+
+  /** Makes the sidebar `px` wide, or as near as it goes */
+  sizeSidebar(px: number) {
+    this.askedPx.set(Math.min(Math.max(px, SIDEBAR_PX), this.maxSidebarPx()));
   }
 
   /** Shows a tab; the Aria tab list reports its value as a string */
   selectTab(tab: string | undefined) {
     if (tab === 'track' || tab === 'laps') this.tab.set(tab);
+  }
+
+  /** Frames what there is to show again as the map's size changes with the sidebar's, unless the user has moved the map */
+  mapResized() {
+    if (this.followCar) this.frame();
   }
 
   /** Stops refitting to the trace, once the user has moved the map */

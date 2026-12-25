@@ -1,8 +1,10 @@
-import { TestBed } from '@angular/core/testing';
+import { ComponentFixture, TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
+import { topics } from 'src/utils/topic.utils';
 import { LiveLap, TimedLap } from 'src/utils/types.utils';
+import { OptionalColumn } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
-import { lap as completedLap, liveLap, pending, placed } from '../map.testing';
+import { drag, lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
 import LapsTableComponent from './laps-table.component';
 
 const lap = (startMs: number, durationMs: number, energyWh: number | null = 14.23): TimedLap =>
@@ -15,7 +17,8 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);
   storage.setTracks([placed]);
-  TestBed.inject(MapPageService).selectedTrackId.set(7);
+  const page = TestBed.inject(MapPageService);
+  page.selectedTrackId.set(7);
   const fixture = TestBed.createComponent(LapsTableComponent);
   /** scylla's next resend of the run's laps */
   const send = (laps: TimedLap[], live: LiveLap | null = null) => {
@@ -23,20 +26,18 @@ const setup = (laps: TimedLap[], live: LiveLap | null = null) => {
     fixture.detectChanges();
   };
   send(laps, live);
-  /** Each row's cells' text, top to bottom */
+  /** Each row's cells' text, top to bottom, as a screen reader reads it: without its icons */
   const rows = () =>
-    [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) =>
-      [...row.cells].map((cell) => cell.textContent?.trim())
-    );
+    [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) => [...row.cells].map(textOf));
   const liveRow = () => fixture.nativeElement.querySelector('tbody tr') as HTMLTableRowElement;
   /** The browser's clock moves on `ms` */
   const wait = (ms: number) => {
     vi.advanceTimersByTime(ms);
     fixture.detectChanges();
   };
-  /** The column titles */
-  const titles = () => [...fixture.nativeElement.querySelectorAll('th')].map((title: HTMLElement) => title.textContent);
-  return { fixture, send, rows, liveRow, wait, titles };
+  /** The column titles, as a screen reader reads them */
+  const titles = (): (string | undefined)[] => [...fixture.nativeElement.querySelectorAll('th')].map(textOf);
+  return { storage, page, fixture, send, rows, liveRow, wait, titles };
 };
 
 describe('LapsTableComponent', () => {
@@ -91,6 +92,102 @@ describe('LapsTableComponent', () => {
     const { fixture } = setup([]);
 
     expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
+  });
+
+  describe('sorting by a column title', () => {
+    // laps 1 to 4: 41.0 s, 40.0 s with an energy gap, 40.5 s and 39.5 s, using 180, —, 170 and 175 Wh
+    const laps = [lap(0, 41_000, 180), lap(41_000, 40_000, null), lap(81_000, 40_500, 170), lap(121_500, 39_500, 175)];
+
+    /** Clicks the title of `column` */
+    const sortBy = (fixture: ComponentFixture<LapsTableComponent>, column: string) => {
+      const titles = [...fixture.nativeElement.querySelectorAll('th button')] as HTMLButtonElement[];
+      titles.find((title) => title.textContent?.includes(column))!.click();
+      fixture.detectChanges();
+    };
+    /** The sorted column's title and the way it's sorted, as a screen reader hears it */
+    const sorted = (fixture: ComponentFixture<LapsTableComponent>) =>
+      [...fixture.nativeElement.querySelectorAll('th[aria-sort]')].map((title: HTMLElement) => [
+        title.querySelector('button')?.firstChild?.textContent?.trim(),
+        title.getAttribute('aria-sort'),
+        title.querySelector('button ui-icon')?.textContent?.trim()
+      ]);
+
+    it('sorts ascending, then descending, then back to newest first', () => {
+      const { fixture, rows } = setup(laps);
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['4', '2', '3', '1']);
+      expect(sorted(fixture)).toEqual([['Time', 'ascending', 'arrow_upward']]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['1', '3', '2', '4']);
+      expect(sorted(fixture)).toEqual([['Time', 'descending', 'arrow_downward']]);
+
+      sortBy(fixture, 'Time');
+
+      expect(numbers()).toEqual(['4', '3', '2', '1']);
+      expect(sorted(fixture)).toEqual([]);
+    });
+
+    it('starts another column at ascending', () => {
+      const { fixture, rows } = setup(laps);
+      sortBy(fixture, 'Time');
+
+      sortBy(fixture, '#');
+
+      expect(rows().map((row) => row[0])).toEqual(['1', '2', '3', '4']);
+      expect(sorted(fixture)).toEqual([['#', 'ascending', 'arrow_upward']]);
+    });
+
+    it('sorts Δ best as Time', () => {
+      const { fixture, rows } = setup(laps);
+
+      sortBy(fixture, 'Δ best');
+
+      expect(rows().map((row) => row[0])).toEqual(['4', '2', '3', '1']);
+      expect(sorted(fixture)).toEqual([['Δ best', 'ascending', 'arrow_upward']]);
+    });
+
+    it("sorts a data gap's — last both ways", () => {
+      const { fixture, rows } = setup(laps);
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'Energy');
+
+      expect(numbers()).toEqual(['3', '4', '1', '2']);
+
+      sortBy(fixture, 'Energy');
+
+      expect(numbers()).toEqual(['1', '4', '3', '2']);
+    });
+
+    it('sorts by a column the menu adds, its — last both ways', () => {
+      const socEnds = [59, null, 62, 57];
+      const { page, fixture, rows } = setup(laps.map((lap, index) => ({ ...lap, socEndPct: socEnds[index] })));
+      page.columns.set(showing('socEnd'));
+      fixture.detectChanges();
+      const numbers = () => rows().map((row) => row[0]);
+
+      sortBy(fixture, 'SoC');
+
+      expect(numbers()).toEqual(['4', '1', '3', '2']);
+      expect(sorted(fixture)).toEqual([['SoC', 'ascending', 'arrow_upward']]);
+
+      sortBy(fixture, 'SoC');
+
+      expect(numbers()).toEqual(['3', '1', '4', '2']);
+    });
+
+    it('keeps the live lap on top', () => {
+      const { fixture, rows } = setup(laps, liveLap(161_000, 170_000));
+
+      sortBy(fixture, 'Time');
+
+      expect(rows().map((row) => row[0])).toEqual(['5', '4', '2', '3', '1']);
+    });
   });
 
   describe('the live lap', () => {
@@ -173,6 +270,38 @@ describe('LapsTableComponent', () => {
       expect(fixture.nativeElement.textContent.trim()).toBe('No laps yet.');
     });
 
+    it('fills the added columns with its values so far, and the battery as it is now', () => {
+      // 10 s and 200 m into the lap, using 40 Wh, with the pack at most 35.43 °C
+      const live = { ...liveLap(40_000, 50_000, 40), distanceM: 200, maxPackTempC: 35.43 };
+      const { page, storage, fixture, liveRow } = setup([lap(0, 40_000)], live);
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      fixture.detectChanges();
+      const cells = () => [...liveRow().cells].slice(2);
+
+      // none yet, then one over 5 s old, which a completed lap has none for either
+      storage.addValue(topics.stateOfCharge(), { values: ['0.6'], time: '44999', unit: '%' });
+      fixture.detectChanges();
+
+      expect(cells()[2].textContent?.trim()).toBe('—');
+      expect(cells()[2].title).toBe('No recent state of charge.');
+
+      storage.addValue(topics.stateOfCharge(), { values: ['0.594'], time: '45000', unit: '%' });
+      fixture.detectChanges();
+
+      expect(cells().map((cell) => cell.lastChild?.textContent?.trim())).toEqual(['200', '14.4 kW', '59%', '35.4°']);
+    });
+
+    it('has no Wh/km or Avg kW until it has a distance and time to divide by, which is no data gap', () => {
+      const { page, fixture, liveRow } = setup([lap(0, 40_000)], liveLap(40_000, 40_000, 0));
+      page.columns.set(showing('whPerKm', 'avgKw'));
+      fixture.detectChanges();
+
+      expect([...liveRow().cells].slice(2).map((cell) => [cell.textContent?.trim(), cell.title])).toEqual([
+        ['—', ''],
+        ['—', '']
+      ]);
+    });
+
     it('is marked stale while GPS is, to gray its values and the color of its gap, as they stop with the car', () => {
       const { wait, fixture, liveRow } = setup([lap(0, 40_000)], { ...liveLap(40_000, 64_800), deltaBestMs: -180 });
       const stale = () =>
@@ -186,6 +315,155 @@ describe('LapsTableComponent', () => {
 
       expect(stale()).toEqual([true, false]);
       expect(liveRow().cells[3].dataset['tone']).toBe('plain');
+    });
+  });
+
+  describe('the optional columns', () => {
+    // 36 s over 640 m using 120 Wh, ending at 59.4% state of charge with the pack at most 35.43 °C
+    const driven: TimedLap = { ...lap(0, 36_000, 120), distanceM: 640, maxPackTempC: 35.43, socEndPct: 59.4 };
+    const all = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'] as const;
+
+    it('follows # and Time in their own order, a cell for each on every row', () => {
+      const { page, fixture, titles, rows } = setup([driven], liveLap(36_000, 40_000));
+
+      page.columns.set(showing('delta', 'whPerKm', 'maxPackTemp'));
+      fixture.detectChanges();
+
+      expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Wh/km', 'Pack °C']);
+      expect(rows().map((row) => row.length)).toEqual([5, 5]);
+    });
+
+    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C", () => {
+      const { page, fixture, rows } = setup([driven]);
+
+      page.columns.set(showing(...all));
+      fixture.detectChanges();
+
+      expect(rows()).toEqual([['1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°']]);
+    });
+
+    it("shows — for a missing value, saying why on hover as Energy's does", () => {
+      // an energy gap, no pack temperature and no state of charge
+      const { page, fixture, rows } = setup([{ ...lap(0, 36_000, null), distanceM: 640 }]);
+
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      fixture.detectChanges();
+
+      expect(rows()[0]).toEqual(['1', '00:36.00', '—', '—', '—', '—']);
+      const titled = [...fixture.nativeElement.querySelector('tbody tr').cells].map((cell: HTMLElement) =>
+        cell.getAttribute('title')
+      );
+      expect(titled.slice(2)).toEqual([
+        'No energy data for part of this lap.',
+        'No energy data for part of this lap.',
+        "No state of charge within 5 s of the lap's end.",
+        'No pack temperature during this lap.'
+      ]);
+    });
+
+    it('scrolls sideways to the title of a column the menu adds, leaving the list where it is, and not as one goes', () => {
+      const { page, fixture } = setup([driven]);
+      const body = fixture.nativeElement.parentElement as HTMLElement;
+      // The test DOM has no layout: a body 360px wide, with Pack °C past its right edge and Energy under the pins
+      const lefts: Record<string, number> = { maxPackTemp: 500, energy: 100 };
+      vi.spyOn(body, 'clientWidth', 'get').mockReturnValue(360);
+      vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+        return new DOMRect(lefts[this.getAttribute('data-column') ?? ''], 0, 75, 0);
+      });
+      [body.scrollLeft, body.scrollTop] = [0, 200];
+      const show = (...columns: OptionalColumn[]) => {
+        page.columns.set(showing(...columns));
+        fixture.detectChanges();
+        return body.scrollLeft;
+      };
+
+      // its right edge 22px in from the body's
+      expect(show('energy', 'delta', 'maxPackTemp')).toBe(500 + 75 - (360 - 22));
+      expect(show('delta', 'maxPackTemp')).toBe(237);
+      // its left edge where the pins end
+      expect(show('energy', 'delta', 'maxPackTemp')).toBe(237 - (178 - 100));
+      expect(body.scrollTop).toBe(200);
+    });
+
+    describe('dragging a title', () => {
+      /** The table showing Energy, Δ best and Pack °C, and its title of a column */
+      const dragging = () => {
+        const table = setup([driven]);
+        table.page.columns.set(showing('energy', 'delta', 'maxPackTemp'));
+        table.fixture.detectChanges();
+        const title = (column: string) =>
+          table.fixture.nativeElement.querySelector(`th[data-column="${column}"]`) as HTMLElement;
+        return { ...table, title };
+      };
+
+      it("moves its column, title and values, to the place it's dropped on, and nothing before then", () => {
+        const { fixture, title, titles, rows } = dragging();
+
+        const { drop } = drag(title('maxPackTemp'), title('energy'));
+        fixture.detectChanges();
+
+        expect(titles().slice(2)).toEqual(['Energy', 'Δ best', 'Pack °C']);
+        expect(title('maxPackTemp').dataset['dragged']).toBe('true');
+
+        drop();
+        fixture.detectChanges();
+
+        expect(titles().slice(2)).toEqual(['Pack °C', 'Energy', 'Δ best']);
+        expect(rows()[0].slice(2)).toEqual(['35.4°', '120.0 Wh', 'Best lap 00:00.00']);
+        expect(title('maxPackTemp').dataset['dragged']).toBeUndefined();
+      });
+
+      it('marks the edge it would land on: before a title to its left, after one to its right', () => {
+        const { fixture, title } = dragging();
+
+        const left = drag(title('delta'), title('energy'));
+        fixture.detectChanges();
+        expect(title('energy').dataset['drop']).toBe('before');
+        left.drop();
+
+        const right = drag(title('delta'), title('maxPackTemp'));
+        fixture.detectChanges();
+        expect(title('maxPackTemp').dataset['drop']).toBe('after');
+        right.drop();
+        fixture.detectChanges();
+        expect(title('maxPackTemp').dataset['drop']).toBeUndefined();
+      });
+
+      it('moves its column from the keyboard too, a shown place at a time, and keeps the focus on it', async () => {
+        const { page, fixture, title, titles } = dragging();
+        document.body.append(fixture.nativeElement);
+        const press = async (key: string) => {
+          document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key, shiftKey: true, bubbles: true }));
+          await fixture.whenStable();
+        };
+        title('delta').querySelector('button')?.focus();
+
+        await press('ArrowRight');
+        expect(titles().slice(2)).toEqual(['Energy', 'Pack °C', 'Δ best']);
+        expect(document.activeElement).toBe(title('delta').querySelector('button'));
+
+        await press('ArrowRight');
+        await press('ArrowLeft');
+        await press('ArrowLeft');
+        await press('ArrowLeft');
+        expect(titles()).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Pack °C']);
+        expect(page.lapSort()).toBeNull();
+      });
+
+      it('keeps # and Time first: neither can be dragged, nor dropped on', () => {
+        const { fixture, title, titles } = dragging();
+
+        expect([title('number').draggable, title('time').draggable, title('energy').draggable]).toEqual([
+          false,
+          false,
+          true
+        ]);
+
+        drag(title('delta'), title('time')).drop();
+        fixture.detectChanges();
+
+        expect(titles()).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Pack °C']);
+      });
     });
   });
 });

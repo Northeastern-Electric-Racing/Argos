@@ -78,6 +78,11 @@ export type TimedLap = {
   durationMs: number;
   // Through the motor controller, less regen; null while its data has a gap in the lap or doesn't yet cover it.
   energyWh: number | null;
+  // Along the lap's GPS fixes, from crossing to crossing.
+  distanceM: number;
+  maxPackTempC: number | null;
+  // The newest BMS state of charge at or before the lap's end, no older than 5 s.
+  socEndPct: number | null;
 };
 
 /** The lap being driven on a track: from its start crossing to the newest GPS fix */
@@ -86,9 +91,11 @@ export type LiveLap = {
   lastFixMs: number;
   // So far, as a completed lap's
   energyWh: number | null;
+  distanceM: number;
   // The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
   // null in the first lap or once the lap is untimed.
   deltaBestMs: number | null;
+  maxPackTempC: number | null;
 };
 
 export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };

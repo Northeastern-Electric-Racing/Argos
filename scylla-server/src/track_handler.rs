@@ -16,6 +16,7 @@ use crate::{
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
     lap_profile::{LapPath, LapProfile},
+    lap_readings::Readings,
     lap_timing::{
         GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine, is_dropout,
     },
@@ -28,6 +29,16 @@ const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
 /// `laps` without its completed laps
 const LIVE_LAPS_SOCKET_KEY: &str = "live_laps";
+/// The pack temperature in °C, for each lap's Max pack °C. A placeholder: the electrical team may want the hottest cell,
+/// `BMS/Cells/Temp_High_Value`, instead
+pub const PACK_TEMP_TOPIC: &str = "BMS/Status/Temp_Average";
+/// The pack's state of charge, for what each lap ended at. The BMS sends it from 0 to 1, though its message definition
+/// says %; the client's laps table reads it too, for the live lap
+pub const SOC_TOPIC: &str = "BMS/Pack/SoC";
+/// How old the newest state of charge can be at a lap's end: an older one is out of date, and the lap has none rather
+/// than an old one. The rate the firmware sends it at is unconfirmed; at one a second, this rides out a few lost
+/// readings
+const SOC_MAX_AGE_MS: f64 = 5_000.0;
 
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
@@ -58,13 +69,19 @@ pub struct MeteredLap {
     /// Less regen; none while the motor controller's readings have a gap in the lap or don't yet cover it
     #[serde(rename = "energyWh")]
     pub energy_wh: Option<f64>,
-    /// Along the lap's GPS fixes, from crossing to crossing: this and the profile are for the live lap's Δ best, and the
-    /// client doesn't get them
-    #[serde(skip)]
+    /// Along the lap's GPS fixes, from crossing to crossing
+    #[serde(rename = "distanceM")]
     pub distance_m: f64,
-    /// When the car was how far along the lap
+    /// The hottest pack temperature read during the lap, if any was
+    #[serde(rename = "maxPackTempC")]
+    pub max_pack_temp_c: Option<f64>,
+    /// When the car was how far along the lap, for the live lap's Δ best; the client doesn't get it
     #[serde(skip)]
     pub profile: LapProfile,
+    /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
+    /// browser only has the readings since it opened
+    #[serde(rename = "socEndPct")]
+    pub soc_end_pct: Option<f64>,
 }
 
 /// The lap being driven on one track, as sent to the client: from its start crossing to the run's newest fix
@@ -77,10 +94,16 @@ pub struct LiveLap {
     /// As a completed lap's, from `start_ms` to `last_fix_ms`
     #[serde(rename = "energyWh")]
     pub energy_wh: Option<f64>,
+    /// As a completed lap's, so far
+    #[serde(rename = "distanceM")]
+    pub distance_m: f64,
     /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
     /// none in the first lap or once the lap is untimed
     #[serde(rename = "deltaBestMs")]
     pub delta_best_ms: Option<f64>,
+    /// As a completed lap's, so far
+    #[serde(rename = "maxPackTempC")]
+    pub max_pack_temp_c: Option<f64>,
 }
 
 /// The current run's laps on each track, as sent to the client
@@ -94,14 +117,16 @@ pub struct RunLaps {
     pub live: BTreeMap<i32, LiveLap>,
 }
 
-/// The current run's GPS fixes and the laps they time on each track with a start line, with the energy each lap
-/// used
+/// The current run's GPS fixes and the laps they time on each track with a start line, with the readings each lap is
+/// measured by: the energy it used, its pack temperatures, and the state of charge it ended at
 #[derive(Default)]
 pub struct LiveRun {
     run_id: i32,
     fixes: Vec<GpsFix>,
     last_received: Option<GpsFix>,
     energy: EnergyMeter,
+    pack_temp: Readings,
+    soc: Readings,
     lines: Vec<(i32, TimingLine, Option<TimingLine>)>,
     timers: BTreeMap<i32, LapTimer>,
 }
@@ -144,6 +169,18 @@ impl LiveRun {
     pub fn push_voltage(&mut self, run_id: i32, time_ms: f64, volts: f64) {
         self.follow(run_id);
         self.energy.push_voltage(time_ms, volts);
+    }
+
+    /// Takes a pack temperature reading of `run_id`, starting over when a new run begins
+    pub fn push_pack_temp(&mut self, run_id: i32, time_ms: f64, celsius: f64) {
+        self.follow(run_id);
+        self.pack_temp.push(time_ms, celsius);
+    }
+
+    /// Takes a state of charge reading of `run_id` from 0 to 1, as the BMS sends it, starting over when a new run begins
+    pub fn push_soc(&mut self, run_id: i32, time_ms: f64, charge: f64) {
+        self.follow(run_id);
+        self.soc.push(time_ms, charge * 100.0);
     }
 
     #[must_use]
@@ -209,18 +246,22 @@ impl LiveRun {
             start_ms,
             last_fix_ms,
             energy_wh: self.energy.energy_so_far_wh(start_ms, last_fix_ms),
+            distance_m,
             delta_best_ms: best_ms.map(|best_ms| last_fix_ms - start_ms - best_ms),
+            max_pack_temp_c: self.pack_temp.max_in(start_ms, last_fix_ms),
         })
     }
 
-    /// A completed lap as sent to the client, with its energy and its path along the run's fixes
+    /// A completed lap as sent to the client, measured along the run's fixes and readings
     fn metered(&self, lap: Lap) -> MeteredLap {
         let path = LapPath::new(&self.fixes, lap.start_ms, lap.end_ms);
         MeteredLap {
             lap,
             energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
             distance_m: path.distance_m(),
+            max_pack_temp_c: self.pack_temp.max_in(lap.start_ms, lap.end_ms),
             profile: path.profile(),
+            soc_end_pct: self.soc.latest_in(lap.end_ms - SOC_MAX_AGE_MS, lap.end_ms),
         }
     }
 
@@ -263,6 +304,8 @@ fn push_reading(topic: &str) -> Option<PushReading> {
     match topic {
         DC_CURRENT_TOPIC => Some(LiveRun::push_current),
         INPUT_VOLTAGE_TOPIC => Some(LiveRun::push_voltage),
+        PACK_TEMP_TOPIC => Some(LiveRun::push_pack_temp),
+        SOC_TOPIC => Some(LiveRun::push_soc),
         _ => None,
     }
 }
