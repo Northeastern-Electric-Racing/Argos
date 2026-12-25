@@ -8,7 +8,7 @@
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
     <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
-    <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
+    <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasSeries()" />
   </div>
   @if (savedChartMisaligned() && savedGraph().length) {
     <!-- The saved chart stays hidden rather than draw its lines in the wrong place (see createSavedChart) -->
@@ -38,7 +38,7 @@
     ></canvas>
     @if (!hasData()) {
       <p class="pointer-events-none absolute inset-0 m-0 flex items-center justify-center text-md text-fg-muted">
-        {{ valuesSubject().length ? 'Waiting for data' : 'Select a topic to graph' }}
+        {{ emptyMessage() ?? (valuesSubject().length ? 'Waiting for data' : 'Select a topic to graph') }}
       </p>
     }
   </div>

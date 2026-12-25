@@ -1,5 +1,6 @@
 import {
   Component,
+  computed,
   effect,
   input,
   OnDestroy,
@@ -43,11 +44,16 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
-import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { createSavedChart, inMemory, SavedChartDraw, SavedLineSource, SavedSeries } from './saved-chart.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
+
+/** The points of a series only saved graphs have; never added to. */
+const NO_POINTS: GraphData[] = [];
+/** That series' color in the legend while its saved lines are drawn in their graphs' colors: theme.css's fg-muted. */
+const NO_COLOR = '#a3a3a3';
 
 /** Saves a URL's content as argos-graph-<time>.<extension>. */
 function download(href: string, extension: string): void {
@@ -91,10 +97,16 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
-  /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
-  savedGraph = input<readonly SavedSeries[]>([]);
-  /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
+  /** Saved graphs' lines, drawn under the live ones by a second chart on its own canvas (see createSavedChart). */
+  savedGraph = input<readonly (SavedSeries | SavedLineSource)[]>([]);
+  private savedLines = computed(() => this.savedGraph().map((line) => ('times' in line ? inMemory(line) : line)));
+  /**
+   * A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. Live points are
+   * then kept for as long as the window is.
+   */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
+  /** Said on an empty graph, instead of asking for a topic or waiting for data. */
+  emptyMessage = input<string | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
   savedChartDrawn = output<SavedChartDraw>();
   private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
@@ -102,7 +114,7 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
-    series: () => this.savedGraph(),
+    lines: () => this.savedLines(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -111,6 +123,8 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly zoomed = signal(false);
   /** False until a series has a point; the template shows an empty-state message instead of bare axes. */
   readonly hasData = signal(false);
+  /** False while there are only saved graphs on the plot, whose points Save CSV doesn't have. */
+  readonly hasSeries = signal(false);
   // label -> x,y (topic, data point). These arrays are handed to Chart.js as-is (parsing: false).
   data = new Map<string, GraphData[]>();
   timeRangeMs: number | undefined = undefined;
@@ -204,16 +218,25 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!chart) return;
     const multipleYAxes = this.showMultipleYAxes();
     const config = this.graphConfig();
-    const keys = Array.from(this.data.keys());
+    const saved = this.savedLines();
+    // A topic only saved graphs have gets a series with no points, for its legend item, color and axis
+    const savedOnly = new Set(saved.map(({ key }) => key).filter((key) => !this.data.has(key)));
+    const keys = [...this.data.keys(), ...savedOnly];
+    const recolored = new Set(saved.filter(({ look }) => look?.color).map(({ key }) => key));
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
-    chart.data.datasets = Array.from(this.data, ([key, points], index) => {
+    chart.data.datasets = keys.map((key, index) => {
+      const points = this.data.get(key) ?? NO_POINTS;
       let dataset = this.datasets.get(key);
       if (!dataset) {
-        const color = SERIES_COLORS[this.datasets.size % SERIES_COLORS.length];
-        dataset = { label: key, data: points, samples: points, borderColor: color, backgroundColor: color };
+        const ownColor = SERIES_COLORS[this.datasets.size % SERIES_COLORS.length];
+        dataset = { label: key, data: points, samples: points, ownColor };
         this.datasets.set(key, dataset);
+      } else if (dataset.samples !== points) {
+        dataset.samples = points;
+        dataset.data = points;
       }
+      dataset.borderColor = dataset.backgroundColor = savedOnly.has(key) && recolored.has(key) ? NO_COLOR : dataset.ownColor;
       dataset.yAxisID = yAxisIdFor(index, multipleYAxes);
       return dataset;
     });
@@ -225,7 +248,6 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
-    const saved = this.savedGraph();
     if (saved.length) {
       for (const id of Object.keys(scales)) {
         if (id !== 'x') Object.assign(scales[id]!, this.savedChart.fitY(id));
@@ -235,6 +257,7 @@ export default class CustomGraphComponent implements OnDestroy {
     const series = Array.from(this.data.values()).filter((points) => points.length > 0);
     const hasData = series.length > 0 || saved.length > 0;
     this.hasData.set(hasData);
+    this.hasSeries.set(series.length > 0);
     // Hidden with no data (the empty state says why), but kept when every series is hidden from the legend,
     // which 'auto' would also blank. Per-series axes stay 'auto' so a hidden series takes its axis with it.
     const x = scales['x']!;
@@ -302,11 +325,13 @@ export default class CustomGraphComponent implements OnDestroy {
       if (this.realTime() && line.length > 0) {
         const config = this.graphConfig();
         const latestX = line[line.length - 1].x;
+        const window = this.xWindow();
 
-        if (config.rangeMode === 'time') {
+        if (window || config.rangeMode === 'time') {
           // remove point if outside the time range + 10% buffer (for better UX)
-          const buffer = config.timeRangeMs * 0.1;
-          const cutoff = latestX - config.timeRangeMs - buffer;
+          const rangeMs = window ? window.max - window.min : config.timeRangeMs;
+          const buffer = rangeMs * 0.1;
+          const cutoff = latestX - rangeMs - buffer;
           if (line[0].x < cutoff) {
             line.shift();
           }
@@ -359,9 +384,10 @@ export default class CustomGraphComponent implements OnDestroy {
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
   saveCsv = () => {
     const { chart } = this;
-    // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
+    // A series added since the last frame has no dataset yet, and isn't hidden
+    const indexOf = (key: string) => chart?.data.datasets.findIndex(({ label }) => label === key) ?? -1;
     const shown = new Map(
-      Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
+      Array.from(this.data).filter(([key]) => indexOf(key) < 0 || chart!.isDatasetVisible(indexOf(key)))
     );
     const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
     download(url, 'csv');

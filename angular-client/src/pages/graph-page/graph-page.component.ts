@@ -29,6 +29,10 @@ import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-bu
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
+import { OpenGraphsBarComponent } from './saved-graphs/open-graphs-bar.component';
+import { GraphToSave, snapshotLines } from './saved-graphs/saved-graph.utils';
+import { SavedGraphsMenuComponent } from './saved-graphs/saved-graphs-menu.component';
+import { SavedGraphsService } from './saved-graphs/saved-graphs.service';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
 import ErrorPageComponent from 'src/components/error-page/error-page.component';
@@ -43,6 +47,7 @@ import { FormsModule, NgModel } from '@angular/forms';
   // 60px is the app nav bar.
   host: { class: 'block h-[calc(100vh-60px)]' },
   changeDetection: ChangeDetectionStrategy.Eager,
+  providers: [SavedGraphsService],
   imports: [
     LoadingPageComponent,
     SidebarToggleComponent,
@@ -53,6 +58,8 @@ import { FormsModule, NgModel } from '@angular/forms';
     GraphSidebarComponent,
     CustomGraphComponent,
     LiveValueStripComponent,
+    OpenGraphsBarComponent,
+    SavedGraphsMenuComponent,
     UiInputDirective,
     FormsModule
   ]
@@ -68,6 +75,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  protected saved = inject(SavedGraphsService);
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -84,6 +92,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   dataTypesIsLoading = true;
   dataTypesIsError = false;
   dataTypesError?: Error;
+  // Set to use the page with saved graphs alone, while the server hasn't answered
+  private withoutServer = false;
 
   // all Runs queried from the server
   allRuns: Run[] = [];
@@ -216,6 +226,53 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onGraphConfigChange();
   };
 
+  /**
+   * True while the page works without scylla-server: nothing to select or query, but graphs saved on this browser open.
+   * With none saved, a server that can't be reached is still the error page.
+   */
+  protected get offline(): boolean {
+    return this.dataTypesIsLoading && (this.dataTypesIsError || this.withoutServer) && this.saved.graphs().length > 0;
+  }
+
+  protected useWithoutServer = () => {
+    this.withoutServer = true;
+  };
+
+  protected retryServer = () => {
+    this.withoutServer = true;
+    this.dataTypesIsError = false;
+    this.queryDataTypes();
+  };
+
+  /** The graph on screen, to save; null in real time, where its values come and go, or with nothing loaded. */
+  protected snapshot = (): Omit<GraphToSave, 'name'> | null => {
+    if (this.realTime) return null;
+    const lines = snapshotLines(this.dataTypes, this.selectedDataTypeValuesSubject);
+    return lines.length ? { source: this.rightHeader, lines } : null;
+  };
+
+  /** Starts the live lines over at the open graphs' start, from the next live value. */
+  protected restartLive = () => {
+    this.saved.onScreen.set(undefined);
+    this.clearGraph++;
+  };
+
+  /** Keeps open graphs lined up with the live lines: they start at the first live value after one was opened. */
+  private lineUpWithLive(time: number): void {
+    const open = this.saved.open().length > 0;
+    if (open && !this.saved.onScreen()) this.saved.onScreen.set({ min: time, max: time, live: true });
+    else if (!open && this.saved.onScreen()) this.saved.onScreen.set(undefined);
+  }
+
+  /** Has open graphs start with the data loaded, and the graph show all of it. */
+  private lineUpWithLoaded(lines: GraphData[][]): void {
+    const loaded = lines.filter((line) => line.length > 0);
+    const range = this.saved.onScreen();
+    const min = Math.min(range?.min ?? Infinity, ...loaded.map((line) => line[0].x));
+    const max = Math.max(range?.max ?? -Infinity, ...loaded.map((line) => line.at(-1)!.x));
+    if (loaded.length) this.saved.onScreen.set({ min, max });
+  }
+
   // Run when page starts up
   ngOnInit(): void {
     this.queryDataTypes();
@@ -241,6 +298,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
+    // A fault's few minutes would be lost under Runs left open on the graph page
+    void (this.onFaultPage ? this.saved.refresh() : this.saved.restore());
   }
 
   // All memory in use should be discarded here.
@@ -252,10 +311,16 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.selectedDataTypeValuesSubject.length = 0;
   }
 
+  /** Real time keeps where the live lines started across its settings and topics; what is loaded starts afresh. */
+  private setRealTime(realTime: boolean): void {
+    if (!realTime || !this.realTime) this.saved.onScreen.set(undefined);
+    this.realTime = realTime;
+  }
+
   // INITIALIZE PAGES (NgOninit options)
   private initGeneralPage = () => {
     // init
-    this.realTime = true;
+    this.setRealTime(true);
     this.selectedFault = undefined;
     this.renderFaultPage = false;
     this.clearHistoricalRangeState();
@@ -303,7 +368,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = run;
-    this.realTime = false;
+    this.setRealTime(false);
     this.clearHistoricalRangeState();
     this.selectedDataTypeValuesSubject = [];
     this.selectedDataTypeValuesIsLoading = false;
@@ -319,7 +384,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private startHistoricalQuery() {
     this.isPaused = false;
     this.run = undefined;
-    this.realTime = false;
+    this.setRealTime(false);
     this.selectedDataTypeValuesIsLoading = false;
     this.selectedDataTypeValuesIsError = false;
     this.selectedDataTypeValuesError = undefined;
@@ -378,7 +443,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
-    this.realTime = true;
+    this.setRealTime(true);
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
     // making the reset explicit here keeps the invariant local to the transition itself.
@@ -408,6 +473,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       if (error) {
         this.dataTypesIsError = true;
         this.dataTypesError = error;
+        // Plain fields, set outside a render, so nothing else tells Angular the page has changed
+        this.cdr.markForCheck();
       }
     });
     dataTypesQueryResponse.data.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
@@ -461,6 +528,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
             if (this.isPaused) {
               return;
             }
+            this.lineUpWithLive(+value.time);
 
             const newPoints: GraphData[][] = value.values.map((val) => {
               return [{ x: +value.time, y: +val }];
@@ -550,6 +618,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
           }
 
           target.updates.next(graphData);
+          this.lineUpWithLoaded(graphData);
         }
       });
     });
@@ -593,6 +662,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       item.updates.complete();
     });
     this.selectedDataTypeValuesSubject = []; // More explicit reset
+    if (!this.realTime) this.saved.onScreen.set(undefined);
 
     // Reset loading states
     this.selectedDataTypeValuesIsLoading = false;

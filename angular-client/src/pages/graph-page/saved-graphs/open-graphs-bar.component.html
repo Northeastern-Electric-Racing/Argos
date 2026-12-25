@@ -1,0 +1,72 @@
+<div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 py-1 font-sans">
+  <ul class="m-0 flex min-w-0 flex-wrap gap-1.5 p-0" aria-label="Open saved graphs">
+    @for (open of saved.open(); track open.graph.id) {
+      <li
+        class="flex min-h-7 max-w-full items-center rounded-sm border border-solid border-border bg-surface-2 has-aria-pressed:border-fg"
+      >
+        <button
+          type="button"
+          class="flex min-w-0 cursor-pointer items-center gap-2 self-stretch rounded-sm border-0 bg-transparent pl-2 text-xs font-semibold text-fg focus-visible:focus-ring"
+          [attr.aria-pressed]="saved.highlighted() === open.graph.id"
+          [title]="'Highlight ' + open.graph.name"
+          (click)="saved.toggleHighlight(open.graph.id)"
+        >
+          @if (saved.colorOf(open.graph.id); as color) {
+            <span class="h-0.75 w-4 flex-none rounded-xs" [style.background-color]="color" aria-hidden="true"></span>
+          }
+          <span class="max-w-48 truncate">{{ open.graph.name }}</span>
+        </button>
+        <button
+          uiIconButton
+          size="sm"
+          type="button"
+          [attr.aria-label]="'Close ' + open.graph.name"
+          (click)="saved.closeGraph(open.graph.id)"
+        >
+          <ui-icon name="close" size="xs" />
+        </button>
+      </li>
+    }
+  </ul>
+
+  <div class="flex flex-wrap items-center gap-1.5">
+    @if (saved.topics().length > 1) {
+      <ui-select
+        size="sm"
+        class="w-52 [--ui-select-font-size:var(--text-xs)]"
+        ariaLabel="Topic to compare"
+        [options]="topicOptions()"
+        [ngModel]="topic()"
+        (ngModelChange)="setTopic($event)"
+      />
+    }
+    @if (restartLive(); as restart) {
+      <argos-button [onClick]="restart" label="Restart from Now" size="sm" variant="tonal" />
+    } @else if (saved.open().length > 1 || saved.onScreen()) {
+      <argos-button
+        [onClick]="toggleLiningUp"
+        label="Line Up Starts"
+        size="sm"
+        variant="tonal"
+        [ariaPressed]="saved.liningUp()"
+      />
+    }
+    @if (saved.open().length > 1) {
+      <argos-button
+        [onClick]="toggleColoring"
+        label="Color by Graph"
+        size="sm"
+        variant="tonal"
+        [ariaPressed]="saved.coloringByGraph()"
+      />
+    }
+  </div>
+
+  <p class="m-0 text-xs text-fg-muted" role="status">
+    @if (saved.readingSlowly()) {
+      Outline shown while the detail is read
+    } @else if (clock()) {
+      Times are {{ clock() }}'s
+    }
+  </p>
+</div>

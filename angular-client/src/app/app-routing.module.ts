@@ -65,5 +65,11 @@ export const routes: Routes = [
     path: 'overlay-bench',
     canMatch: [() => isDevMode()],
     loadComponent: () => import('src/pages/overlay-bench/overlay-bench.component')
+  },
+  // The graph-storage spikes' benchmark page (#1139): dev builds only, and not in the nav
+  {
+    path: 'graph-storage-bench',
+    canMatch: [() => isDevMode()],
+    loadComponent: () => import('src/pages/graph-storage-bench/graph-storage-bench.component')
   }
 ];

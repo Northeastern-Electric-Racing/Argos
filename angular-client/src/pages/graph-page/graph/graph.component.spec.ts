@@ -5,7 +5,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
-import { SavedSeries } from './saved-chart.utils';
+import { inMemory, SavedChartDraw, SavedLineSource, SavedSeries } from './saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -398,6 +398,12 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(toolbarButton('Zoom In').disabled).toBe(true);
     expect(toolbarButton('Save PNG').disabled).toBe(true);
     expect(toolbarButton('Save CSV').disabled).toBe(true);
+  });
+
+  it('says what it is told to on an empty graph', async () => {
+    await render({ valuesSubject: [], emptyMessage: 'Open a saved graph' });
+
+    expect(emptyMessage()).toBe('Open a saved graph');
   });
 
   it('says it is waiting until a selected topic has points, then draws them', async () => {
@@ -851,6 +857,162 @@ describe('CustomGraphComponent (Chart.js)', () => {
       const width = c.chartArea.right - c.chartArea.left;
 
       expect(savedChart().data.datasets[0].data.length).toBeLessThanOrEqual(4 * (Math.ceil(width) + 1));
+    });
+
+    describe('with several graphs kept on disk', () => {
+      /** Lines as a graph on disk gives them: `held` says whether what the view needs is in memory. */
+      const onDisk = (id: string, series: SavedSeries, held = () => true): SavedLineSource => {
+        const { key, points, extent } = inMemory(series);
+        return { id, key, extent, points: (view) => ({ ...points(view), complete: held() }) };
+      };
+      const RUNS = [
+        onDisk('1/0', SAVED[0]),
+        onDisk(
+          '2/0',
+          saved('V 0', [
+            [0, 10],
+            [100_000, 20]
+          ])
+        )
+      ];
+
+      /** What each redraw of the saved chart drew, as Chart.js had it before the chart let it go. */
+      let drawn: { color: unknown; width: unknown; points: unknown[] }[][];
+      const watch: Plugin = {
+        id: 'watchSaved',
+        beforeDatasetsDraw(chart) {
+          if (chart.canvas.dataset['layer'] !== 'saved') return;
+          drawn.push(chart.data.datasets.map((d) => ({ color: d.borderColor, width: d.borderWidth, points: [...d.data] })));
+        }
+      };
+      beforeEach(() => {
+        drawn = [];
+        Chart.register(watch);
+      });
+      afterEach(() => Chart.unregister(watch));
+
+      const renderSaved = (savedGraph: SavedLineSource[], inputs = {}) =>
+        render({ valuesSubject: [], xWindow: X_WINDOW, savedGraph, ...inputs });
+
+      it('draws the same topic of each graph, then holds none of their points', async () => {
+        await renderSaved(RUNS);
+
+        expect(drawn.at(-1)!.map(({ points }) => points.length)).toEqual([3, 2]);
+        expect(savedChart().data.datasets).toEqual([]);
+        expect(savedChart().getSortedVisibleDatasetMetas()).toEqual([]);
+        expect(savedChart().scales['x'].max).toBe(X_WINDOW.max);
+      });
+
+      it('draws them again, whole, on the next change of view', async () => {
+        const c = await renderSaved(RUNS);
+        const before = drawn.length;
+
+        c.zoomScale('x', { min: 0, max: 50_000 }, 'none');
+
+        expect(drawn.length).toBe(before + 1);
+        expect(drawn.at(-1)!.map(({ points }) => points.length)).toEqual([3, 2]);
+        expectInLine(c);
+      });
+
+      it('says when a redraw is only an outline, with finer points still to come', async () => {
+        const redraws: SavedChartDraw[] = [];
+        let held = false;
+        const c = await renderSaved([onDisk('1/0', SAVED[0], () => held)]);
+        fixture.componentInstance.savedChartDrawn.subscribe((draw) => redraws.push(draw));
+
+        c.zoomScale('x', { min: 0, max: 50_000 }, 'none');
+        held = true;
+        fixture.componentRef.setInput('savedGraph', [onDisk('1/0', SAVED[0], () => held)]);
+        await settle();
+
+        expect(redraws.map(({ complete }) => complete)).toEqual([false, true]);
+      });
+
+      it('gives a topic only they have a legend item, a color and an axis', async () => {
+        const c = await renderSaved(
+          [
+            ...RUNS,
+            onDisk(
+              '1/1',
+              saved('Temp 0', [
+                [0, 500],
+                [100_000, 600]
+              ])
+            )
+          ],
+          {
+            showMultipleYAxes: true
+          }
+        );
+
+        expect(c.legend!.legendItems!.map(({ text }) => text)).toEqual(['V 0', 'Temp 0']);
+        expect(new Set(c.data.datasets.map(({ borderColor }) => borderColor)).size).toBe(2);
+        expect(c.scales['y'].max).toBeLessThan(100);
+        expect(c.scales['y1'].min).toBeGreaterThan(400);
+        expect(drawn.at(-1)!.map(({ color }) => color)).toEqual(
+          [0, 0, 1].map((i) => `${c.data.datasets[i].borderColor as string}99`)
+        );
+      });
+
+      it('takes a topic hidden from the legend out of the plot and the y-axis', async () => {
+        const c = await renderSaved([
+          ...RUNS,
+          onDisk(
+            '1/1',
+            saved('Temp 0', [
+              [0, 500],
+              [100_000, 600]
+            ])
+          )
+        ]);
+        expect(c.scales['y'].max).toBeGreaterThan(500);
+
+        c.hide(1);
+
+        expect(drawn.at(-1)!.length).toBe(2);
+        expect(c.scales['y'].max).toBeLessThan(100);
+      });
+
+      it("draws a graph in its own look, and its topics' legend items in none of the graphs' colors", async () => {
+        const look = { color: '#112233', width: 2, alpha: 'ff' };
+        const c = await renderSaved([{ ...RUNS[0], look }, RUNS[1]]);
+
+        expect(drawn.at(-1)![0]).toMatchObject({ color: '#112233ff', width: 2 });
+        const muted = c.data.datasets[0].borderColor;
+
+        fixture.componentRef.setInput('savedGraph', RUNS);
+        await settle();
+        expect(c.data.datasets[0].borderColor).not.toBe(muted);
+      });
+
+      it('goes from legend item to live line when the topic gets live data', async () => {
+        const voltage = topic('V', []);
+        const c = await renderSaved(RUNS, { valuesSubject: [voltage], realTime: true });
+        expect(c.data.datasets[0].data).toEqual([]);
+
+        voltage.updates.next([[{ x: 1_000, y: 1 }]]);
+        await settle();
+
+        expect(c.data.datasets.length).toBe(1);
+        expect(c.data.datasets[0].data).toEqual([{ x: 1_000, y: 1 }]);
+      });
+
+      it('keeps live points for as long as the window is, not the usual live range', async () => {
+        const voltage = topic('V', [{ x: 1_000, y: 1 }]);
+        const c = await renderSaved(RUNS, { valuesSubject: [voltage], realTime: true });
+
+        voltage.updates.next([[{ x: 1_000 + 5 * BASE_CONFIG.timeRangeMs, y: 1 }]]);
+        await settle();
+
+        expect(c.data.datasets[0].data.length).toBe(2);
+      });
+
+      it('has no CSV to save: their points are not on the page', async () => {
+        await renderSaved(RUNS);
+
+        expect(toolbarButton('Save CSV').disabled).toBe(true);
+        expect(toolbarButton('Save PNG').disabled).toBe(false);
+      });
     });
 
     it('is destroyed with the graph', async () => {

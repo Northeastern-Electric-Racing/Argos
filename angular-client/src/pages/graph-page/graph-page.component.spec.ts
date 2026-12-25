@@ -11,7 +11,14 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
+import { getAllDatatypes } from 'src/api/datatype.api';
+import { DataValue } from 'src/utils/socket.utils';
 import GraphPageComponent from './graph-page.component';
+import CustomGraphComponent from './graph/graph.component';
+import { toPoints } from './saved-graphs/graph-levels.utils';
+import { fakeIndexedDb } from './saved-graphs/indexed-db.testing';
+import { createSavedGraphDb } from './saved-graphs/saved-graph-db';
+import { SavedGraphsService } from './saved-graphs/saved-graphs.service';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -301,5 +308,238 @@ describe('GraphPageComponent — mobile nav toggle', () => {
     fixture.detectChanges();
 
     expect(fixture.nativeElement.querySelector('sidebar-toggle')).toBeTruthy();
+  });
+});
+
+describe('GraphPageComponent — saved graphs on this browser', () => {
+  const speed: DataType = { name: 'VCU/Speed', unit: 'mph' };
+  const run: Run = { id: 7, locationName: 'Track', driverName: 'Demo', notes: '', time: new Date(0) };
+  const RECORDED = 1_766_600_000_000;
+  const DAY = 86_400_000;
+
+  let fixture: ComponentFixture<GraphPageComponent>;
+  let saved: SavedGraphsService;
+  /** What each request for data types was answered with, in order; the page asks again on Try Again. */
+  let dataTypes: ReturnType<typeof response<DataType[]>>[];
+  let runData: ReturnType<typeof response<DataValue[]>>;
+
+  const response = <T>() => ({
+    isLoading: new BehaviorSubject<boolean>(true),
+    data: new BehaviorSubject<T | null>(null),
+    isError: new BehaviorSubject<boolean>(false),
+    error: new BehaviorSubject<Error | null>(null)
+  });
+  const seconds = (start: number, count: number): DataValue[] =>
+    Array.from({ length: count }, (_, i) => ({ time: String(start + i * 1000), values: [String(i / 3)], unit: 'mph' }));
+
+  /** Renders the page in a tab whose browser has a graph saved, a day before the Run on the server. */
+  async function mount(withSaved = true) {
+    const disk = fakeIndexedDb();
+    vi.stubGlobal('indexedDB', disk.indexedDB);
+    vi.stubGlobal('IDBKeyRange', disk.IDBKeyRange);
+    sessionStorage.clear();
+    if (withSaved) {
+      const points = toPoints(Array.from({ length: 61 }, (_, i) => ({ x: RECORDED + i * 1000, y: i })));
+      const lines = [{ topic: speed.name, unit: 'mph', index: 0, points }];
+      await createSavedGraphDb().add({ name: 'Yesterday', source: 'Run #6', lines });
+    }
+    dataTypes = [];
+    runData = response<DataValue[]>();
+    const query = (apiCall: unknown, options?: { queryKey?: string[] }) => {
+      if (apiCall === getAllDatatypes) {
+        dataTypes.push(response<DataType[]>());
+        return dataTypes.at(-1);
+      }
+      return options?.queryKey ? response<Run[]>() : runData;
+    };
+    const params = convertToParamMap({});
+    TestBed.configureTestingModule({
+      imports: [GraphPageComponent],
+      providers: [
+        fakeViewport(1024).provider,
+        { provide: APIService, useValue: { query } },
+        {
+          provide: ActivatedRoute,
+          useValue: { queryParamMap: new BehaviorSubject(params), snapshot: { queryParamMap: params } }
+        },
+        { provide: Router, useValue: { url: '/graph', navigate: vi.fn() } }
+      ]
+    });
+    fixture = TestBed.createComponent(GraphPageComponent);
+    saved = fixture.debugElement.injector.get(SavedGraphsService);
+    await settle();
+  }
+  async function settle() {
+    for (let i = 0; i < 4; i++) {
+      fixture.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+  const text = () => (fixture.nativeElement as HTMLElement).textContent!;
+  const button = (label: string) =>
+    [...(fixture.nativeElement as HTMLElement).querySelectorAll('button')].find((b) => b.textContent!.trim() === label);
+  const graph = () =>
+    fixture.debugElement.query(By.directive(CustomGraphComponent))?.componentInstance as CustomGraphComponent;
+  const answer = <T>({ data, isLoading }: ReturnType<typeof response<T>>, value: T) => {
+    data.next(value);
+    isLoading.next(false);
+  };
+  const unreachable = ({ isError, error }: ReturnType<typeof response<DataType[]>>) => {
+    isError.next(true);
+    error.next(new Error('Failed to fetch'));
+  };
+
+  afterEach(() => {
+    fixture.destroy();
+    sessionStorage.clear();
+    vi.unstubAllGlobals();
+  });
+
+  it('opens saved graphs when the server cannot be reached', async () => {
+    await mount();
+    unreachable(dataTypes[0]);
+    await settle();
+
+    expect(text()).toContain("Can't reach scylla-server");
+    expect(button('Select Run')).toBeUndefined();
+    await saved.openGraphs([saved.graphs()[0].id]);
+    await settle();
+
+    expect(graph().hasData()).toBe(true);
+    expect(graph().xWindow()).toEqual({ min: RECORDED, max: RECORDED + 60_000 });
+  });
+
+  it('shows Runs at their own times without the server too, when asked', async () => {
+    await mount();
+    const lines = [{ topic: 'A', unit: '', index: 0, points: toPoints([{ x: RECORDED + DAY, y: 1 }]) }];
+    await saved.save({ name: 'Today', source: '', lines });
+    unreachable(dataTypes[0]);
+    await saved.openGraphs(saved.graphs().map(({ id }) => id));
+    await settle();
+    expect(graph().xWindow()!.max - graph().xWindow()!.min).toBe(60_000);
+
+    button('Line Up Starts')!.click();
+    await settle();
+
+    expect(graph().xWindow()).toEqual({ min: RECORDED, max: RECORDED + DAY });
+  });
+
+  it('is still the error page with no saved graph to show', async () => {
+    await mount(false);
+    unreachable(dataTypes[0]);
+    await settle();
+
+    expect(graph()).toBeUndefined();
+    expect(text()).toContain('Failed to fetch');
+  });
+
+  it('is whole again once the server answers, without a reload', async () => {
+    await mount();
+    unreachable(dataTypes[0]);
+    await settle();
+    await saved.openGraphs([saved.graphs()[0].id]);
+    await settle();
+
+    button('Try Again')!.click();
+    await settle();
+    expect(text()).toContain('Waiting for scylla-server');
+    answer(dataTypes[1], [speed]);
+    await settle();
+
+    expect(text()).not.toContain('scylla-server');
+    expect(button('Select Run')).toBeDefined();
+    expect(saved.open().length).toBe(1);
+  });
+
+  it('need not wait for a server that never answers', async () => {
+    await mount();
+
+    button('Open Saved Graphs Without the Server')!.click();
+    await settle();
+
+    expect(graph()).toBeDefined();
+  });
+
+  describe('with the server', () => {
+    beforeEach(async () => {
+      await mount();
+      answer(dataTypes[0], [speed]);
+      TestBed.inject(TopicSelectionService).setSelectedDataTypes([speed]);
+      await settle();
+    });
+
+    it('saves the Run on screen with every value as the server sent it, not as the graph rounds it', async () => {
+      fixture.componentInstance.onRunSelected(run);
+      answer(runData, seconds(RECORDED + DAY, 121));
+      await settle();
+
+      button('Saved Graphs')!.click();
+      await settle();
+      const save = [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find(
+        (b) => b.textContent!.trim() === 'Save'
+      )!;
+      save.click();
+      await settle();
+
+      const [graph] = saved.graphs();
+      expect(graph).toMatchObject({ name: 'Run #7', source: 'Run #7', points: 121, startMs: RECORDED + DAY });
+      const [line] = JSON.parse(await (await saved.toFile(graph))!.text()).graph.series[0].lines;
+      expect(line[100]).toEqual([RECORDED + DAY + 100_000, 100 / 3]);
+    });
+
+    it('starts open graphs with the Run on screen, and shows all of both', async () => {
+      await saved.openGraphs([saved.graphs()[0].id]);
+      fixture.componentInstance.onRunSelected(run);
+      answer(runData, seconds(RECORDED + DAY, 121));
+      await settle();
+
+      expect(graph().xWindow()).toEqual({ min: RECORDED + DAY, max: RECORDED + DAY + 120_000 });
+      expect(saved.lines()[0].extent({ min: RECORDED + DAY, max: RECORDED + DAY + 60_000, canvasWidth: 500 })).toEqual({
+        min: 0,
+        max: 60
+      });
+    });
+
+    it('starts them with the first live value after one is opened, and again on Restart from Now', async () => {
+      const storage = TestBed.inject(Storage);
+      const live = (time: number) => storage.addValue(speed.name, { time: String(time), values: ['1'], unit: 'mph' });
+      const now = RECORDED + DAY;
+      live(now - 5_000);
+      await saved.openGraphs([saved.graphs()[0].id]);
+
+      live(now);
+      live(now + 1_000);
+      await settle();
+      expect(graph().xWindow()).toEqual({ min: now, max: now + 60_000 });
+      // Live lines are never drawn beside a graph's own, long gone, times
+      saved.liningUp.set(false);
+      expect(saved.window()).toEqual({ min: now, max: now + 60_000 });
+      expect(button('Restart from Now')).toBeDefined();
+
+      button('Restart from Now')!.click();
+      await settle();
+      live(now + 9_000);
+      await settle();
+      expect(graph().xWindow()).toEqual({ min: now + 9_000, max: now + 69_000 });
+      expect(
+        graph()
+          .data.get(`${speed.name} 0`)!
+          .map(({ x }) => x)
+      ).toEqual([now + 9_000]);
+    });
+
+    it('goes back to the usual live window once they are closed', async () => {
+      await saved.openGraphs([saved.graphs()[0].id]);
+      await settle();
+      expect(fixture.nativeElement.querySelector('#graph-range-value')).toBeNull();
+
+      saved.closeGraph(saved.graphs()[0].id);
+      await settle();
+
+      expect(graph().xWindow()).toBeUndefined();
+      expect(fixture.nativeElement.querySelector('#graph-range-value')).not.toBeNull();
+    });
   });
 });
