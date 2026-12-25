@@ -10,8 +10,10 @@ import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
-import { DataType, Run } from 'src/utils/types.utils';
+import { DataValue } from 'src/utils/socket.utils';
+import { DataType, GraphData, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import { fakeServer, pointsOf, savedGraph } from './saved-graphs/saved-view.testing';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -192,6 +194,138 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('saved graphs', () => {
+    const MINUTE = 60_000;
+    const TODAY = Date.UTC(2026, 11, 24, 15);
+    const earlier = savedGraph(1, TODAY - 48 * 60 * MINUTE, {
+      [dataTypeB.name]: pointsOf([
+        [0, 10],
+        [20 * MINUTE, 12]
+      ])
+    });
+    const page = () => fixture.componentInstance;
+    /** The page's saved graphs, and where on the time axis they start. */
+    const overlay = () => page()['savedOverlay'];
+    const startsAt = () => {
+      TestBed.tick();
+      return overlay().xWindow()?.origin;
+    };
+    const showsRecorded = (line: GraphData[]) => {
+      page().selectedDataTypeValuesSubject = [{ label: dataTypeB.name, updates: new BehaviorSubject([line]) }];
+    };
+
+    beforeEach(() => {
+      vi.stubGlobal('fetch', vi.fn(fakeServer([earlier]).fetchView));
+      vi.useFakeTimers({ toFake: ['Date'], now: TODAY });
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+    });
+
+    it('start at their own times with nothing to compare them to', () => {
+      mountAndLoadDataTypes();
+
+      overlay().open(earlier.graph);
+
+      expect(startsAt()).toBe(TODAY - 48 * 60 * MINUTE);
+    });
+
+    it('start now with a live topic selected, until started again', () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      mountAndLoadDataTypes();
+      vi.setSystemTime(TODAY + MINUTE);
+
+      overlay().open(earlier.graph);
+      expect(startsAt()).toBe(TODAY + MINUTE);
+
+      vi.setSystemTime(TODAY + 2 * MINUTE);
+      topicService.setSelectedDataTypes([dataTypeB, dataTypeA]);
+      expect(startsAt()).toBe(TODAY + MINUTE);
+
+      page().startSavedGraphsNow();
+      expect(startsAt()).toBe(TODAY + 2 * MINUTE);
+
+      topicService.setSelectedDataTypes([]);
+      expect(startsAt()).toBe(TODAY - 48 * 60 * MINUTE);
+    });
+
+    it('start with the Run or range they are compared to', () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      mountAndLoadDataTypes();
+      overlay().open(earlier.graph);
+      const values = new BehaviorSubject<DataValue[] | null>(null);
+      vi.spyOn(TestBed.inject(APIService), 'query').mockReturnValue({
+        isLoading: new BehaviorSubject(false),
+        data: values,
+        isError: new BehaviorSubject(false),
+        error: new BehaviorSubject<Error | null>(null)
+      } as unknown as QueryResponse<unknown>);
+
+      page().onRunSelected({ id: 3 } as Run);
+      values.next([{ time: String(TODAY - 7 * MINUTE), values: ['1'], unit: 'mph' }]);
+      expect(startsAt()).toBe(TODAY - 7 * MINUTE);
+
+      page().onSetRealtime();
+      expect(startsAt()).toBe(TODAY);
+    });
+
+    it('are closed by Clear Graph, but not by changing what they are compared to', () => {
+      mountAndLoadDataTypes();
+      overlay().open(earlier.graph);
+
+      page().onSelectPreset(5);
+      topicService.setSelectedDataTypes([dataTypeA]);
+      expect(overlay().graphs().length).toBe(1);
+
+      page().onClearGraph();
+      expect(overlay().graphs()).toEqual([]);
+    });
+
+    it('are saved from a Run by its id, whose points here may be averages', () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      mountAndLoadDataTypes();
+      page().onRunSelected({ id: 3 } as Run);
+      expect(page().recordedOnPage()).toBeNull();
+
+      showsRecorded([{ x: 5, y: 1 }]);
+
+      expect(page().recordedOnPage()).toEqual({ source: 'Run #3', topics: [dataTypeB.name], span: { runId: 3 } });
+    });
+
+    it('are saved from a range by the times of the points shown', () => {
+      mountAndLoadDataTypes();
+      page().onSelectPreset(5);
+
+      showsRecorded([
+        { x: 5, y: 1 },
+        { x: 95, y: 1 }
+      ]);
+
+      const span = { fromMs: 5, toMs: 95 };
+      expect(page().recordedOnPage()).toEqual({ source: 'Historical', topics: [dataTypeB.name], span });
+    });
+
+    it('can’t be saved in real time', () => {
+      mountAndLoadDataTypes();
+      showsRecorded([{ x: 5, y: 1 }]);
+
+      expect(page().recordedOnPage()).toBeNull();
+    });
+
+    it('have their table under the graph while any is open', async () => {
+      await mountLoaded();
+      const table = () => (fixture.nativeElement as HTMLElement).querySelector('saved-comparison');
+      expect(table()).toBeNull();
+
+      overlay().open(earlier.graph);
+      await fixture.whenStable();
+
+      expect(table()?.textContent).toContain('Graph 1');
     });
   });
 

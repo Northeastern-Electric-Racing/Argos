@@ -3,12 +3,15 @@ import {
   ChangeDetectorRef,
   Component,
   computed,
+  effect,
   OnDestroy,
   OnInit,
   signal,
   inject,
+  viewChild,
   DestroyRef,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
+  untracked
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -16,11 +19,13 @@ import { BehaviorSubject, Subject, takeUntil } from 'rxjs';
 import { getDataByDatatTypeNameAndTiming, getDataByDataTypeNameAndRunId } from 'src/api/data.api';
 import { getAllDatatypes } from 'src/api/datatype.api';
 import { getAllRuns } from 'src/api/run.api';
+import { viewSavedLines } from 'src/api/saved-graph.api';
 import { appRoutes } from 'src/app/app-routes';
 import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
+import { RecordedGraph } from 'src/utils/saved-graph.utils';
 import { DataValue } from 'src/utils/socket.utils';
 import { DataType, FaultData, GraphData, ObservableGraphInfo, Run } from 'src/utils/types.utils';
 import { ButtonComponent } from '../../components/argos-button/argos-button.component';
@@ -29,13 +34,21 @@ import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-bu
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
+import SavedComparisonComponent from './saved-graphs/saved-comparison/saved-comparison.component';
+import {
+  SavedGraphsDialogComponent,
+  SavedGraphsDialogData
+} from './saved-graphs/saved-graphs-dialog/saved-graphs-dialog.component';
+import { createSavedOverlay } from './saved-graphs/saved-overlay';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
 import ErrorPageComponent from 'src/components/error-page/error-page.component';
 import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { DialogRef } from '@angular/cdk/dialog';
 
 @Component({
   selector: 'graph-page',
@@ -53,6 +66,7 @@ import { FormsModule, NgModel } from '@angular/forms';
     GraphSidebarComponent,
     CustomGraphComponent,
     LiveValueStripComponent,
+    SavedComparisonComponent,
     UiInputDirective,
     FormsModule
   ]
@@ -68,6 +82,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  private dialogService = inject(UiDialogService);
+  private savedGraphsDialogRef?: DialogRef<void>;
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -118,6 +134,79 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   isPaused = false;
   togglePause = () => {
     this.isPaused = !this.isPaused;
+  };
+
+  /** The saved graphs drawn under the graph, to compare with it and with each other. */
+  protected readonly savedOverlay = createSavedOverlay({
+    fetchView: viewSavedLines,
+    onGone: ({ name }) =>
+      this.toastService.add({ severity: 'warn', summary: 'Saved Graph Closed', detail: `"${name}" is no longer saved` })
+  });
+  // When the live data being compared with saved graphs began, and when the historical data on the page does
+  private comparedLiveFrom?: number;
+  private loadedFrom?: number;
+
+  constructor() {
+    effect(() => {
+      this.savedOverlay.graphs();
+      untracked(() => this.lineUpSavedGraphs());
+    });
+    this.destroyRef.onDestroy(() => {
+      this.savedGraphsDialogRef?.close();
+      this.savedOverlay.destroy();
+    });
+  }
+
+  openSavedGraphsDialog = () => {
+    this.savedGraphsDialogRef = this.dialogService.open<void, SavedGraphsDialogData>(SavedGraphsDialogComponent, {
+      header: 'Saved Graphs',
+      width: '820px',
+      draggable: true,
+      data: { overlay: this.savedOverlay, recorded: () => this.recordedOnPage() }
+    });
+  };
+
+  /**
+   * The recorded data on the page, for the server to save from its own database, or null with none (live values arrive
+   * a point at a time). A Run goes by its id, not its points here: a long one is sent averaged down.
+   */
+  recordedOnPage(): RecordedGraph | null {
+    if (this.realTime) return null;
+    const loaded = this.selectedDataTypeValuesSubject.filter(({ updates }) => updates.value.some((line) => line.length > 0));
+    if (loaded.length === 0) return null;
+    const lines = loaded.flatMap(({ updates }) => updates.value.filter((line) => line.length > 0));
+    return {
+      source: this.rightHeader,
+      topics: loaded.map(({ label }) => label),
+      span: this.run
+        ? { runId: this.run.id }
+        : { fromMs: Math.min(...lines.map((line) => line[0].x)), toMs: Math.max(...lines.map((line) => line.at(-1)!.x)) }
+    };
+  }
+
+  private graph = viewChild(CustomGraphComponent);
+
+  /** Draws the saved graphs from now, in view from their start, so they line up with the car as it sets off. */
+  startSavedGraphsNow = () => {
+    const window = this.savedOverlay.xWindow();
+    if (window) this.graph()?.showFrom(window.min);
+    this.comparedLiveFrom = undefined;
+    this.lineUpSavedGraphs();
+  };
+
+  /**
+   * Lines the saved graphs' starts up with what they are compared to: live data from when they were first plotted
+   * together, a Run or range from its start, or, with only saved graphs on the page, the first one's own times.
+   */
+  private lineUpSavedGraphs(): void {
+    const live = this.realTime && this.selectedDataTypes.length > 0 && this.savedOverlay.graphs().length > 0;
+    this.comparedLiveFrom = live ? this.comparedLiveFrom ?? Date.now() : undefined;
+    this.savedOverlay.lineUpAt(live ? this.comparedLiveFrom : this.loadedFrom);
+  }
+
+  onClearGraph = () => {
+    this.clearDataType();
+    this.savedOverlay.closeAll();
   };
 
   rangePresets: RangePreset[] = [
@@ -550,6 +639,10 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
           }
 
           target.updates.next(graphData);
+          const starts = graphData.flatMap((line) => line.slice(0, 1).map(({ x }) => x));
+          this.loadedFrom = Math.min(this.loadedFrom ?? Infinity, ...starts);
+          if (this.loadedFrom === Infinity) this.loadedFrom = undefined;
+          this.lineUpSavedGraphs();
         }
       });
     });
@@ -580,6 +673,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
         detail: 'No run selected. Please select a run or choose "Real Time".'
       });
     }
+    this.lineUpSavedGraphs();
   };
 
   clearGraph = 0;
@@ -593,6 +687,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       item.updates.complete();
     });
     this.selectedDataTypeValuesSubject = []; // More explicit reset
+    this.loadedFrom = undefined;
 
     // Reset loading states
     this.selectedDataTypeValuesIsLoading = false;

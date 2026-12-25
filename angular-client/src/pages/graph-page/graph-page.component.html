@@ -31,6 +31,13 @@
               variant="tonal"
               [ariaPressed]="showMultiYaxis"
             />
+            <argos-button
+              [onClick]="this.openSavedGraphsDialog"
+              label="Saved Graphs"
+              size="sm"
+              variant="tonal"
+              ariaHaspopup="dialog"
+            />
             @if (realTime === true) {
               <argos-button [onClick]="this.togglePause" [label]="isPaused ? 'Play' : 'Pause'" size="sm" variant="tonal" />
             }
@@ -91,11 +98,11 @@
 
           <div class="flex items-center gap-1.25 max-md:flex-wrap max-md:gap-1.5">
             @if (onFaultPage) {
-              <fault-buttons [onClearData]="clearDataType" />
+              <fault-buttons [onClearData]="onClearGraph" />
             } @else {
               <general-buttons
                 [onRunSelected]="onRunSelected"
-                [onClearDataType]="clearDataType"
+                [onClearDataType]="onClearGraph"
                 [onSetRealTime]="onSetRealtime"
                 [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
                 [presets]="rangePresets"
@@ -130,18 +137,33 @@
         @if (this.showSideBar && !isMobile()) {
           <graph-sidebar [dataTypes]="dataTypes" class="flex-[0_1_auto]" />
         }
+        <!-- On phones the comparison table goes under the graph's half screen, not inside it -->
         <div
-          class="flex min-h-0 flex-auto flex-col overflow-hidden pr-4 pb-10 max-md:h-[50vh] max-md:min-h-62.5 max-md:px-2"
+          class="flex min-h-0 flex-auto flex-col overflow-hidden pr-4 pb-10 max-md:px-2"
+          [class]="savedOverlay.graphs().length ? 'max-md:flex-none' : 'max-md:h-[50vh] max-md:min-h-62.5'"
         >
           <graph
             [realTime]="this.realTime === true"
             [valuesSubject]="selectedDataTypeValuesSubject"
             class="flex-auto"
+            [class]="savedOverlay.graphs().length ? 'max-md:h-[50vh] max-md:min-h-62.5 max-md:flex-none' : ''"
+            [savedLines]="savedOverlay.lines()"
+            [xWindow]="savedOverlay.xWindow()"
+            (savedViewChanged)="savedOverlay.look($event)"
+            (timeHovered)="savedOverlay.hover($event)"
             [showMultipleYAxes]="this.showMultiYaxis"
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
           />
+          @if (savedOverlay.graphs().length) {
+            <saved-comparison
+              class="flex-none"
+              [overlay]="savedOverlay"
+              [live]="realTime && selectedDataTypes.length > 0"
+              (startNow)="startSavedGraphsNow()"
+            />
+          }
         </div>
         @if (isMobile()) {
           <graph-sidebar [dataTypes]="dataTypes" />

@@ -1,0 +1,118 @@
+<div class="flex flex-col gap-4 font-sans text-fg">
+  <input
+    #fileInput
+    type="file"
+    accept=".json,application/json"
+    class="hidden"
+    (change)="onFileSelected($event)"
+    aria-hidden="true"
+  />
+
+  <section class="flex flex-col gap-1">
+    <div class="flex flex-wrap items-end justify-between gap-4">
+      <div [class]="field.field" class="flex-[1_1_280px]">
+        <label uiLabel for="saved-graph-name">Save the graph on screen</label>
+        <div class="flex gap-2">
+          <input
+            #nameInput
+            uiInput
+            class="min-w-0 flex-auto"
+            id="saved-graph-name"
+            [attr.aria-describedby]="nothingToSave() ? 'saved-graph-name-hint' : null"
+            [ngModel]="newName()"
+            (ngModelChange)="newName.set($event)"
+            placeholder="Graph name…"
+            (keyup.enter)="onSave()"
+          />
+          <button uiButton type="button" (click)="onSave()" [disabled]="newName().trim().length === 0 || saving()">
+            Save
+          </button>
+        </div>
+      </div>
+
+      <button uiButton variant="neutral" type="button" (click)="onUploadClick()" [disabled]="saving()">Upload JSON</button>
+    </div>
+    @if (nothingToSave()) {
+      <small id="saved-graph-name-hint" [class]="field.hint">Load a Run or time range to save its graph</small>
+    }
+  </section>
+
+  <section class="border-t border-solid border-border pt-3">
+    @if (graphs(); as listed) {
+      @if (listed.length === 0) {
+        <div class="rounded-md border border-dashed border-border px-3 py-6 text-center text-fg-muted">
+          <p class="m-0 mb-1 text-fg">No saved graphs on this server</p>
+          <small class="text-ctrl-sm">Save the graph on screen or upload an exported one</small>
+        </div>
+      } @else {
+        <div class="max-h-[50vh] overflow-auto">
+          <table [class]="table.table">
+            <thead>
+              <tr>
+                <th [class]="table.showHead">Show</th>
+                <th [class]="table.nameHead">Name</th>
+                <th [class]="table.sizeHead">Length</th>
+                <th [class]="table.savedHead">Saved</th>
+                <th [class]="table.actionsHead">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (graph of listed; track graph.id) {
+                <tr>
+                  <td [class]="table.cell">
+                    <input
+                      type="checkbox"
+                      [class]="checkbox"
+                      [id]="'show-saved-' + graph.id"
+                      [checked]="overlay.isOpen(graph.id)"
+                      (change)="onToggle(graph)"
+                    />
+                  </td>
+                  <td [class]="table.cell">
+                    <label
+                      class="block cursor-pointer truncate"
+                      [for]="'show-saved-' + graph.id"
+                      [title]="graph.name + ' (' + graph.source + ')'"
+                    >
+                      {{ graph.name }}
+                    </label>
+                  </td>
+                  <td [class]="table.sizeCell">{{ size(graph) }}</td>
+                  <td [class]="table.savedCell">{{ savedAt(graph) }}</td>
+                  <td [class]="table.cell">
+                    <div class="flex flex-wrap justify-end gap-1">
+                      <a
+                        uiButton
+                        size="sm"
+                        variant="neutral"
+                        class="no-underline"
+                        download
+                        [href]="exportUrl(graph.id)"
+                        [attr.aria-label]="'Export ' + graph.name"
+                        >Export</a
+                      >
+                      <button
+                        uiButton
+                        size="sm"
+                        variant="danger-text"
+                        type="button"
+                        [attr.aria-label]="'Delete ' + graph.name"
+                        (click)="onDelete(graph)"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    }
+  </section>
+
+  <div class="mt-1 flex justify-end">
+    <button uiButton variant="text" type="button" (click)="onClose()">Close</button>
+  </div>
+</div>

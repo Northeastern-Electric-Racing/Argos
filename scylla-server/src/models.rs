@@ -100,3 +100,56 @@ pub struct NewLap {
     pub startMs: f64,
     pub endMs: f64,
 }
+
+/// A graph saved through scylla; its points are in its lines' blocks
+#[derive(Queryable, Debug, Identifiable, Selectable)]
+#[diesel(table_name = crate::argos_schema::saved_graph)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct SavedGraph {
+    pub id: i32,
+    pub name: String,
+    pub source: String,
+    pub savedAt: DateTime<Utc>,
+}
+
+/// One value of one topic in a saved graph, without its points
+#[derive(Queryable, Debug, Identifiable, Selectable, Associations)]
+#[diesel(table_name = crate::argos_schema::saved_line)]
+#[diesel(belongs_to(SavedGraph, foreign_key = graphId))]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct SavedLine {
+    pub id: i32,
+    pub graphId: i32,
+    pub topic: String,
+    pub unit: String,
+    pub valueIndex: i32,
+    pub pointCount: i32,
+    pub startMs: f64,
+    pub endMs: f64,
+}
+
+/// Use this struct when inserting a saved graph's line; Postgres picks its id
+#[derive(Insertable)]
+#[diesel(table_name = crate::argos_schema::saved_line)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct NewSavedLine<'a> {
+    pub graphId: i32,
+    pub topic: &'a str,
+    pub unit: &'a str,
+    pub valueIndex: i32,
+    pub pointCount: i32,
+    pub startMs: f64,
+    pub endMs: f64,
+}
+
+/// A run of a saved line's points, packed (`saved_points::pack`)
+#[derive(Queryable, Insertable, Selectable)]
+#[diesel(table_name = crate::argos_schema::saved_block)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct SavedBlock {
+    pub lineId: i32,
+    pub seq: i32,
+    pub fromMs: f64,
+    pub toMs: f64,
+    pub points: Vec<u8>,
+}

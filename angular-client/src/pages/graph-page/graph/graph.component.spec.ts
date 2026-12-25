@@ -5,7 +5,7 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
-import { SavedSeries } from './saved-chart.utils';
+import { inMemoryLine, SavedLine } from './saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -644,11 +644,11 @@ describe('CustomGraphComponent (Chart.js)', () => {
   });
 
   describe('saved chart', () => {
-    const saved = (key: string, points: [number, number][]): SavedSeries => ({
-      key,
-      times: Float64Array.from(points, ([x]) => x),
-      values: Float64Array.from(points, ([, y]) => y)
-    });
+    const saved = (key: string, points: [number, number][], placed?: Partial<SavedLine>): SavedLine =>
+      inMemoryLine(
+        { key, times: Float64Array.from(points, ([x]) => x), values: Float64Array.from(points, ([, y]) => y) },
+        placed
+      );
     const X_WINDOW = { min: 0, max: 100_000 };
     const SAVED_POINTS: [number, number][] = [
       [0, 50],
@@ -682,9 +682,9 @@ describe('CustomGraphComponent (Chart.js)', () => {
       }
     };
 
-    async function renderOverlay(voltage = topic('V', [{ x: 1_000, y: 1 }]), savedGraph = SAVED) {
+    async function renderOverlay(voltage = topic('V', [{ x: 1_000, y: 1 }]), savedLines = SAVED) {
       const drawn = vi.fn();
-      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedGraph });
+      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedLines });
       fixture.componentInstance.savedChartDrawn.subscribe(drawn);
       return { c, voltage, drawn };
     }
@@ -830,7 +830,7 @@ describe('CustomGraphComponent (Chart.js)', () => {
         realTime: true,
         showMultipleYAxes: true,
         xWindow: X_WINDOW,
-        savedGraph: [
+        savedLines: [
           SAVED[0],
           saved('I 0', [
             [0, 900],
@@ -842,6 +842,167 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(savedChart().data.datasets.map(({ yAxisID }) => yAxisID)).toEqual(['y', 'y1']);
       expectInLine(c, 'y');
       expectInLine(c, 'y1');
+    });
+
+    describe('of several graphs', () => {
+      const DAY = 86_400_000;
+      /** A graph saved a day before X_WINDOW, drawn at its start. */
+      const yesterday = (key = 'V 0', placed: Partial<SavedLine> = {}) =>
+        saved(
+          key,
+          SAVED_POINTS.map(([t, v]): [number, number] => [t - DAY, v / 2]),
+          { id: 'yesterday', shiftMs: DAY, ...placed }
+        );
+
+      it('draws one saved on another day in line with the rest, its points keeping their own times', async () => {
+        const { c } = await renderOverlay(undefined, [SAVED[0], yesterday()]);
+        await settle();
+
+        const [, line] = savedChart().data.datasets;
+        expect((line.data as GraphData[]).map(({ x }) => x)).toEqual([-DAY, 50_000 - DAY, 100_000 - DAY]);
+        const pixels = (index: number) =>
+          savedChart()
+            .getDatasetMeta(index)
+            .data.map(({ x }) => x);
+        expect(pixels(1)).toEqual(pixels(0).map((x) => expect.closeTo(x, 6)));
+        expect(savedCanvas()!.style.visibility).toBe('');
+
+        fixture.componentInstance.zoomBy(1.5);
+        expect(pixels(1)[1]).toBeCloseTo(c.scales['x'].getPixelForValue(50_000), 6);
+      });
+
+      it('is hidden if a graph’s shifted axis is out of line, as any other', async () => {
+        const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const fault: Plugin = {
+          id: 'shiftFault',
+          afterDataLimits: (chart, { scale }) => {
+            if (chart.canvas.dataset['layer'] === 'saved' && scale.id === `x${DAY}`) scale.min -= 5_000;
+          }
+        };
+        Chart.register(fault);
+        try {
+          await renderOverlay(undefined, [SAVED[0], yesterday()]);
+        } finally {
+          Chart.unregister(fault);
+        }
+
+        expect(errors.mock.calls[0][1]).toContainEqual(
+          expect.objectContaining({ measure: `x${DAY}.getPixelForValue(min)` })
+        );
+        expect(savedCanvas()!.style.visibility).toBe('hidden');
+      });
+
+      it('gives a line its own color, and a live line of its topic too when asked', async () => {
+        const { c } = await renderOverlay(undefined, [yesterday('V 0', { color: '#00D9E9' })]);
+        const own = c.data.datasets[0].borderColor;
+        expect(own).not.toBe('#00D9E9');
+        expect(savedChart().data.datasets[0].borderColor).toBe('#00D9E999');
+
+        fixture.componentRef.setInput('savedLines', [yesterday('V 0', { color: '#00D9E9', colorsLive: true })]);
+        await settle();
+        expect(c.data.datasets[0].borderColor).toBe('#00D9E9');
+
+        fixture.componentRef.setInput('savedLines', []);
+        await settle();
+        expect(c.data.datasets[0].borderColor).toBe(own);
+      });
+
+      it('gives a topic only saved graphs have an axis of its own with multiple y-axes', async () => {
+        const c = await render({
+          valuesSubject: [topic('V', [{ x: 1_000, y: 1 }])],
+          realTime: true,
+          showMultipleYAxes: true,
+          xWindow: X_WINDOW,
+          savedLines: [saved('T 0', [[0, 900], [100_000, 1_100]]), saved('V 0', SAVED_POINTS)] // prettier-ignore
+        });
+
+        expect(savedChart().data.datasets.map(({ yAxisID }) => yAxisID)).toEqual(['y1', 'y']);
+        expect(c.scales['y1'].options.display).toBe(true);
+        expect(c.scales['y1'].min).toBeLessThanOrEqual(900);
+        expect(c.scales['y1'].min).toBeGreaterThan(500);
+      });
+    });
+
+    it('graphs saved lines with nothing live, leaving nothing to save as CSV', async () => {
+      const c = await render({ valuesSubject: [], realTime: true, xWindow: X_WINDOW, savedLines: SAVED });
+
+      expect(c.scales['x'].options.display).toBe(true);
+      expect(savedChart().data.datasets.length).toBe(1);
+      expect(toolbarButton('Save CSV').disabled).toBe(true);
+      expect(toolbarButton('Save PNG').disabled).toBe(false);
+    });
+
+    it('says what the plot shows each time that changes', async () => {
+      const { c } = await renderOverlay();
+      const views = vi.fn();
+      fixture.componentInstance.savedViewChanged.subscribe(views);
+
+      fixture.componentInstance.zoomBy(1.5);
+
+      const width = c.chartArea.right - c.chartArea.left;
+      expect(views).toHaveBeenCalledExactlyOnceWith({ min: 25_000, max: 75_000, width });
+    });
+
+    it('says which time the pointer is over, until it leaves the plot', async () => {
+      const { c } = await renderOverlay();
+      const times = vi.fn();
+      fixture.componentInstance.timeHovered.subscribe(times);
+      const { left, right, top } = c.chartArea;
+      const move = async (clientX: number, clientY: number) => {
+        c.canvas.dispatchEvent(new MouseEvent('mousemove', { clientX, clientY, bubbles: true }));
+        await nextFrame();
+      };
+
+      await move((left + right) / 2, top + 20);
+      expect(times.mock.lastCall![0]).toBeCloseTo(50_000, -3);
+      await move((left + right) / 2, CHART_SIZE.height - 1);
+      expect(times.mock.lastCall![0]).toBeUndefined();
+    });
+
+    it('keeps live points for as long as the fixed window can show them, however short the live range', async () => {
+      const { voltage } = await renderOverlay();
+      for (let t = 2_000; t <= 60_000; t += 1_000) voltage.updates.next([[{ x: t, y: 1 }]]);
+
+      expect(fixture.componentInstance.data.get('V 0')!.length).toBe(60);
+    });
+
+    it('widens the window to historical data past the saved graphs', async () => {
+      const run = topic('V', [
+        { x: 0, y: 1 },
+        { x: 150_000, y: 2 }
+      ]);
+      const c = await render({ valuesSubject: [run], xWindow: X_WINDOW, savedLines: SAVED });
+
+      expectWindow(c, 0, 150_000);
+    });
+
+    it('moves a zoomed view to start at a time, at the zoom it has', async () => {
+      const { c } = await renderOverlay();
+      fixture.componentInstance.showFrom(20_000);
+      expectWindow(c, X_WINDOW.min, X_WINDOW.max);
+
+      fixture.componentInstance.zoomBy(1.5);
+      fixture.componentInstance.showFrom(20_000);
+
+      expectWindow(c, 20_000, 70_000);
+    });
+
+    it('stays zoomed on the same part of the saved graphs when they are lined up at another time', async () => {
+      const { c } = await renderOverlay();
+      const lineUp = async (origin: number) => {
+        fixture.componentRef.setInput('xWindow', { min: origin, max: origin + 100_000, origin });
+        fixture.componentRef.setInput('savedLines', [saved('V 0', SAVED_POINTS, { shiftMs: origin })]);
+        await settle();
+      };
+      await lineUp(0);
+      fixture.componentInstance.zoomBy(1.5);
+
+      await lineUp(7_000);
+      expectWindow(c, 32_000, 82_000);
+
+      fixture.componentInstance.resetZoom();
+      await settle();
+      expectWindow(c, 7_000, 107_000);
     });
 
     it('hands the saved chart a few points per pixel column, not every sample', async () => {

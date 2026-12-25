@@ -1,0 +1,12 @@
+<div class="flex size-full flex-col gap-2">
+  <argos-button class="self-start" [label]="'Open ' + count + ' Graphs'" size="sm" [onClick]="open" />
+  <graph
+    class="min-h-0 flex-auto"
+    [valuesSubject]="noTopics"
+    [graphConfig]="config"
+    [savedLines]="lines()"
+    [xWindow]="xWindow()"
+    (savedChartDrawn)="drawn()"
+    (savedViewChanged)="viewChanged($event)"
+  />
+</div>

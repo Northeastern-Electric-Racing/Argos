@@ -1,5 +1,6 @@
 import {
   AlignedChart,
+  inMemoryLine,
   measureAlignment,
   measurePlacement,
   sameView,
@@ -93,6 +94,27 @@ describe('thinToColumns', () => {
   });
 });
 
+describe('inMemoryLine', () => {
+  const series = { key: 'V 0', times: times(0, 10, 20, 30, 40), values: Float64Array.from([1, 5, 2, 8, 3]) };
+
+  it('thins the points in view to the plot, and fits them', () => {
+    const line = inMemoryLine(series);
+
+    expect(line.points({ min: 15, max: 25, width: 100 })).toEqual([
+      { x: 10, y: 5 },
+      { x: 20, y: 2 },
+      { x: 30, y: 8 }
+    ]);
+    expect(line.points({ min: 0, max: 40, width: 1 }).map(({ x }) => x)).toEqual([0, 30, 40]);
+    expect(line.extent(15, 35)).toEqual({ min: 2, max: 8 });
+  });
+
+  it('is placed by its own key, at its own times, unless told otherwise', () => {
+    expect(inMemoryLine(series)).toMatchObject({ id: 'V 0', key: 'V 0', shiftMs: 0 });
+    expect(inMemoryLine(series, { id: '7', shiftMs: 500 })).toMatchObject({ id: '7', key: 'V 0', shiftMs: 500 });
+  });
+});
+
 describe('sameView', () => {
   const base = [0, 0, 600, 300, 1, 1000, 2000, 'y', -5, 5];
 
@@ -147,6 +169,17 @@ describe('measureAlignment', () => {
     saved.scales['y'] = { min: -10, max: 10, getPixelForValue: () => NaN };
 
     expect(measures(chart(), saved)).toEqual(['y.getPixelForValue(min)', 'y.getPixelForValue(max)']);
+  });
+
+  it('holds the axis of lines drawn later than their own times to the live x-axis, less the shift', () => {
+    const saved = chart();
+    saved.scales = { x5000: scale(-5000, -4000, 40, 500), y: saved.scales['y'] };
+
+    expect(measureAlignment(chart(), saved, new Map([['x5000', 5000]]))).toEqual([]);
+    expect(measureAlignment(chart(), saved, new Map([['x5000', 4990]]))).toEqual([
+      { measure: 'x5000.getPixelForValue(min)', live: 40, saved: expect.closeTo(44.6, 9) },
+      { measure: 'x5000.getPixelForValue(max)', live: 500, saved: expect.closeTo(504.6, 9) }
+    ]);
   });
 
   it('reports a saved axis the live chart lacks', () => {

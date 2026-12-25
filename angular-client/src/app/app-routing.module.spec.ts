@@ -25,8 +25,8 @@ describe('app routes', () => {
     expect('landingRoute' in appRoutes).toBe(false);
   });
 
-  it('serves the graph-overlay benchmark page behind a dev-build guard', () => {
-    const bench = routeFor('overlay-bench');
+  it.each(['overlay-bench', 'saved-graphs-bench'])('serves the %s page behind a dev-build guard', (path) => {
+    const bench = routeFor(path);
 
     expect(bench?.loadComponent).toBeDefined();
     expect(bench?.canMatch?.length).toBe(1);

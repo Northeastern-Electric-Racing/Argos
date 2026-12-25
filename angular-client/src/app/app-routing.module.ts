@@ -65,5 +65,11 @@ export const routes: Routes = [
     path: 'overlay-bench',
     canMatch: [() => isDevMode()],
     loadComponent: () => import('src/pages/overlay-bench/overlay-bench.component')
+  },
+  // The graph-storage spike's (#1140), the same way
+  {
+    path: 'saved-graphs-bench',
+    canMatch: [() => isDevMode()],
+    loadComponent: () => import('src/pages/saved-graphs-bench/saved-graphs-bench.component')
   }
 ];

@@ -5,6 +5,7 @@ pub mod scylla_config_controller;
 pub mod data_controller;
 pub mod data_type_controller;
 pub mod run_controller;
+pub mod saved_graph_controller;
 pub mod trace_controller;
 pub mod track_controller;
 
