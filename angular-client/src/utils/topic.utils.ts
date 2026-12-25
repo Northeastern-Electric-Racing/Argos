@@ -2,12 +2,12 @@ import { BMS_CONFIG } from './bms.config';
 import { Chip, chipToString, Segment } from './bms.utils';
 import { CarCommand, CarCommandRow, DataType } from './types.utils';
 
-// Group MQTT datatypes under the Calypso/Bidir namespace into per-command
+// Group the car command acknowledgement datatypes (CMD_STATE) into per-command
 // structures. Row label is the last topic segment; title is the one before.
 export const groupCarCommands = (dataTypes: DataType[]): CarCommand[] => {
   const byTitle = new Map<string, CarCommandRow[]>();
   for (const dt of dataTypes) {
-    if (!dt.name.startsWith('Calypso/Bidir/')) continue;
+    if (!dt.name.startsWith('CMD_STATE/')) continue;
     const parts = dt.name.split('/');
     const title = parts[parts.length - 2];
     const rows = byTitle.get(title) ?? [];
