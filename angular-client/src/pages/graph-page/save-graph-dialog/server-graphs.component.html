@@ -1,0 +1,38 @@
+<div class="flex flex-col gap-2">
+  <div class="flex gap-2">
+    <input
+      uiInput
+      id="server-graph-name"
+      class="min-w-0 flex-auto"
+      aria-label="Name to save the graph under"
+      placeholder="Graph name…"
+      [ngModel]="name()"
+      (ngModelChange)="name.set($event)"
+      (keyup.enter)="save()"
+    />
+    <button uiButton type="button" [disabled]="!graph().hasData() || !name().trim() || saving()" (click)="save()">
+      Save
+    </button>
+  </div>
+  @if (graphs() === null) {
+    <p class="m-0 text-ctrl-sm text-danger">Can't load the graphs saved on this server</p>
+  }
+  <ul class="m-0 flex max-h-40 list-none flex-col gap-1 overflow-auto p-0" role="list" aria-label="Graphs on this server">
+    @for (saved of graphs(); track saved.id) {
+      <li class="flex items-center gap-3">
+        <span class="min-w-0 flex-auto truncate text-sm" [title]="saved.name">{{ saved.name }}</span>
+        <span class="flex-none text-ctrl-sm text-fg-muted">{{ formatSavedAt(saved.savedAt) }}</span>
+        <button
+          uiButton
+          size="sm"
+          variant="neutral"
+          type="button"
+          [attr.aria-label]="'Open ' + saved.name"
+          (click)="open(saved)"
+        >
+          Open
+        </button>
+      </li>
+    }
+  </ul>
+</div>

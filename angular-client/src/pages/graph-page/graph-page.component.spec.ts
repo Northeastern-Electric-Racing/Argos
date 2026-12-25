@@ -2,7 +2,9 @@ import { ToastService } from 'src/ui/toast/toast.service';
 import type { Mock } from 'vitest';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { By } from '@angular/platform-browser';
-import { ActivatedRoute, ParamMap, Router, convertToParamMap } from '@angular/router';
+import { provideLocationMocks } from '@angular/common/testing';
+import { ActivatedRoute, ParamMap, Router, convertToParamMap, provideRouter } from '@angular/router';
+import { RouterTestingHarness } from '@angular/router/testing';
 import { BehaviorSubject } from 'rxjs';
 import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
@@ -11,6 +13,7 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
+import { encodeGraphSnapshot, GraphSnapshot } from 'src/utils/graph-snapshot.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
@@ -26,6 +29,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
   let dataTypesData: BehaviorSubject<DataType[] | null>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let fragment: BehaviorSubject<string | null>;
   let viewport: ReturnType<typeof fakeViewport>;
 
   beforeEach(async () => {
@@ -56,8 +60,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     };
 
     queryParamMap = new BehaviorSubject<ParamMap>(convertToParamMap({}));
+    fragment = new BehaviorSubject<string | null>(null);
     const routeMock = {
       queryParamMap: queryParamMap.asObservable(),
+      fragment: fragment.asObservable(),
       snapshot: {
         get queryParamMap() {
           return queryParamMap.value;
@@ -145,6 +151,74 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     expect(topicService.getSelectedDataTypes().value).toEqual([]);
     const lastNav = routerNavigate.mock.lastCall!;
     expect(lastNav[1].queryParams.topics).toBeNull();
+  });
+
+  describe('saved graph', () => {
+    const snapshot: GraphSnapshot = {
+      title: 'Run #12',
+      savedAt: 1765700000000,
+      series: [
+        { topic: 'VCU/IMU/Accelerometer', index: 0, points: [{ x: 0, y: 0.1 }] },
+        { topic: 'VCU/IMU/Accelerometer', index: 1, points: [{ x: 0, y: -0.2 }] },
+        { topic: dataTypeA.name, index: 0, points: [{ x: 700, y: 87 }] }
+      ]
+    };
+    const page = () => fixture.componentInstance;
+    const shownLines = () => page().selectedDataTypeValuesSubject.map(({ label, updates }) => [label, updates.value]);
+
+    it('draws the graph a link carries, its topics selected in place of those before', async () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      mountAndLoadDataTypes();
+
+      fragment.next(`graph=${await encodeGraphSnapshot(snapshot)}`);
+
+      await vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #12'));
+      expect(page().realTime).toBe(false);
+      expect(shownLines()).toEqual([
+        ['VCU/IMU/Accelerometer', [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]]],
+        [dataTypeA.name, [[{ x: 700, y: 87 }]]]
+      ]);
+    });
+
+    it('says so when a link is broken, and leaves the graph alone', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      mountAndLoadDataTypes();
+
+      fragment.next('graph=not-a-graph');
+
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
+      expect(page().realTime).toBe(true);
+    });
+
+    it('keeps drawing the saved graph as topics are deselected and selected', () => {
+      mountAndLoadDataTypes();
+      page().showSavedGraph(snapshot);
+
+      topicService.removeDataType({ name: 'VCU/IMU/Accelerometer', unit: '' });
+      topicService.addDataType(dataTypeB);
+
+      expect(shownLines()).toEqual([
+        [dataTypeA.name, [[{ x: 700, y: 87 }]]],
+        [dataTypeB.name, []]
+      ]);
+    });
+
+    it.each([
+      ['a Run', (p: GraphPageComponent) => p.onRunSelected({ id: 3 } as Run)],
+      ['a range', (p: GraphPageComponent) => p.onSelectPreset(5)],
+      ['Real Time', (p: GraphPageComponent) => p.onSetRealtime()]
+    ])('leaves the saved graph for %s', (_, pick) => {
+      mountAndLoadDataTypes();
+      page().showSavedGraph(snapshot);
+
+      pick(page());
+
+      expect(page().savedGraph).toBeUndefined();
+      expect(shownLines()).toEqual([
+        ['VCU/IMU/Accelerometer', []],
+        [dataTypeA.name, []]
+      ]);
+    });
   });
 
   describe('range input', () => {
@@ -263,6 +337,48 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
   });
 });
 
+// With the real Router: opening a link navigates twice, once to take #graph= off the URL and once to put its topics in
+describe('GraphPageComponent — graph link URL', () => {
+  it.each([
+    ['in a fresh tab, where the data types load after the link is read', false],
+    ['in a tab already on the page', true]
+  ])("ends on the link's topics and no #graph=, %s", async (_, loadedFirst) => {
+    const dataTypes = new BehaviorSubject<DataType[] | null>(null);
+    let queryCalls = 0;
+    const apiServiceMock: Pick<APIService, 'query'> = {
+      // The first query is the data types; the rest (runs) never answer
+      query: <T>() =>
+        ({
+          isLoading: new BehaviorSubject<boolean>(true),
+          data: ++queryCalls === 1 ? dataTypes : new BehaviorSubject(null),
+          isError: new BehaviorSubject<boolean>(false),
+          error: new BehaviorSubject<Error | null>(null)
+        }) as unknown as QueryResponse<T>
+    };
+    TestBed.configureTestingModule({
+      providers: [
+        { provide: APIService, useValue: apiServiceMock },
+        provideRouter([{ path: 'graph', component: GraphPageComponent }]),
+        provideLocationMocks()
+      ]
+    });
+    const encoded = await encodeGraphSnapshot({
+      title: 'Run #12',
+      savedAt: 1765700000000,
+      series: [{ topic: 'BMS/Pack/SoC', index: 0, points: [{ x: 700, y: 87 }] }]
+    });
+    const loaded = [{ name: 'BMS/Pack/SoC', unit: '%' }];
+    const harness = await RouterTestingHarness.create('/graph');
+    if (loadedFirst) dataTypes.next(loaded);
+
+    await harness.navigateByUrl(`/graph#graph=${encoded}`);
+    await vi.waitFor(() => expect(TestBed.inject(TopicSelectionService).getSelectionCount()).toBe(1));
+    dataTypes.next(loaded);
+
+    await vi.waitFor(() => expect(decodeURIComponent(TestBed.inject(Router).url)).toBe('/graph?topics=BMS/Pack/SoC'));
+  });
+});
+
 // #847 removed the landing page, which was where mobile users found the nav drawer's toggle.
 // The graph page is the new landing spot, so it carries the toggle now; CSS hides it on desktop.
 describe('GraphPageComponent — mobile nav toggle', () => {
@@ -278,6 +394,7 @@ describe('GraphPageComponent — mobile nav toggle', () => {
     };
     const routeMock = {
       queryParamMap: new BehaviorSubject<ParamMap>(convertToParamMap({})).asObservable(),
+      fragment: new BehaviorSubject<string | null>(null).asObservable(),
       snapshot: { queryParamMap: convertToParamMap({}) }
     };
 
