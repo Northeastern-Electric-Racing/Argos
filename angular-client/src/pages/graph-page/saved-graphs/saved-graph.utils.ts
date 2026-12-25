@@ -120,7 +120,7 @@ export const savedGraphFileParts = ({
 export const formatBytes = (bytes: number): string => {
   const [unit, size] =
     bytes < 1e6
-      ? (['KB', bytes / 1e3] as const)
+      ? (['KB', Math.max(1, bytes / 1e3)] as const)
       : bytes < 1e9
         ? (['MB', bytes / 1e6] as const)
         : (['GB', bytes / 1e9] as const);

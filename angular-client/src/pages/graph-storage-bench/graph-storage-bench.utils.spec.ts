@@ -44,7 +44,7 @@ describe('fromJson', () => {
 });
 
 describe('countWrongPoints', () => {
-  const { points } = benchGraph(1, 500).lines[0];
+  const [{ points }] = benchGraph(1, 500).lines;
   const drawn = (from: number, to: number) =>
     Array.from(points.times.subarray(from, to), (x, i) => ({ x, y: points.values[from + i] }));
   const range = { min: points.times[100], max: points.times[200] };
