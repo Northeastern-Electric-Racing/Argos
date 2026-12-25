@@ -240,15 +240,9 @@ async fn test_a_megabyte_payload_comes_back_as_it_was_sent() {
         .map(|i| [(i as f32 / 50.0).sin(), (i as f32 / 70.0).cos(), 9.81])
         .collect();
     let capture = json!({ "mountedOn": "Upright", "sampleRateHz": 10_000.0, "samples": samples });
-    let sent = json!([{ "data": capture }]).to_string();
-    assert!(sent.len() > 1_000_000);
+    assert!(capture.to_string().len() > 1_000_000);
 
-    let ids: Vec<i64> = add(
-        &app,
-        "vibration-capture",
-        serde_json::from_str(&sent).unwrap(),
-    )
-    .await;
+    let ids = add(&app, "vibration-capture", json!([{ "data": capture }])).await;
 
     let one = get(&app, &format!("/metadata/vibration-capture/{}", ids[0])).await;
     let as_f32 = |value: &Value| -> Vec<[f32; 3]> {
