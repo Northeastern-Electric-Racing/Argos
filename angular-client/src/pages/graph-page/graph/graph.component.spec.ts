@@ -4,7 +4,7 @@ import { Chart, type Plugin } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
-import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
+import { formatTooltipDate, formatTooltipTime, nearestIndex, SeriesDataset } from './graph-chart.utils';
 import { SavedSeries } from './saved-chart.utils';
 import { timeColumn, valueColumn } from '../saved-graphs/packed-columns.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
@@ -890,6 +890,20 @@ describe('CustomGraphComponent (Chart.js)', () => {
         points.filter(([x]) => x >= min && x <= max).map(([x, y]) => ({ x, y }))
       );
       expect(radius()).toBeGreaterThan(0);
+    });
+
+    it('keeps the live points in the x window, however short the live range, and drops them once it moves on', async () => {
+      const { c, voltage } = await renderOverlay();
+      const liveTimes = () => (c.data.datasets[0] as SeriesDataset).samples!.map(({ x }) => x);
+      for (let x = 10_000; x <= 90_000; x += 10_000) voltage.updates.next([[{ x, y: 1 }]]);
+      await settle();
+      expect(liveTimes()).toEqual([1_000, ...Array.from({ length: 9 }, (_, i) => (i + 1) * 10_000)]);
+
+      fixture.componentRef.setInput('xWindow', { min: 90_000, max: 190_000 });
+      await settle();
+      voltage.updates.next([[{ x: 100_000, y: 1 }]]);
+      await settle();
+      expect(liveTimes()).toEqual([90_000, 100_000]);
     });
 
     it('is destroyed with the graph', async () => {

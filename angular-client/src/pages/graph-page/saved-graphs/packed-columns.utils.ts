@@ -92,3 +92,20 @@ function decimalsOf(float: number, value: number): number | undefined {
   }
   return Object.is(float, value) ? NOT_DECIMAL : undefined;
 }
+
+/** A line's points in time order, as drawing needs; those at the same time keep theirs. */
+export function inTimeOrder(line: { times: TimeColumn; values: ValueColumn }): { times: TimeColumn; values: ValueColumn } {
+  const { times, values } = line;
+  const { raw } = times;
+  if (raw.every((time, i) => i === 0 || raw[i - 1] <= time)) return line;
+  const order = Array.from(raw, (_, i) => i).sort((a, b) => raw[a] - raw[b]);
+  const reorder = <T extends TimeColumn['raw'] | ValueColumn['raw'] | Uint8Array>(column: T): T =>
+    column.map((_, i) => column[order[i]]) as T;
+  return {
+    times: { ...times, raw: reorder(raw) },
+    values:
+      'decimals' in values
+        ? { raw: reorder(values.raw), decimals: reorder(values.decimals) }
+        : { ...values, raw: reorder(values.raw) }
+  };
+}

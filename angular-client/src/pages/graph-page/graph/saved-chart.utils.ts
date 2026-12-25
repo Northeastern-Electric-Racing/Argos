@@ -216,8 +216,11 @@ function savedChartConfig(plugin: Plugin<'line'>): ChartConfiguration<'line', Gr
   };
 }
 
-/** How long the saved chart's last redraw took: in all, and in Chart.js's update and draw alone (not thinning). */
-export type SavedChartDraw = { totalMs: number; chartMs: number };
+/**
+ * How long the saved chart's last redraw took: in all, and in Chart.js's update and draw alone (not thinning). And the
+ * color it drew each line in, by the line's key.
+ */
+export type SavedChartDraw = { totalMs: number; chartMs: number; colors: ReadonlyMap<string, string> };
 
 /**
  * A saved graph drawn by a second Chart.js chart, on its own canvas under the live chart's (transparent) one. A
@@ -402,7 +405,8 @@ export function createSavedChart(source: {
       const end = performance.now();
       if (!keepInLine(chart, target, lines, placed)) return;
       drawnView = view;
-      source.onDraw({ totalMs: end - start, chartMs: end - chartStart });
+      const colors = new Map(lines.map(({ series: { key }, color }) => [key, color]));
+      source.onDraw({ totalMs: end - start, chartMs: end - chartStart, colors });
     },
     afterDestroy: destroy
   };

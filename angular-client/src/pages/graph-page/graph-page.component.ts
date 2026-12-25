@@ -8,7 +8,9 @@ import {
   signal,
   inject,
   DestroyRef,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
+  ElementRef,
+  viewChild
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -21,6 +23,7 @@ import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
+import { downloadAsFile } from 'src/utils/file.utils';
 import { DataValue } from 'src/utils/socket.utils';
 import { DataType, FaultData, GraphData, ObservableGraphInfo, Run } from 'src/utils/types.utils';
 import { ButtonComponent } from '../../components/argos-button/argos-button.component';
@@ -36,6 +39,11 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { createOpenSavedGraphs } from './saved-graphs/open-saved-graphs';
+import { readSavedGraph } from './saved-graphs/read-saved-graph.utils';
+import { packSavedGraph } from './saved-graphs/saved-graph-file.utils';
+import SavedGraphsBarComponent from './saved-graphs/saved-graphs-bar/saved-graphs-bar.component';
+import { snapshotGraph } from './saved-graphs/snapshot-graph.utils';
 
 @Component({
   selector: 'graph-page',
@@ -53,6 +61,7 @@ import { FormsModule, NgModel } from '@angular/forms';
     GraphSidebarComponent,
     CustomGraphComponent,
     LiveValueStripComponent,
+    SavedGraphsBarComponent,
     UiInputDirective,
     FormsModule
   ]
@@ -214,6 +223,66 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   toggleRangeMode = () => {
     this.rangeMode = this.rangeMode === 'time' ? 'points' : 'time';
     this.onGraphConfigChange();
+  };
+
+  // SAVED GRAPHS, open over whatever the page shows
+  protected readonly savedGraphs = createOpenSavedGraphs();
+  protected readonly savedTopicColors = signal<ReadonlyMap<string, string>>(new Map());
+  protected readonly openingSavedGraphs = signal(false);
+  private savedGraphFiles = viewChild<ElementRef<HTMLInputElement>>('savedGraphFiles');
+  /** The latest live point's time, and the first and last times of the historical data shown (epoch ms). */
+  private latestLiveMs?: number;
+  private loadedSpan = signal<{ min: number; max: number } | undefined>(undefined);
+  /** The x window that fits the open saved graphs and the historical data under them; undefined without any open. */
+  protected readonly savedGraphWindow = computed(() => {
+    const [saved, loaded] = [this.savedGraphs.xWindow(), this.loadedSpan()];
+    return saved && loaded ? { min: Math.min(saved.min, loaded.min), max: Math.max(saved.max, loaded.max) } : saved;
+  });
+
+  protected pickSavedGraphs = () => this.savedGraphFiles()?.nativeElement.click();
+
+  protected async openSavedGraphs(input: HTMLInputElement): Promise<void> {
+    this.openingSavedGraphs.set(true);
+    const opened: Parameters<typeof this.savedGraphs.add>[0][number][] = [];
+    for (const file of Array.from(input.files ?? [])) {
+      try {
+        const bytes = new Uint8Array(await file.arrayBuffer());
+        // By its file's name, which is what was picked and may have been renamed since it was saved
+        const name = file.name.replace(/\.[^.]+$/, '');
+        opened.push({ graph: { ...(await readSavedGraph(bytes)), name }, bytes: bytes.length });
+      } catch (error) {
+        this.toastService.add({
+          severity: 'error',
+          summary: `Couldn't open ${file.name}`,
+          detail: (error as Error).message
+        });
+      }
+    }
+    // Emptied, so picking the same file again is a change
+    input.value = '';
+    if (this.realTime && !this.savedGraphs.graphs().length) this.lineUpWithLive();
+    this.savedGraphs.add(
+      opened,
+      this.selectedDataTypes.map(({ name }) => name)
+    );
+    this.openingSavedGraphs.set(false);
+  }
+
+  /** Starts the saved graphs where live data is now, or at their own times until some arrives. */
+  protected lineUpWithLive(): void {
+    this.savedGraphs.startAt.set(this.latestLiveMs);
+  }
+
+  /** Whether there is a whole graph to save: in real time its points are rounded, and only the latest are kept. */
+  protected canSaveGraph(): boolean {
+    return !this.realTime && this.selectedDataTypeValuesSubject.some(({ updates }) => updates.value.length > 0);
+  }
+
+  protected saveGraph = async (): Promise<void> => {
+    const graph = snapshotGraph(this.rightHeader, this.dataTypes, this.selectedDataTypeValuesSubject);
+    if (!graph) return;
+    const file = await packSavedGraph(graph);
+    downloadAsFile(`${graph.name}.argosgraph`, file, 'application/octet-stream');
   };
 
   // Run when page starts up
@@ -462,6 +531,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
               return;
             }
 
+            this.latestLiveMs = +value.time;
+            if (this.savedGraphs.startAt() === undefined) this.lineUpWithLive();
+
             const newPoints: GraphData[][] = value.values.map((val) => {
               return [{ x: +value.time, y: +val }];
             });
@@ -550,10 +622,25 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
           }
 
           target.updates.next(graphData);
+          this.extendLoadedSpan(graphData);
         }
       });
     });
   };
+
+  /** Takes in the data just loaded, and lines the saved graphs' starts up with where it all starts. */
+  private extendLoadedSpan(lines: GraphData[][]): void {
+    let { min, max } = this.loadedSpan() ?? { min: Infinity, max: -Infinity };
+    for (const line of lines) {
+      for (const { x } of line) {
+        min = Math.min(min, x);
+        max = Math.max(max, x);
+      }
+    }
+    if (min > max) return;
+    this.loadedSpan.set({ min, max });
+    this.savedGraphs.startAt.set(min);
+  }
 
   /**
    * Processes data type selection changes from the service.
@@ -593,6 +680,11 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       item.updates.complete();
     });
     this.selectedDataTypeValuesSubject = []; // More explicit reset
+
+    // The saved graphs stay open, and line up with whatever comes next
+    this.latestLiveMs = undefined;
+    this.loadedSpan.set(undefined);
+    this.savedGraphs.startAt.set(undefined);
 
     // Reset loading states
     this.selectedDataTypeValuesIsLoading = false;
