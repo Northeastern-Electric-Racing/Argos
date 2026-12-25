@@ -24,6 +24,7 @@ import { AddRuleDialogComponent } from './add-rule-dialog/add-rule-dialog.compon
 import { RulesTableComponent } from './rules-table/rules-table.component';
 import { NotificationListComponent } from 'src/components/notification-list/notification-list.component';
 import { downloadAsFile, FileReadError, readTextFile } from 'src/utils/file.utils';
+import { splitCsvLine } from 'src/utils/csv.utils';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { injectIsMobile } from 'src/ui/layout/mobile';
@@ -267,7 +268,7 @@ export default class NotificationRulesPageComponent implements OnInit {
       return null;
     }
 
-    const headers = this.splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
+    const headers = splitCsvLine(lines[0]).map((h) => h.trim().toLowerCase());
 
     for (const required of CSV_HEADERS) {
       if (!headers.includes(required)) {
@@ -290,7 +291,7 @@ export default class NotificationRulesPageComponent implements OnInit {
     const errors: string[] = [];
 
     for (let i = 1; i < lines.length; i++) {
-      const cols = this.splitCsvLine(lines[i]);
+      const cols = splitCsvLine(lines[i]);
 
       if (cols.length < headers.length) {
         errors.push(`Row ${i + 1}: not enough columns`);
@@ -332,32 +333,6 @@ export default class NotificationRulesPageComponent implements OnInit {
     }
 
     return rules;
-  }
-
-  /** Handle quoted CSV fields (e.g. expressions containing commas) */
-  private splitCsvLine(line: string): string[] {
-    const result: string[] = [];
-    let current = '';
-    let inQuotes = false;
-
-    for (let i = 0; i < line.length; i++) {
-      const char = line[i];
-      if (char === '"') {
-        if (inQuotes && i + 1 < line.length && line[i + 1] === '"') {
-          current += '"';
-          i++;
-        } else {
-          inQuotes = !inQuotes;
-        }
-      } else if (char === ',' && !inQuotes) {
-        result.push(current);
-        current = '';
-      } else {
-        current += char;
-      }
-    }
-    result.push(current);
-    return result;
   }
 
   private async batchAddRules(rules: RulePayload[]): Promise<void> {

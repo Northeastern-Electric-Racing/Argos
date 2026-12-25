@@ -1,0 +1,5 @@
+<save-option name="Image" hint="Download a PNG that carries the graph's data; pick, paste or drop one here to open it">
+  <button uiButton type="button" [disabled]="!graph().hasData()" (click)="save()">Save Image</button>
+  <button uiButton variant="neutral" type="button" (click)="fileInput.click()">Open Image</button>
+  <input #fileInput type="file" accept="image/png" class="hidden" aria-hidden="true" (change)="openPicked($event)" />
+</save-option>
