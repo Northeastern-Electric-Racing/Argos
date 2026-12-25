@@ -33,6 +33,21 @@
             />
             @if (realTime === true) {
               <argos-button [onClick]="this.togglePause" [label]="isPaused ? 'Play' : 'Pause'" size="sm" variant="tonal" />
+              @if (!onFaultPage) {
+                <input
+                  #savedGraphFiles
+                  type="file"
+                  accept=".json,application/json"
+                  multiple
+                  class="hidden"
+                  aria-hidden="true"
+                  (change)="onSavedGraphFiles(savedGraphFiles)"
+                />
+                <argos-button [onClick]="pickSavedGraphs" label="Add Saved Graphs" size="sm" variant="tonal" />
+                @if (overlay) {
+                  <argos-button [onClick]="clearSavedGraphs" label="Clear Saved" size="sm" variant="tonal" />
+                }
+              }
             }
           </div>
 
@@ -141,6 +156,8 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
+            [savedGraphs]="realTime && overlay ? overlay.graphs : noSavedGraphs"
+            [xWindow]="realTime ? overlay?.xWindow : undefined"
           />
         </div>
         @if (isMobile()) {
