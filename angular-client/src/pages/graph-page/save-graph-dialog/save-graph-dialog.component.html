@@ -1,15 +1,17 @@
 <div class="flex flex-col gap-3 font-sans text-fg">
   <input #fileInput type="file" class="hidden" aria-hidden="true" (change)="onFilePicked($event)" />
 
-  <p class="m-0 text-ctrl-sm text-fg-muted">
-    @if (choosing()) {
-      Switch off the ways to save you don't use. This browser remembers.
-    } @else if (graph.hasData()) {
-      Saves the lines on the graph now, with their data.
-    } @else {
-      Select a topic to have a graph to save, or open a saved one.
-    }
-  </p>
+  @if (shown().length > 0) {
+    <p class="m-0 text-ctrl-sm text-fg-muted">
+      @if (choosing()) {
+        Switch off the ways to save you don't use. This browser remembers.
+      } @else if (graph.hasData()) {
+        Saves the lines on the graph now, with their data.
+      } @else {
+        Select a topic to have a graph to save, or open a saved one.
+      }
+    </p>
+  }
 
   <ul class="m-0 flex list-none flex-col p-0" role="list">
     @for (option of shown(); track option.flag) {
