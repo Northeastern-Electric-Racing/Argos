@@ -36,6 +36,9 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
+import { decodeGraph, readGraphFragment, SavedGraph, toGraphInfo } from 'src/utils/saved-graph.utils';
+import { OpenGraphDialogComponent } from './open-graph-dialog/open-graph-dialog.component';
 
 @Component({
   selector: 'graph-page',
@@ -68,6 +71,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  private dialogs = inject(UiDialogService);
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -105,6 +109,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  /** The opened saved graph, whose data the selected topics show; undefined in other modes. */
+  savedGraph?: SavedGraph;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -241,6 +247,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
+
+    // Also on a link pasted into a tab already on this page, which changes only the fragment
+    this.route.fragment.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((fragment) => this.openLink(fragment));
   }
 
   // All memory in use should be discarded here.
@@ -295,9 +304,57 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.customDateRange.set(undefined);
   }
 
+  /** Shows the graph a link carries in its fragment, and takes it off the URL. */
+  private async openLink(fragment: string | null) {
+    const encoded = readGraphFragment(fragment);
+    if (encoded === undefined) return;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      fragment: undefined,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true
+    });
+    try {
+      this.showSavedGraph(await decodeGraph(encoded));
+    } catch {
+      this.toastService.add({ severity: 'error', summary: 'Error', detail: 'This graph link is broken or incomplete.' });
+    }
+  }
+
+  openGraph = () => {
+    this.dialogs
+      .open<SavedGraph>(OpenGraphDialogComponent, { header: 'Open Graph', width: '520px' })
+      .closed.pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((graph) => graph && this.showSavedGraph(graph));
+  };
+
+  /** Draws a saved graph from its own data, in the view it was saved with, in place of the selected topics. */
+  private showSavedGraph(graph: SavedGraph) {
+    this.clearHistoricalRangeState();
+    this.run = undefined;
+    this.realTime = false;
+    this.isPaused = false;
+    this.savedGraph = graph;
+    this.rightHeader = `Saved: ${graph.title}`;
+    this.showMultiYaxis = graph.multipleYAxes;
+    this.yAxisMin = graph.yMin;
+    this.yAxisMax = graph.yMax;
+    this.onGraphConfigChange();
+
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the saved graph.
+    // The data types may not have loaded yet, or not have a topic any more: it is then selected by name.
+    const topics = new Set(graph.lines.map(({ topic }) => topic));
+    this.topicSelectionService.setSelectedDataTypes(
+      Array.from(topics, (name) => this.dataTypes.find((dt) => dt.name === name) ?? { name, unit: '' })
+    );
+    // Runs after an await or a dialog closing, past this page's own check
+    this.cdr.markForCheck();
+  }
+
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -318,6 +375,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -378,6 +436,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
+    this.savedGraph = undefined;
     this.realTime = true;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
@@ -573,6 +632,12 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
+    } else if (this.savedGraph !== undefined) {
+      // A topic the saved graph doesn't have stays empty
+      const saved = toGraphInfo(this.savedGraph);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        updates.next(saved.find((topic) => topic.label === label)?.data ?? []);
+      }
     } else {
       this.toastService.add({
         severity: 'error',

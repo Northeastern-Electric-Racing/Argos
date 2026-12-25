@@ -97,7 +97,7 @@
                 [onRunSelected]="onRunSelected"
                 [onClearDataType]="clearDataType"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
+                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.savedGraph !== undefined"
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"
@@ -141,7 +141,12 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
-          />
+            [title]="this.savedGraph?.title ?? this.rightHeader"
+          >
+            @if (!onFaultPage) {
+              <argos-button [onClick]="openGraph" label="Open Graph" size="sm" variant="tonal" ariaHaspopup="dialog" />
+            }
+          </graph>
         </div>
         @if (isMobile()) {
           <graph-sidebar [dataTypes]="dataTypes" />

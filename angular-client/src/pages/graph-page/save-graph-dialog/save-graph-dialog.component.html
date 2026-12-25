@@ -1,0 +1,83 @@
+<div class="flex flex-col gap-4 font-sans text-fg">
+  <ul class="m-0 flex list-none flex-col p-0" role="list">
+    @for (flag of listed(); track flag) {
+      <li class="flex flex-wrap items-center gap-x-4 gap-y-2 border-b border-solid border-border py-3 first:pt-0">
+        <div class="min-w-0 flex-1">
+          <h3 class="m-0 text-base font-semibold">{{ FLAGS[flag].name }}</h3>
+          <p class="m-0 text-ctrl-sm text-fg-muted">{{ FLAGS[flag].description }}</p>
+        </div>
+        @if (choosing()) {
+          <ui-switch
+            [ariaLabel]="FLAGS[flag].name"
+            [checked]="flags.isOn(flag)"
+            (checkedChange)="$event ? flags.turnOn(flag) : flags.turnOff(flag)"
+          />
+        } @else {
+          @switch (flag) {
+            @case ('save-graph-link') {
+              <button uiButton variant="neutral" type="button" class="w-28" (click)="copyLink()">Copy link</button>
+              @if (link(); as url) {
+                <input
+                  #linkField
+                  uiInput
+                  id="graph-link"
+                  class="w-full"
+                  aria-label="Link to this graph"
+                  readonly
+                  [value]="url"
+                />
+              }
+            }
+            @case ('save-graph-file') {
+              <button uiButton variant="neutral" type="button" class="w-28" (click)="saveFile()">Download</button>
+            }
+            @case ('save-graph-server') {
+              <div class="flex w-full gap-2">
+                <input
+                  #nameField
+                  uiInput
+                  id="saved-graph-name"
+                  class="min-w-0 flex-auto"
+                  aria-label="Name to save the graph under"
+                  placeholder="Graph name…"
+                  [ngModel]="name()"
+                  (ngModelChange)="name.set($event)"
+                  (keyup.enter)="saveToServer()"
+                />
+                <button
+                  uiButton
+                  variant="neutral"
+                  type="button"
+                  class="w-28"
+                  [disabled]="name().trim() === '' || saving()"
+                  (click)="saveToServer()"
+                >
+                  Save
+                </button>
+              </div>
+            }
+            @case ('save-graph-image') {
+              <button uiButton variant="neutral" type="button" class="w-28" (click)="savePicture()">Download</button>
+            }
+          }
+        }
+      </li>
+    } @empty {
+      <li class="rounded-md border border-dashed border-border px-3 py-6 text-center">
+        <p class="m-0 mb-1">Every way to save is off</p>
+        <small class="text-ctrl-sm text-fg-muted">Choose options to switch one back on</small>
+      </li>
+    }
+  </ul>
+
+  @if (choosing()) {
+    <p class="m-0 text-ctrl-sm text-fg-muted">Options you switch off are hidden for you, in this browser only.</p>
+  }
+
+  <div class="flex items-center justify-between">
+    <button uiButton [variant]="choosing() ? 'primary' : 'text'" type="button" (click)="choosing.set(!choosing())">
+      {{ chooseLabel() }}
+    </button>
+    <button uiButton variant="text" type="button" (click)="ref.close()">Close</button>
+  </div>
+</div>

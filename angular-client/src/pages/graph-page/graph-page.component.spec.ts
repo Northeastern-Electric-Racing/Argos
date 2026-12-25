@@ -10,6 +10,7 @@ import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
+import { encodeGraph, SavedGraph } from 'src/utils/saved-graph.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
@@ -26,6 +27,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
   let dataTypesData: BehaviorSubject<DataType[] | null>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let fragment: BehaviorSubject<string | null>;
   let viewport: ReturnType<typeof fakeViewport>;
 
   beforeEach(async () => {
@@ -56,8 +58,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     };
 
     queryParamMap = new BehaviorSubject<ParamMap>(convertToParamMap({}));
+    fragment = new BehaviorSubject<string | null>(null);
     const routeMock = {
       queryParamMap: queryParamMap.asObservable(),
+      fragment: fragment.asObservable(),
       snapshot: {
         get queryParamMap() {
           return queryParamMap.value;
@@ -145,6 +149,80 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     expect(topicService.getSelectedDataTypes().value).toEqual([]);
     const lastNav = routerNavigate.mock.lastCall!;
     expect(lastNav[1].queryParams.topics).toBeNull();
+  });
+
+  describe('saved graph', () => {
+    const accelerometer: DataType = { name: 'VCU/IMU/Accelerometer', unit: '' };
+    const saved: SavedGraph = {
+      title: 'Run #12',
+      savedAt: 1765700000000,
+      multipleYAxes: true,
+      yMin: -1,
+      yMax: 100,
+      lines: [
+        { topic: accelerometer.name, index: 0, points: [{ x: 0, y: 0.1 }] },
+        { topic: accelerometer.name, index: 1, points: [{ x: 0, y: -0.2 }] },
+        { topic: dataTypeA.name, index: 0, points: [{ x: 700, y: 87 }] }
+      ]
+    };
+    const page = () => fixture.componentInstance;
+    const drawn = () => page().selectedDataTypeValuesSubject.map(({ label, updates }) => [label, updates.value]);
+
+    /** Follows a graph link in a tab already on the page, where only the fragment changes. */
+    async function openLink() {
+      mountAndLoadDataTypes();
+      await fixture.whenStable();
+      fragment.next('graph=' + (await encodeGraph(saved)));
+      await vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #12'));
+    }
+
+    it("draws a link's graph as it was saved, in place of the topics selected before", async () => {
+      topicService.setSelectedDataTypes([dataTypeB]);
+      await openLink();
+
+      // A topic this server doesn't have is selected by name alone
+      expect(topicService.getSelectedDataTypes().value).toEqual([accelerometer, dataTypeA]);
+      expect(drawn()).toEqual([
+        [accelerometer.name, [[{ x: 0, y: 0.1 }], [{ x: 0, y: -0.2 }]]],
+        [dataTypeA.name, [[{ x: 700, y: 87 }]]]
+      ]);
+      expect(page().realTime).toBe(false);
+      expect(page().showMultiYaxis).toBe(true);
+      expect(page().graphConfig).toMatchObject({ yMin: -1, yMax: 100 });
+      expect(routerNavigate).toHaveBeenCalledWith([], expect.objectContaining({ fragment: undefined }));
+    });
+
+    it('says so when the link is broken, and leaves the page as it was', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      mountAndLoadDataTypes();
+      fragment.next('graph=not-a-graph');
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
+      expect(page().rightHeader).toBe('Real Time');
+    });
+
+    it('drops a deselected line and keeps the rest; a topic not saved stays empty', async () => {
+      await openLink();
+      topicService.removeDataType(accelerometer);
+      topicService.addDataType(dataTypeB);
+      expect(drawn()).toEqual([
+        [dataTypeA.name, [[{ x: 700, y: 87 }]]],
+        [dataTypeB.name, []]
+      ]);
+    });
+
+    it.each([
+      ['a Run', (p: GraphPageComponent) => p.onRunSelected({ id: 3 } as Run)],
+      ['a range', (p: GraphPageComponent) => p.onSelectPreset(5)],
+      ['Real Time', (p: GraphPageComponent) => p.onSetRealtime()]
+    ])('leaves the saved graph for %s, which takes up its topics', async (_, pick) => {
+      await openLink();
+      pick(page());
+      expect(page().savedGraph).toBeUndefined();
+      expect(drawn()).toEqual([
+        [accelerometer.name, []],
+        [dataTypeA.name, []]
+      ]);
+    });
   });
 
   describe('range input', () => {
@@ -278,6 +356,7 @@ describe('GraphPageComponent — mobile nav toggle', () => {
     };
     const routeMock = {
       queryParamMap: new BehaviorSubject<ParamMap>(convertToParamMap({})).asObservable(),
+      fragment: new BehaviorSubject<string | null>(null).asObservable(),
       snapshot: { queryParamMap: convertToParamMap({}) }
     };
 
