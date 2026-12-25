@@ -10,7 +10,7 @@ type Point = { x: number; y: number };
 export type NearSample = Point & { time: number; value: number };
 
 /** How far (px) along the time axis from the pointer a pick may land. */
-export const SNAP_PX = 12;
+const SNAP_PX = 12;
 /** How far (px) to look for a turn, nearest first: a long Run has more than one within SNAP_PX. */
 const TURN_REACHES_PX = [4, 8, SNAP_PX];
 /** With this many samples or fewer inside the reach, each can be aimed at on its own. */
@@ -18,8 +18,10 @@ const SPARSE_SAMPLES = 8;
 /** A turn stands out by at least this many pixels, and this many times the line's typical step between samples. */
 const MIN_TURN_PX = 6;
 const MIN_TURN_STEPS = 6;
-/** A line that climbs or falls to its turn within this many pixels looks like a step. */
-const STEP_PX = 2;
+/** How far (px) before a turn to look for the foot of a step it is the top of; one up to half this wide has it found. */
+const STEP_PX = 4;
+/** How far (px) either side of the pointer samples are looked at: the reach, and a step's foot just outside it. */
+const SAMPLES_PX = SNAP_PX + STEP_PX;
 
 const median = (values: number[]): number => values.sort((a, b) => a - b)[values.length >> 1];
 const medianOf3 = (a: number, b: number, c: number) => Math.max(Math.min(a, b), Math.min(Math.max(a, b), c));
@@ -45,32 +47,34 @@ function furthest(samples: readonly NearSample[]): { sample: NearSample; height:
 }
 
 /**
- * The sample where the line turns the sharpest: a step, a corner or a peak. Undefined on a line that only runs straight
- * or jitters. A step turns at its foot and at its top, in the same pixels, so it always counts as its foot: a pick on
- * each graph then lands on the same side of it.
+ * The sample where the line turns the sharpest within `reach` (px) of `x`: a step, a corner or a peak. Undefined where it
+ * only runs straight or jitters. A step turns at its foot and at its top, in much the same pixels, so it always counts
+ * as its foot: a pick on each graph then lands on the same side of it.
  */
-function sharpestTurn(samples: readonly NearSample[]): NearSample | undefined {
-  if (samples.length < 3) return undefined;
-  const { sample, height } = furthest(samples);
-  const step = median(samples.slice(1).map(({ y }, i) => Math.abs(y - samples[i].y)));
+function sharpestTurn(samples: readonly NearSample[], x: number, reach: number): NearSample | undefined {
+  const near = samples.filter((sample) => Math.abs(sample.x - x) <= reach);
+  if (near.length < 3) return undefined;
+  const { sample, height } = furthest(near);
+  const step = median(near.slice(1).map(({ y }, i) => Math.abs(y - near[i].y)));
   if (height < Math.max(MIN_TURN_PX, MIN_TURN_STEPS * step)) return undefined;
-  const foot = furthest(samples.filter(({ x }) => x >= sample.x - STEP_PX && x <= sample.x));
+  const foot = furthest(samples.filter((before) => before.x >= sample.x - STEP_PX && before.x <= sample.x));
   return foot.height >= height / 2 ? foot.sample : sample;
 }
 
 /**
- * The sample a pick lands on, of a line's samples within SNAP_PX of the pointer. A pixel can span a second of a long
- * Run, so a click alone can't be more exact than that: where samples are packed, it lands on the line's nearest turn,
- * which is what people line Runs up by, or on the sample under the pointer when there is none. Where samples are apart,
- * the nearest one.
+ * The sample a pick lands on, of a line's samples from SAMPLES_PX before the pointer to as far after it. A pixel can
+ * span a second of a long Run, so a click alone can't be more exact than that: where samples are packed, it lands on
+ * the line's nearest turn within SNAP_PX, which is what people line Runs up by, or on the sample under the pointer when
+ * there is none. Where samples are apart, the nearest one.
  */
 export function pickSample(samples: readonly NearSample[], pointer: Point): NearSample | undefined {
-  if (samples.length <= SPARSE_SAMPLES) return nearest(samples, ({ x, y }) => Math.hypot(x - pointer.x, y - pointer.y));
+  const near = samples.filter(({ x }) => Math.abs(x - pointer.x) <= SNAP_PX);
+  if (near.length <= SPARSE_SAMPLES) return nearest(near, ({ x, y }) => Math.hypot(x - pointer.x, y - pointer.y));
   for (const reach of TURN_REACHES_PX) {
-    const turn = sharpestTurn(samples.filter(({ x }) => Math.abs(x - pointer.x) <= reach));
+    const turn = sharpestTurn(samples, pointer.x, reach);
     if (turn) return turn;
   }
-  return nearest(samples, ({ x }) => Math.abs(x - pointer.x));
+  return nearest(near, ({ x }) => Math.abs(x - pointer.x));
 }
 
 /** How far (px) the pointer is from the line drawn through `points`. */
@@ -215,12 +219,13 @@ export function createMatchPoints(source: {
   function pickAt(chart: Chart<'line'>, now: Matching, place: { x: number; y: number }): Pick | null {
     const { x: xScale } = chart.scales;
     const time = xScale.getValueForPixel(place.x)!;
-    const reach = (SNAP_PX * (xScale.max - xScale.min)) / xScale.width;
+    const msPerPx = (xScale.max - xScale.min) / xScale.width;
+    const reach = SNAP_PX * msPerPx;
     const lines = linesToPick(chart, now).filter(({ start, end }) => time >= start - reach && time <= end + reach);
     if (!lines.length) return null;
 
     const near = (line: MatchLine): NearSample[] =>
-      line.samples(time - reach, time + reach).map(([t, value]) => ({
+      line.samples(time - SAMPLES_PX * msPerPx, time + SAMPLES_PX * msPerPx).map(([t, value]) => ({
         x: xScale.getPixelForValue(t),
         y: chart.scales[line.axisId].getPixelForValue(value),
         time: t,
@@ -234,10 +239,7 @@ export function createMatchPoints(source: {
       if (distance <= least) [line, least] = [candidate, distance];
     }
     if (!line || exact) return { time, key: line?.key };
-    const sample = pickSample(
-      near(line).filter(({ x }) => Math.abs(x - place.x) <= SNAP_PX),
-      place
-    );
+    const sample = pickSample(near(line), place);
     return { time: sample?.time ?? time, key: line.key, value: sample?.value };
   }
 

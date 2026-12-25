@@ -12,13 +12,16 @@ const samples = (yOf: (x: number, i: number) => number, perPx = 10): NearSample[
 const noise = (i: number) => 2 * ((Math.sin(i * 12.9898) * 43758.5453) % 1);
 
 describe('pickSample', () => {
-  it('lands on the foot of a step, whichever side of it the pointer is and however long it takes', () => {
-    for (const at of [102, 107, 112, 116, 121]) {
-      const step = samples((x) => (x < at ? 200 : 150));
-      const ramp = samples((x) => 200 - 50 * Math.min(1, Math.max(0, x - at)));
+  it('lands on the foot of a step, whichever side of it the pointer is and up to 2 px wide', () => {
+    for (const at of [102, 107, 112, 116, 120]) {
+      for (const width of [0.5, 1, 1.4, 2]) {
+        const step = samples((x) => 200 - 50 * Math.min(1, Math.max(0, (x - at) / width)));
 
-      expect(pickSample(step, { x: 112, y: 200 })?.time).toBeCloseTo(at - 0.1, 6);
-      expect(pickSample(ramp, { x: 112, y: 200 })?.time).toBeCloseTo(at, 6);
+        expect(pickSample(step, { x: 112, y: 200 })?.time).toBeCloseTo(at, 6);
+      }
+      const jump = samples((x) => (x < at ? 200 : 150));
+
+      expect(pickSample(jump, { x: 112, y: 200 })?.time).toBeCloseTo(at - 0.1, 6);
     }
   });
 
