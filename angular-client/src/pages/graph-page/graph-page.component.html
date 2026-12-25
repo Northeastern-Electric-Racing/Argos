@@ -1,29 +1,48 @@
 <!-- #847: the landing page carried the mobile nav toggle; the graph page is the landing spot now. -->
 <sidebar-toggle class="w-full md:hidden" />
 
-@if (dataTypesIsError) {
+@if (dataTypesIsError && !offline) {
   <div>
     <error-page [errorMessage]="dataTypesError!.message" />
   </div>
 } @else {
-  @if (!dataTypes || dataTypesIsLoading) {
+  @if ((!dataTypes || dataTypesIsLoading) && !offline) {
     <div>
       <loading-page />
     </div>
+    @if (saved.graphs().length) {
+      <div class="mt-4 flex justify-center">
+        <argos-button [onClick]="useWithoutServer" label="Open Saved Graphs Without the Server" size="sm" variant="tonal" />
+      </div>
+    }
   } @else {
     <div class="flex h-full flex-col">
+      @if (offline) {
+        <div
+          role="status"
+          class="mb-1 flex flex-none flex-wrap items-center justify-between gap-2 rounded-md border border-solid border-warn bg-panel px-3 py-1.5 font-sans text-sm text-fg"
+        >
+          {{ dataTypesIsError ? "Can't reach scylla-server." : 'Waiting for scylla-server.' }} Graphs saved on this browser
+          still open.
+          @if (dataTypesIsError) {
+            <argos-button [onClick]="retryServer" label="Try Again" size="sm" variant="tonal" />
+          }
+        </div>
+      }
       <div
         class="flex w-full items-center justify-between self-start max-md:flex-col max-md:items-stretch max-md:gap-1.5 max-md:px-2 max-md:py-1"
       >
         <div class="flex flex-wrap items-center gap-1 max-md:flex-col max-md:items-stretch max-md:gap-1.5">
           <div class="flex items-center gap-1.25 max-md:flex-wrap max-md:gap-1.5">
-            <argos-button
-              [onClick]="this.toggleSideBar"
-              label="Tog Sidebar"
-              size="sm"
-              variant="tonal"
-              [ariaPressed]="showSideBar"
-            />
+            @if (!offline) {
+              <argos-button
+                [onClick]="this.toggleSideBar"
+                label="Tog Sidebar"
+                size="sm"
+                variant="tonal"
+                [ariaPressed]="showSideBar"
+              />
+            }
             <argos-button
               [onClick]="this.toggleMultiYaxis"
               label="Tog Mult Yaxis"
@@ -31,13 +50,14 @@
               variant="tonal"
               [ariaPressed]="showMultiYaxis"
             />
-            @if (realTime === true) {
+            <saved-graphs-menu [snapshot]="snapshot" />
+            @if (realTime === true && !offline) {
               <argos-button [onClick]="this.togglePause" [label]="isPaused ? 'Play' : 'Pause'" size="sm" variant="tonal" />
             }
           </div>
 
-          <!-- Graph Configuration Inputs -->
-          @if (this.realTime === true) {
+          <!-- Graph Configuration Inputs. Open saved graphs set the range themselves. -->
+          @if (this.realTime === true && !saved.open().length && !offline) {
             <div class="ml-3.75 flex items-center gap-1.25 max-md:ml-0 max-md:flex-wrap max-md:gap-1.5">
               <argos-button
                 [onClick]="this.toggleRangeMode"
@@ -90,7 +110,9 @@
           </div>
 
           <div class="flex items-center gap-1.25 max-md:flex-wrap max-md:gap-1.5">
-            @if (onFaultPage) {
+            @if (offline) {
+              <!-- Runs, history and live data all need the server -->
+            } @else if (onFaultPage) {
               <fault-buttons [onClearData]="clearDataType" />
             } @else {
               <general-buttons
@@ -115,7 +137,7 @@
         <p
           class="m-0 shrink-0 pr-3.75 font-sans text-title font-bold text-fg select-none max-md:mt-0.5 max-md:pr-0 max-md:text-center"
         >
-          {{ this.rightHeader }}
+          {{ offline ? 'Offline' : this.rightHeader }}
         </p>
       </div>
 
@@ -127,12 +149,15 @@
            legend end up below the fold -->
       <div class="flex min-h-0 w-full flex-auto flex-row max-md:flex-col">
         <!-- One sidebar at a time: the desktop one beside the graph (Tog Sidebar hides it), the mobile one after it -->
-        @if (this.showSideBar && !isMobile()) {
+        @if (this.showSideBar && !isMobile() && !offline) {
           <graph-sidebar [dataTypes]="dataTypes" class="flex-[0_1_auto]" />
         }
         <div
           class="flex min-h-0 flex-auto flex-col overflow-hidden pr-4 pb-10 max-md:h-[50vh] max-md:min-h-62.5 max-md:px-2"
         >
+          @if (saved.open().length) {
+            <open-graphs-bar class="flex-none" [restartLive]="realTime && !offline ? restartLive : undefined" />
+          }
           <graph
             [realTime]="this.realTime === true"
             [valuesSubject]="selectedDataTypeValuesSubject"
@@ -141,9 +166,13 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
+            [savedGraph]="saved.lines()"
+            [xWindow]="saved.window()"
+            [emptyMessage]="offline ? 'Open a saved graph to see it here' : undefined"
+            (savedChartDrawn)="saved.onDrawn($event)"
           />
         </div>
-        @if (isMobile()) {
+        @if (isMobile() && !offline) {
           <graph-sidebar [dataTypes]="dataTypes" />
         }
       </div>

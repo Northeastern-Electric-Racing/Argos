@@ -1,0 +1,104 @@
+<argos-button
+  [onClick]="toggle"
+  label="Saved Graphs"
+  size="sm"
+  variant="tonal"
+  ariaHaspopup="dialog"
+  [ariaExpanded]="popover.isOpen()"
+/>
+
+<ui-popover #popover ariaLabel="Saved graphs" (shown)="onShown()">
+  <div class="flex w-120 max-w-[calc(100vw-32px)] flex-col gap-3 p-4 font-sans text-fg">
+    <input
+      #fileInput
+      type="file"
+      accept=".json,application/json"
+      multiple
+      class="hidden"
+      aria-hidden="true"
+      (change)="onFilePicked($event)"
+    />
+
+    <div [class]="field.field">
+      <label uiLabel for="saved-graph-name">Save the graph on screen</label>
+      <div class="flex gap-2">
+        <input
+          uiInput="sm"
+          class="min-w-0 flex-auto"
+          id="saved-graph-name"
+          placeholder="Name"
+          [attr.aria-describedby]="canSave() ? null : 'saved-graph-hint'"
+          [disabled]="!canSave()"
+          [ngModel]="name()"
+          (ngModelChange)="name.set($event)"
+          (keyup.enter)="save()"
+        />
+        <button uiButton size="sm" type="button" [disabled]="!canSave() || !name().trim() || busy()" (click)="save()">
+          {{ busy() ? 'Saving' : 'Save' }}
+        </button>
+      </div>
+      @if (!canSave()) {
+        <small id="saved-graph-hint" [class]="field.hint">Load a Run or a time range to save its graph</small>
+      }
+    </div>
+
+    <div class="border-t border-solid border-border pt-3">
+      @if (saved.unavailable()) {
+        <p class="m-0 text-ctrl-sm text-danger" role="alert">
+          This browser can't keep saved graphs: its site storage is off.
+        </p>
+      } @else if (saved.graphs().length === 0) {
+        <p class="m-0 text-ctrl-sm text-fg-muted">No saved graphs on this browser yet.</p>
+      } @else {
+        <ul class="m-0 flex max-h-[45vh] list-none flex-col gap-1 overflow-y-auto p-0" aria-label="Saved graphs">
+          @for (graph of saved.graphs(); track graph.id) {
+            <li class="flex items-center gap-3 rounded-sm py-1">
+              <ui-switch
+                [checked]="isOpen()(graph.id)"
+                (checkedChange)="setOpen(graph.id, $event)"
+                [ariaLabel]="'Show ' + graph.name"
+              />
+              <div class="min-w-0 flex-auto">
+                <span class="block truncate text-sm font-semibold" [title]="graph.name">{{ graph.name }}</span>
+                <span class="block text-xs text-fg-muted">{{ describe(graph) }}</span>
+              </div>
+              <button
+                uiIconButton
+                size="sm"
+                type="button"
+                title="Export"
+                [attr.aria-label]="'Export ' + graph.name"
+                (click)="export(graph)"
+              >
+                <ui-icon name="file_download" />
+              </button>
+              <button
+                uiIconButton
+                size="sm"
+                type="button"
+                title="Delete"
+                [attr.aria-label]="'Delete ' + graph.name"
+                (click)="remove(graph)"
+              >
+                <ui-icon name="delete" />
+              </button>
+            </li>
+          }
+        </ul>
+      }
+    </div>
+
+    <div class="flex items-center justify-between gap-3 border-t border-solid border-border pt-3">
+      <small [class]="field.hint">
+        @if (saved.graphs().length) {
+          {{ total() }} on this browser's disk. Only this browser has them.
+        } @else {
+          Kept on this browser's disk, and open without the server.
+        }
+      </small>
+      <button #importButton uiButton size="sm" variant="neutral" type="button" [disabled]="busy()" (click)="pickFile()">
+        Import File
+      </button>
+    </div>
+  </div>
+</ui-popover>

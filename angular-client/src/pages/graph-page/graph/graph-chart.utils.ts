@@ -283,8 +283,11 @@ export function hoverSample(points: readonly GraphData[], x: number, snap = 0): 
   return Math.abs(points[i].x - x) <= reach ? points[i] : null;
 }
 
-/** A series' dataset, carrying its full-resolution samples: decimation swaps `data` for the points it draws. */
-export type SeriesDataset = ChartDataset<'line', GraphData[]> & { samples?: GraphData[] };
+/**
+ * A series' dataset, carrying its full-resolution samples: decimation swaps `data` for the points it draws. `ownColor`
+ * is its place in the palette, which it goes back to after being drawn in another.
+ */
+export type SeriesDataset = ChartDataset<'line', GraphData[]> & { samples?: GraphData[]; ownColor?: string };
 
 function samplesOf(chart: Chart, datasetIndex: number): GraphData[] {
   const dataset = chart.data.datasets[datasetIndex] as unknown as SeriesDataset;
