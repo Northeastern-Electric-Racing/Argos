@@ -12,6 +12,8 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import { encodeGraphSnapshot } from './save-graph/save-link/graph-link.utils';
+import type { SavedGraph } from './save-graph/saved-graph.utils';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -26,6 +28,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
   let dataTypesData: BehaviorSubject<DataType[] | null>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let fragment: BehaviorSubject<string | null>;
   let viewport: ReturnType<typeof fakeViewport>;
 
   beforeEach(async () => {
@@ -56,8 +59,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     };
 
     queryParamMap = new BehaviorSubject<ParamMap>(convertToParamMap({}));
+    fragment = new BehaviorSubject<string | null>(null);
     const routeMock = {
       queryParamMap: queryParamMap.asObservable(),
+      fragment: fragment.asObservable(),
       snapshot: {
         get queryParamMap() {
           return queryParamMap.value;
@@ -195,6 +200,99 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     });
   });
 
+  describe('opening a saved graph', () => {
+    const saved: SavedGraph = {
+      source: 'Run #3',
+      multipleYAxes: true,
+      yMin: -1,
+      yMax: 9,
+      // A topic's values interleaved with another's, and one topic the server doesn't know
+      series: [
+        { topic: dataTypeC.name, index: 0, points: [{ x: 1000, y: 400 }] },
+        { topic: 'Old/Topic', index: 0, points: [{ x: 1000, y: 4 }] },
+        { topic: dataTypeC.name, index: 1, points: [{ x: 1500, y: 3.9 }] }
+      ]
+    };
+    const savedTopics = [
+      { label: dataTypeC.name, data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
+      { label: 'Old/Topic', data: [[{ x: 1000, y: 4 }]] }
+    ];
+    const page = () => fixture.componentInstance;
+    const shownTopics = () =>
+      page().selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+
+    /** Opens the graph as an option in the Save dialog does, through the graph. */
+    async function open() {
+      await mountLoaded();
+      page().showSavedGraph(saved);
+      await fixture.whenStable();
+    }
+
+    it('draws it in place of the selected topics, in the view it was saved with', async () => {
+      topicService.setSelectedDataTypes([dataTypeA]);
+      await open();
+
+      expect(page().realTime).toBe(false);
+      expect(page().rightHeader).toBe('Saved: Run #3');
+      expect(shownTopics()).toEqual(savedTopics);
+      expect([page().showMultiYaxis, page().graphConfig.yMin, page().graphConfig.yMax]).toEqual([true, -1, 9]);
+      expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeC, { name: 'Old/Topic', unit: '' }]);
+    });
+
+    it('follows the topics selected after, still drawn from the saved graph', async () => {
+      await open();
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+
+      topicService.removeDataType(dataTypeC);
+      topicService.addDataType(dataTypeA);
+
+      expect(shownTopics()).toEqual([savedTopics[1], { label: dataTypeA.name, data: [] }]);
+      expect(toast).not.toHaveBeenCalled();
+    });
+
+    it.each([
+      ['a Run', (p: GraphPageComponent) => p.onRunSelected({ id: 7 } as Run), 'Run #7'],
+      ['a range', (p: GraphPageComponent) => p.onSelectPreset(5), 'Historical'],
+      ['Real Time', (p: GraphPageComponent) => p.onSetRealtime(), 'Real Time'],
+      ['an empty live graph on Clear Graph', (p: GraphPageComponent) => p.onClearGraph(), 'Real Time']
+    ])('leaves it for %s', async (_, leave, header) => {
+      await open();
+
+      leave(page());
+
+      expect(page().savedGraph).toBeUndefined();
+      expect(page().rightHeader).toBe(header);
+      expect(shownTopics().every(({ data }) => data.length === 0)).toBe(true);
+    });
+
+    it('opens a graph link, whichever options are on, and takes its data off the URL', async () => {
+      localStorage.setItem('argos.flagsOff', '["save-link"]');
+      const { series } = saved;
+      fragment.next(`graph=${await encodeGraphSnapshot({ title: 'Run #12', savedAt: 0, series })}`);
+
+      mountAndLoadDataTypes();
+
+      await vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #12'));
+      expect(shownTopics()).toEqual(savedTopics);
+      expect(routerNavigate).toHaveBeenCalledWith(
+        [],
+        expect.objectContaining({ fragment: undefined, queryParamsHandling: 'preserve', replaceUrl: true })
+      );
+    });
+
+    it('says so when a graph link is broken', async () => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      fragment.next('graph=not-a-graph');
+
+      mountAndLoadDataTypes();
+
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error' })));
+      expect(page().rightHeader).toBe('Real Time');
+    });
+
+    afterEach(() => localStorage.clear());
+  });
+
   describe('topic sidebar', () => {
     const sidebars = () => [...fixture.nativeElement.querySelectorAll('graph-sidebar')] as HTMLElement[];
     /** Each rendered sidebar's variant, in page order. */
@@ -278,6 +376,7 @@ describe('GraphPageComponent — mobile nav toggle', () => {
     };
     const routeMock = {
       queryParamMap: new BehaviorSubject<ParamMap>(convertToParamMap({})).asObservable(),
+      fragment: new BehaviorSubject<string | null>(null).asObservable(),
       snapshot: { queryParamMap: convertToParamMap({}) }
     };
 

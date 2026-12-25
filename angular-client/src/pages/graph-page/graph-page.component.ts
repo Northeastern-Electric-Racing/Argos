@@ -28,6 +28,7 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { SavedGraph, toGraphInfo } from './save-graph/saved-graph.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -105,6 +106,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  /** The saved graph on screen, whose data the selected topics show; undefined in other modes. */
+  savedGraph?: SavedGraph;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -241,6 +244,52 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
+
+    // Also on a link pasted into a tab already on this page, which changes only the fragment
+    this.route.fragment.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((fragment) => this.openGraphLink(fragment));
+  }
+
+  /**
+   * Shows the graph a link carries in its fragment, and takes its data off the URL. Someone else's link opens whether or
+   * not this user saves graphs as links, and its decoder loads only for one.
+   */
+  private async openGraphLink(fragment: string | null) {
+    if (!fragment?.startsWith('graph=')) return;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      fragment: undefined,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true
+    });
+    try {
+      const { decodeGraphSnapshot, readGraphFragment } = await import('./save-graph/save-link/save-link.component');
+      const { title, series } = await decodeGraphSnapshot(readGraphFragment(fragment)!);
+      this.showSavedGraph({ source: title || 'graph', multipleYAxes: false, yMin: null, yMax: null, series });
+    } catch {
+      this.toastService.add({ severity: 'error', summary: 'Error', detail: "This graph link couldn't be opened." });
+    }
+  }
+
+  /** Draws a saved graph from its own data, in the view it was saved with, in place of the selected topics. */
+  showSavedGraph(graph: SavedGraph) {
+    this.clearHistoricalRangeState();
+    this.run = undefined;
+    this.realTime = false;
+    this.isPaused = false;
+    this.savedGraph = graph;
+    this.rightHeader = `Saved: ${graph.source}`;
+    this.showMultiYaxis = graph.multipleYAxes;
+    this.yAxisMin = graph.yMin;
+    this.yAxisMax = graph.yMax;
+    this.onGraphConfigChange();
+
+    // Selects its topics, in the sidebar and the URL; processDataTypeSelection then draws them from the saved graph
+    const topics = new Set(graph.series.map(({ topic }) => topic));
+    this.topicSelectionService.setSelectedDataTypes(
+      Array.from(topics, (topic) => this.dataTypes.find((dt) => dt.name === topic) ?? { name: topic, unit: '' })
+    );
+    // Opened after a request or a file read, past the event's own check
+    this.cdr.markForCheck();
   }
 
   // All memory in use should be discarded here.
@@ -298,6 +347,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -318,6 +368,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -378,6 +429,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
+    this.savedGraph = undefined;
     this.realTime = true;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
@@ -571,6 +623,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     if (this.realTime) {
       this.processRealTimeDataTypeSelection(dataTypes);
+    } else if (this.savedGraph !== undefined) {
+      // Ahead of the fault check, since the fault page always has a fault. A topic the saved graph lacks stays empty.
+      const saved = toGraphInfo(this.savedGraph.series);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const topic = saved.find((info) => info.label === label);
+        if (topic) updates.next(topic.updates.value);
+      }
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
     } else {
@@ -583,6 +642,15 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   };
 
   clearGraph = 0;
+
+  /** Clear Graph. A saved graph has nothing behind it to load again, so clearing one goes back to where the page starts. */
+  onClearGraph = () => {
+    this.clearDataType();
+    if (this.savedGraph === undefined) return;
+    this.savedGraph = undefined;
+    this.realTime = !this.onFaultPage;
+    this.rightHeader = this.onFaultPage ? `Fault: ${this.selectedFault?.name}` : 'Real Time';
+  };
 
   clearDataType: () => void = () => {
     // End the subscriptions made for the previous data types

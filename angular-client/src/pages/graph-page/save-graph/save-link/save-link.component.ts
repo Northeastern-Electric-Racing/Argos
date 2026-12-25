@@ -7,6 +7,10 @@ import { SaveOptionComponent } from '../save-option/save-option.component';
 import type { GraphSource } from '../saved-graph.utils';
 import { buildGraphLink, encodeGraphSnapshotToFit } from './graph-link.utils';
 
+// For the graph page to open links with. Were it to import the utils itself, they would be a chunk of their own, which
+// the browser only finds once this one has arrived: a second round trip before a switched-on option can be used.
+export { decodeGraphSnapshot, readGraphFragment } from './graph-link.utils';
+
 /**
  * The longest graph link copied, in characters. Slack truncates a message at 40,000; this leaves room for the rest of
  * the URL and a line of text.
