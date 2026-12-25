@@ -91,18 +91,27 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
-  /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
+  /** A saved graph drawn under the live lines, in tiles that slide as the live window scrolls (see createSavedChart). */
   savedGraph = input<readonly SavedSeries[]>([]);
+  /**
+   * Draws the saved graph as if it began when it was opened, at the newest live point then, rather than at its own
+   * times, so a past Run scrolls by beside a live one. The saved times themselves never change.
+   */
+  savedGraphFromLive = input<boolean>(false);
   /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
-  /** Emits how long each redraw of the saved chart took. */
+  /** Emits how long each redraw of the saved chart took, in part or in full. */
   savedChartDrawn = output<SavedChartDraw>();
-  private savedCanvas = viewChild<ElementRef<HTMLCanvasElement>>('savedCanvas');
+  private savedLayer = viewChild<ElementRef<HTMLElement>>('savedLayer');
+  /** How much later than its own times the saved graph is drawn; undefined until a live point says (savedGraphFromLive). */
+  private savedOffsetMs: number | undefined;
   /** True once the saved chart couldn't be lined up with the live one, even rebuilt; the template says to reload. */
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
-    canvas: () => this.savedCanvas()?.nativeElement,
-    series: () => this.savedGraph(),
+    layer: () => this.savedLayer()?.nativeElement,
+    series: () => this.placedSavedGraph(),
+    offsetMs: () => this.savedOffsetMs ?? 0,
+    following: () => this.realTime() && !this.xWindow() && !this.zoomed() && !this.chart?.isZoomingOrPanning(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -148,6 +157,7 @@ export default class CustomGraphComponent implements OnDestroy {
     effect(() => {
       this.savedGraph();
       this.xWindow();
+      this.savedOffsetMs = this.savedGraphFromLive() ? undefined : 0;
       untracked(() => {
         this.savedChart.invalidate();
         this.updateChart();
@@ -225,15 +235,19 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
-    const saved = this.savedGraph();
+    const series = Array.from(this.data.values()).filter((points) => points.length > 0);
+    const bounds = this.xWindow() ?? this.dataWindow(series);
+    const savedStart = Math.min(...this.savedGraph().map(({ times }) => times[0] ?? Infinity));
+    if (this.savedOffsetMs === undefined && bounds && savedStart < Infinity) this.savedOffsetMs = bounds.max - savedStart;
+    const saved = this.placedSavedGraph();
     if (saved.length) {
       for (const id of Object.keys(scales)) {
         if (id !== 'x') Object.assign(scales[id]!, this.savedChart.fitY(id));
       }
     }
 
-    const series = Array.from(this.data.values()).filter((points) => points.length > 0);
-    const hasData = series.length > 0 || saved.length > 0;
+    // A saved graph alone has axes to draw on only in a fixed window: one that follows live data waits for some
+    const hasData = bounds !== undefined && (series.length > 0 || saved.length > 0);
     this.hasData.set(hasData);
     // Hidden with no data (the empty state says why), but kept when every series is hidden from the legend,
     // which 'auto' would also blank. Per-series axes stay 'auto' so a hidden series takes its axis with it.
@@ -244,7 +258,6 @@ export default class CustomGraphComponent implements OnDestroy {
     // The x window, set as the scale's min/max rather than left to Chart.js: the y-axes fit, and decimation runs, only
     // within those. Held while zoomed or mid-gesture, where a drag-zoom box maps to the times under it on release.
     if (!this.zoomed() && !chart.isZoomingOrPanning()) {
-      const bounds = this.xWindow() ?? this.dataWindow(series);
       x.min = bounds?.min;
       x.max = bounds?.max;
     }
@@ -263,6 +276,11 @@ export default class CustomGraphComponent implements OnDestroy {
     const min = Math.min(...series.map((points) => points[0].x));
     const range = Math.max(this.liveRangeMs() ?? max - min, MIN_X_RANGE_MS);
     return { min: max - range, max };
+  }
+
+  /** The saved graph, once it is known when to draw it (see savedGraphFromLive). */
+  private placedSavedGraph(): readonly SavedSeries[] {
+    return this.savedOffsetMs === undefined ? [] : this.savedGraph();
   }
 
   /** The real-time window's length, or undefined in historical mode, which fits all data. */
@@ -323,6 +341,17 @@ export default class CustomGraphComponent implements OnDestroy {
     this.updateChart();
   };
 
+  /** The series plotted, every point as it is, in a form that can be drawn again as a saved graph. */
+  toSavedGraph(): SavedSeries[] {
+    return Array.from(this.data)
+      .filter(([, points]) => points.length > 0)
+      .map(([key, points]) => ({
+        key,
+        times: Float64Array.from(points, ({ x }) => x),
+        values: Float64Array.from(points, ({ y }) => y)
+      }));
+  }
+
   /** Drops any user zoom/pan and lets the chart follow the live window (or fit all data) again. */
   resetZoom = (): void => {
     this.chart?.resetZoom('none');
@@ -379,8 +408,7 @@ export default class CustomGraphComponent implements OnDestroy {
     const context = image.getContext('2d')!;
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
-    const savedCanvas = this.savedCanvas()?.nativeElement;
-    if (savedCanvas) context.drawImage(savedCanvas, 0, 0);
+    this.savedChart.paint(context);
     context.drawImage(chart.canvas, 0, 0);
     download(image.toDataURL('image/png'), 'png');
   };
