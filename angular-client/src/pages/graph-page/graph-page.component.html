@@ -150,8 +150,10 @@
               [live]="this.realTime === true && savedGraphs.startAt() !== undefined"
               [topicColors]="savedTopicColors()"
               (restart)="lineUpWithLive()"
+              (allClosed)="focusOpenSaved()"
             />
             <argos-button
+              #openSaved
               [onClick]="this.pickSavedGraphs"
               [label]="openingSavedGraphs() ? 'Opening…' : 'Open Saved'"
               [disabled]="openingSavedGraphs()"

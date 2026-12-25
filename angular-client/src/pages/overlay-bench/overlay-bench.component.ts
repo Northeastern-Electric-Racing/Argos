@@ -13,7 +13,7 @@ import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import CustomGraphComponent from 'src/pages/graph-page/graph/graph.component';
 import { SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
-import { createOpenSavedGraphs, OpenSavedGraphs } from 'src/pages/graph-page/saved-graphs/open-saved-graphs';
+import { createOpenSavedGraphs, SavedGraphFile } from 'src/pages/graph-page/saved-graphs/open-saved-graphs';
 import { timeColumn, valueColumn } from 'src/pages/graph-page/saved-graphs/packed-columns.utils';
 import { packSavedGraph, unpackSavedGraph } from 'src/pages/graph-page/saved-graphs/saved-graph-file.utils';
 import SavedGraphsBarComponent from 'src/pages/graph-page/saved-graphs/saved-graphs-bar/saved-graphs-bar.component';
@@ -76,7 +76,7 @@ declare global {
 const LIVE_TOPIC = 'VCU/CarState/speed';
 
 /** A synthetic Run as opening its packed file gives it. */
-async function openRun(run: number): Promise<Parameters<OpenSavedGraphs['add']>[0][number]> {
+async function openRun(run: number): Promise<SavedGraphFile> {
   const series = syntheticRun(run).map(({ topic, unit, times, values }) => {
     return { topic, unit, lines: [{ times: timeColumn(times), values: valueColumn(values) }] };
   });

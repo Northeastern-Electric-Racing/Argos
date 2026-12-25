@@ -39,7 +39,8 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
-import { createOpenSavedGraphs } from './saved-graphs/open-saved-graphs';
+import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
+import { createOpenSavedGraphs, SavedGraphFile } from './saved-graphs/open-saved-graphs';
 import { readSavedGraph } from './saved-graphs/read-saved-graph.utils';
 import { packSavedGraph } from './saved-graphs/saved-graph-file.utils';
 import SavedGraphsBarComponent from './saved-graphs/saved-graphs-bar/saved-graphs-bar.component';
@@ -230,6 +231,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   protected readonly savedTopicColors = signal<ReadonlyMap<string, string>>(new Map());
   protected readonly openingSavedGraphs = signal(false);
   private savedGraphFiles = viewChild<ElementRef<HTMLInputElement>>('savedGraphFiles');
+  private openSaved = viewChild<string, ElementRef<HTMLElement>>('openSaved', { read: ElementRef });
+  private focusAfterRender = injectFocusAfterRender();
   /** The latest live point's time, and the first and last times of the historical data shown (epoch ms). */
   private latestLiveMs?: number;
   private loadedSpan = signal<{ min: number; max: number } | undefined>(undefined);
@@ -241,9 +244,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   protected pickSavedGraphs = () => this.savedGraphFiles()?.nativeElement.click();
 
+  protected focusOpenSaved(): void {
+    this.focusAfterRender(() => this.openSaved()?.nativeElement.querySelector('button'));
+  }
+
   protected async openSavedGraphs(input: HTMLInputElement): Promise<void> {
     this.openingSavedGraphs.set(true);
-    const opened: Parameters<typeof this.savedGraphs.add>[0][number][] = [];
+    const opened: SavedGraphFile[] = [];
     for (const file of Array.from(input.files ?? [])) {
       try {
         const bytes = new Uint8Array(await file.arrayBuffer());

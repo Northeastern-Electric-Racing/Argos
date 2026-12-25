@@ -188,7 +188,8 @@ function viewOf(chart: Chart<'line'>, lines: SavedLine[]): unknown[] {
 
 /**
  * The saved lines' look: thinner and fainter than the live lines (3 px), so live data reads on top; as #1091's layer,
- * 1 px (a hairline, which Skia rasterizes far faster than wider lines without a GPU) at 60% opacity.
+ * 1 px (a hairline, which Skia rasterizes far faster than wider lines without a GPU) at 60% opacity. A line given its
+ * own color is at full strength, as that color sets it apart from the live ones.
  */
 const SAVED_LINE = { width: 1, alpha: '99' };
 
@@ -317,7 +318,7 @@ export function createSavedChart(source: {
       dataset.data = thinToColumns(series.times, series.values, start, end, view);
       dataset.pointRadius = (end - start) * SAVED_POINT.spacing <= view.width ? SAVED_POINT.radius : 0;
       dataset.yAxisID = axisId;
-      dataset.borderColor = color + SAVED_LINE.alpha;
+      dataset.borderColor = series.color ? color : color + SAVED_LINE.alpha;
       dataset.pointBackgroundColor = color;
       dataset.pointBorderWidth = 0;
       return dataset;

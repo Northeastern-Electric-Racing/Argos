@@ -47,6 +47,9 @@
           [onClick]="toggleOwnTimes"
         />
       }
+      @if (saved().graphs().length > 1) {
+        <argos-button class="shrink-0" label="Close All" size="sm" variant="tonal" [onClick]="closeAll" />
+      }
       <span role="status" class="ml-auto shrink-0 pl-2 text-xs whitespace-nowrap text-fg-muted">{{ total() }}</span>
     </div>
     @if (saved().topics().length > 1) {

@@ -21,6 +21,9 @@ export type OpenSavedGraph = {
 
 type Span = { min: number; max: number };
 
+/** A saved graph as read from a file of `bytes`. */
+export type SavedGraphFile = { graph: SavedGraph; bytes: number };
+
 /** The color of the first line on the graph, so a saved graph takes it last. */
 const [firstLiveColor, ...otherColors] = SERIES_COLORS;
 const GRAPH_COLORS = [...otherColors, firstLiveColor];
@@ -76,7 +79,7 @@ export function createOpenSavedGraphs() {
   });
 
   /** Opens graphs, showing the topics already shown; for the first ones, those `onGraph`, or else their first. */
-  function add(opened: readonly { graph: SavedGraph; bytes: number }[], onGraph: readonly string[] = []): void {
+  function add(opened: readonly SavedGraphFile[], onGraph: readonly string[] = []): void {
     for (const { graph, bytes } of opened) {
       const names = graph.series.map(({ topic }) => topic);
       if (!graphs().length) shownTopics.set(new Set(names.filter((topic) => onGraph.includes(topic))));
@@ -115,7 +118,8 @@ export function createOpenSavedGraphs() {
     showTopics: (names: readonly string[]) => shownTopics.set(new Set(names)),
     toggle: (id: number) =>
       graphs.update((open) => open.map((graph) => (graph.id === id ? { ...graph, shown: !graph.shown } : graph))),
-    close: (id: number) => graphs.update((open) => open.filter((graph) => graph.id !== id))
+    close: (id: number) => graphs.update((open) => open.filter((graph) => graph.id !== id)),
+    closeAll: () => graphs.set([])
   };
 }
 

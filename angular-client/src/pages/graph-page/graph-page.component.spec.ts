@@ -314,6 +314,7 @@ describe('GraphPageComponent — saved graphs', () => {
     toasts = TestBed.inject(ToastService);
     TestBed.inject(TopicSelectionService).setSelectedDataTypes([voltage, speed]);
     fixture = TestBed.createComponent(GraphPageComponent);
+    document.body.appendChild(fixture.nativeElement as HTMLElement);
     page = fixture.componentInstance;
     await vi.waitFor(() => expect(button('Open Saved')).toBeTruthy());
   });
@@ -431,6 +432,16 @@ describe('GraphPageComponent — saved graphs', () => {
     expect(drawnFrom()).toEqual([START, START]);
     // Wide enough for the Run too
     expect(graph().xWindow()).toEqual({ min: START, max: START + 20 });
+  });
+
+  it('goes back to the graph as it was once they are all closed, with focus on Open Saved', async () => {
+    await selectRun();
+    await open(await savedFile('Lap 1.argosgraph', 5_000), await savedFile('Lap 2.argosgraph', 90_000));
+    button('Close All').click();
+    await fixture.whenStable();
+
+    expect([graph().savedGraph(), graph().xWindow()]).toEqual([[], undefined]);
+    expect(document.activeElement).toBe(button('Open Saved'));
   });
 
   it('says which file it could not open, and opens the rest', async () => {

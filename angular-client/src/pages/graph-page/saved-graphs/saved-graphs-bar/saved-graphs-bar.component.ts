@@ -42,6 +42,8 @@ export default class SavedGraphsBarComponent {
   topicColors = input<ReadonlyMap<string, string>>(new Map());
   /** Asks for the saved graphs' starts to be lined up with the latest live data. */
   restart = output<void>();
+  /** The last graph was closed, and this bar's buttons with it, so the focus needs a new place. */
+  allClosed = output<void>();
 
   protected readonly allTopics = computed(() => this.saved().shownTopics().size >= this.saved().topics().length);
   protected readonly total = computed(() => {
@@ -60,9 +62,15 @@ export default class SavedGraphsBarComponent {
     showTopics(this.allTopics() ? topics().slice(0, 1) : topics());
   }
 
+  protected closeAll = () => {
+    this.saved().closeAll();
+    this.allClosed.emit();
+  };
+
   /** Closes the graph at `index`; its button goes with it, so the one that takes its place gets the focus. */
   protected close(id: number, index: number): void {
     this.saved().close(id);
+    if (!this.saved().graphs().length) return this.allClosed.emit();
     this.focusAfterRender(() => {
       const buttons = this.host.nativeElement.querySelectorAll<HTMLElement>('[data-close]');
       return buttons[Math.min(index, buttons.length - 1)];

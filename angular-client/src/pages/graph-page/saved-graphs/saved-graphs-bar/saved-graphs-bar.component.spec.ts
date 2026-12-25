@@ -83,6 +83,20 @@ describe('SavedGraphsBarComponent', () => {
     expect(document.activeElement).toBe(button('Close Run 1'));
   });
 
+  it('closes them all, or the last, and asks for the focus to move on', async () => {
+    const allClosed = vi.fn();
+    fixture.componentInstance.allClosed.subscribe(allClosed);
+    await press('Close All');
+    expect(saved().graphs()).toEqual([]);
+    expect(allClosed).toHaveBeenCalledTimes(1);
+
+    saved().add([{ graph: run(4), bytes: 10 }]);
+    await fixture.whenStable();
+    expect(button('Close All')).toBeUndefined();
+    await press('Close Run 4');
+    expect(allClosed).toHaveBeenCalledTimes(2);
+  });
+
   it("keys the graphs' colors while one topic shows, and the topics' once several do", async () => {
     const [first] = saved().graphs();
     const probe = document.createElement('i');

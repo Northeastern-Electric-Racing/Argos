@@ -189,9 +189,13 @@ async function measureOpen(browser, files, runs) {
     const start = startOf(runs[0]);
     const expected = runs.flatMap((lines) => {
       const shift = start - startOf(lines);
-      return lines.map(({ times, values }) =>
-        Array.from(times, (time, i) => [time + shift, values[i]]).filter(([time]) => time >= drawn.min && time <= drawn.max)
-      );
+      return lines.map(({ times, values }) => {
+        const points = [];
+        times.forEach((time, i) => {
+          if (time + shift >= drawn.min && time + shift <= drawn.max) points.push([time + shift, values[i]]);
+        });
+        return points;
+      });
     });
     const zoomedIn = {
       exact:

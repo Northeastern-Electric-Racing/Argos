@@ -60,14 +60,31 @@ export const jsonFile = (run, lines) =>
     }
   });
 
-/** Answers the graph page's requests as a scylla-server with the synthetic topics and no Runs; no other host is reached. */
-export async function mockScylla(context, clientOrigin) {
-  const answers = { '/datatypes': SYNTHETIC_TOPICS.map(({ topic, unit }) => ({ name: topic, unit })), '/runs': [] };
+/**
+ * Answers the graph page's requests as a scylla-server with the synthetic topics, and these Runs (their lines, by
+ * number); no other host is reached.
+ */
+export async function mockScylla(context, clientOrigin, runs = new Map()) {
+  const answer = (path) => {
+    const [, resource, topic, run] = path.split('/').map(decodeURIComponent);
+    if (resource === 'datatypes') return SYNTHETIC_TOPICS.map(({ topic: name, unit }) => ({ name, unit }));
+    if (resource === 'runs' && !topic) {
+      return Array.from(runs, ([id, [{ times }]]) => ({
+        id,
+        driverName: 'Demo',
+        locationName: 'Test Track',
+        notes: '',
+        time: times[0]
+      }));
+    }
+    const line = resource === 'data' && runs.get(Number(run))?.find((candidate) => candidate.topic === topic);
+    return line && Array.from(line.times, (time, i) => ({ time, values: [line.values[i]] }));
+  };
   await context.route(
     (url) => url.origin !== clientOrigin,
     (route) => {
-      const answer = answers[new URL(route.request().url()).pathname];
-      return answer ? route.fulfill({ json: answer, headers: { 'access-control-allow-origin': '*' } }) : route.abort();
+      const json = answer(new URL(route.request().url()).pathname);
+      return json ? route.fulfill({ json, headers: { 'access-control-allow-origin': '*' } }) : route.abort();
     }
   );
   await context.routeWebSocket(/\/socket\.io\//, (ws) => ws.close());

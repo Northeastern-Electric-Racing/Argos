@@ -728,6 +728,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
 
     it('spans the given x window, so live lines grow from its left', async () => {
       const { c } = await renderOverlay();
+
+      expect([c.scales['x'].min, c.scales['x'].max]).toEqual([X_WINDOW.min, X_WINDOW.max]);
     });
 
     it('zooms about a given time, such as the saved graph start the live lines grow from, keeping it in view', async () => {
@@ -858,7 +860,7 @@ describe('CustomGraphComponent (Chart.js)', () => {
         { ...saved('V 0', [[0, 80]]), color: '#00E396' }
       ]);
 
-      expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#FEB01999', '#00E39699']);
+      expect(savedChart().data.datasets.map(({ borderColor }) => borderColor)).toEqual(['#FEB019', '#00E396']);
       expect(savedChart().data.datasets.map(({ data }) => data.length)).toEqual([3, 1]);
       expect(c.scales['y'].max).toBeGreaterThanOrEqual(80);
     });
