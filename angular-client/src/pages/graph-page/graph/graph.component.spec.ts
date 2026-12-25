@@ -5,7 +5,8 @@ import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
-import { SavedSeries } from './saved-chart.utils';
+import { SavedGraph, SavedSeries } from './saved-chart.utils';
+import { savedLineColor } from './saved-look.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
@@ -655,7 +656,8 @@ describe('CustomGraphComponent (Chart.js)', () => {
       [50_000, -50],
       [100_000, 0]
     ];
-    const SAVED = [saved('V 0', SAVED_POINTS)];
+    const graph = (name: string, ...series: SavedSeries[]): SavedGraph => ({ id: name, name, series });
+    const SAVED = [graph('Run 1', saved('V 0', SAVED_POINTS))];
     const savedCanvas = () =>
       (fixture.nativeElement as HTMLElement).querySelector<HTMLCanvasElement>('canvas[data-layer="saved"]');
     const savedChart = () => Chart.getChart(savedCanvas()!) as unknown as Chart<'line'>;
@@ -682,9 +684,9 @@ describe('CustomGraphComponent (Chart.js)', () => {
       }
     };
 
-    async function renderOverlay(voltage = topic('V', [{ x: 1_000, y: 1 }]), savedGraph = SAVED) {
+    async function renderOverlay(voltage = topic('V', [{ x: 1_000, y: 1 }]), savedGraphs = SAVED) {
       const drawn = vi.fn();
-      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedGraph });
+      const c = await render({ valuesSubject: [voltage], realTime: true, xWindow: X_WINDOW, savedGraphs });
       fixture.componentInstance.savedChartDrawn.subscribe(drawn);
       return { c, voltage, drawn };
     }
@@ -717,12 +719,12 @@ describe('CustomGraphComponent (Chart.js)', () => {
       expect(s.options.events).toEqual([]);
     });
 
-    it('draws each saved series in its live series color, fainter and thinner', async () => {
+    it('draws each saved series in its live series color, dimmer and thinner', async () => {
       const { c } = await renderOverlay();
       const [line] = savedChart().data.datasets;
 
-      expect(line.borderColor).toBe(`${c.data.datasets[0].borderColor as string}99`);
-      expect(line.borderWidth ?? savedChart().options.elements?.line?.borderWidth).toBe(1);
+      expect(line.borderColor).toBe(savedLineColor(c.data.datasets[0].borderColor as string));
+      expect(line.borderWidth).toBeLessThan(c.options.elements!.line!.borderWidth as number);
     });
 
     it('spans the given x window, so live lines grow from its left', async () => {
@@ -830,12 +832,15 @@ describe('CustomGraphComponent (Chart.js)', () => {
         realTime: true,
         showMultipleYAxes: true,
         xWindow: X_WINDOW,
-        savedGraph: [
-          SAVED[0],
-          saved('I 0', [
-            [0, 900],
-            [100_000, 1_100]
-          ])
+        savedGraphs: [
+          graph(
+            'Run 1',
+            saved('V 0', SAVED_POINTS),
+            saved('I 0', [
+              [0, 900],
+              [100_000, 1_100]
+            ])
+          )
         ]
       });
 
@@ -847,7 +852,7 @@ describe('CustomGraphComponent (Chart.js)', () => {
     it('hands the saved chart a few points per pixel column, not every sample', async () => {
       const n = 50_000;
       const points = Array.from({ length: n }, (_, i): [number, number] => [(i * X_WINDOW.max) / n, Math.sin(i)]);
-      const { c } = await renderOverlay(undefined, [saved('V 0', points)]);
+      const { c } = await renderOverlay(undefined, [graph('Run 1', saved('V 0', points))]);
       const width = c.chartArea.right - c.chartArea.left;
 
       expect(savedChart().data.datasets[0].data.length).toBeLessThanOrEqual(4 * (Math.ceil(width) + 1));
@@ -860,6 +865,239 @@ describe('CustomGraphComponent (Chart.js)', () => {
       fixture.destroy();
 
       expect(Chart.getChart(canvas)).toBeUndefined();
+    });
+
+    describe('several saved graphs', () => {
+      const wave = (key: string, amplitude: number) =>
+        saved(
+          key,
+          Array.from({ length: 101 }, (_, i): [number, number] => [i * 1_000, amplitude * Math.sin(i / 15)])
+        );
+      const RUNS = [
+        graph('Run 1', wave('V 0', 10)),
+        graph('Run 2', wave('V 0', 20)),
+        graph('Run 3', wave('V 0', 90)),
+        graph('Run 4', wave('V 0', 30)),
+        graph('Run 5', wave('V 0', 40))
+      ];
+      const lines = () => savedChart().data.datasets;
+      const legend = () => (fixture.nativeElement as HTMLElement).querySelector('saved-legend')!;
+      const entry = (name: string) =>
+        Array.from(legend().querySelectorAll('button')).find((button) => button.textContent?.includes(name))!;
+      const toggle = async (name: string) => {
+        entry(name).click();
+        await settle();
+      };
+      /** The badges the saved chart's last draw put on the plot: their letters, where, and how opaque. */
+      const badges = () =>
+        drawEvents()
+          .filter(({ type }) => type === 'fillText')
+          .map(({ props, transform, alpha }) => ({
+            letter: props['text'] as string,
+            x: transform[4],
+            y: transform[5],
+            alpha
+          }));
+      type CanvasEvent = { type: string; transform: number[]; props: Record<string, unknown>; alpha: number };
+      /** What the saved chart's last draw did to its canvas, with the opacity it was done at. */
+      const drawEvents = (): CanvasEvent[] => {
+        const context = savedCanvas()!.getContext('2d') as unknown as { __getEvents(): CanvasEvent[] };
+        const events = context.__getEvents();
+        const last = events.map(({ type }) => type).lastIndexOf('clearRect');
+        let alpha = 1;
+        return events.slice(last).map((event) => {
+          if (event.type === 'globalAlpha') alpha = event.props['value'] as number;
+          return { ...event, alpha };
+        });
+      };
+
+      it('draws them all in one chart in their topic color, each with a dash of its own', async () => {
+        const { c } = await renderOverlay(undefined, RUNS);
+        const color = savedLineColor(c.data.datasets[0].borderColor as string);
+
+        expect(lines().map(({ borderColor }) => borderColor)).toEqual(RUNS.map(() => color));
+        expect(new Set(lines().map(({ borderDash }) => String(borderDash))).size).toBe(5);
+        expectInLine(c);
+      });
+
+      it('draws every saved point at its own time and value, and leaves the saved graphs untouched', async () => {
+        const copies = RUNS.map(({ series }) =>
+          series.map(({ times, values }) => ({ times: [...times], values: [...values] }))
+        );
+        const { c } = await renderOverlay(undefined, RUNS);
+
+        lines().forEach(({ data }, i) => {
+          const [{ times, values }] = RUNS[i].series;
+          expect(data).toEqual(Array.from(times, (x, k) => ({ x, y: values[k] })));
+        });
+
+        fixture.componentInstance.zoomBy(1.5);
+        fixture.componentInstance.panBy(10_000);
+        await toggle('Run 2');
+        c.resize(500, 250);
+        fixture.componentInstance.resetZoom();
+        await toggle('Run 2');
+
+        expect(
+          RUNS.map(({ series }) => series.map(({ times, values }) => ({ times: [...times], values: [...values] })))
+        ).toEqual(copies);
+      });
+
+      it('draws a saved graph from another day later by its offset alone, its points untouched', async () => {
+        const [{ times, values }] = RUNS[0].series;
+        const lastWeek = { times: times.map((t) => t - 604_800_000), values };
+        const old = { ...graph('Run 1', { key: 'V 0', ...lastWeek }), offsetMs: 604_800_000 };
+        const { c } = await renderOverlay(undefined, [old]);
+
+        expect(lines()[0].data).toEqual(Array.from(times, (x, k) => ({ x, y: values[k] })));
+        expect(lastWeek.times[0]).toBe(-604_800_000);
+        // The y-axis fits it, and its badges find it, where it is drawn
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(Math.max(...values));
+        expect(badges().length).toBeGreaterThan(0);
+      });
+
+      it('puts each saved graph’s letter on its line, in columns of their own', async () => {
+        const { c } = await renderOverlay(undefined, RUNS);
+        const drawn = badges();
+
+        expect([...new Set(drawn.map(({ letter }) => letter))].sort()).toEqual(['A', 'B', 'C', 'D', 'E']);
+        for (const { letter, x, y } of drawn) {
+          const slot = letter.charCodeAt(0) - 65;
+          const t = c.scales['x'].getValueForPixel(x)!;
+          const amplitude = [10, 20, 90, 30, 40][slot];
+          // On the line between its two nearest samples, a second apart: within a pixel of the curve they are taken from
+          expect(Math.abs(c.scales['y'].getPixelForValue(amplitude * Math.sin(t / 15_000)) - y)).toBeLessThan(1);
+        }
+        const xs = drawn.map(({ x }) => x).sort((a, b) => a - b);
+        expect(Math.min(...xs.slice(1).map((x, i) => x - xs[i]))).toBeGreaterThan(16);
+      });
+
+      it('puts one badge on a line too short to reach a column', async () => {
+        const blip = graph('Run 1', saved('V 0', [[41_000, 1], [42_000, 2]])); // prettier-ignore
+        const { c } = await renderOverlay(undefined, [blip]);
+
+        expect(badges().map(({ letter }) => letter)).toEqual(['A']);
+        expect(badges()[0].x).toBeCloseTo(c.scales['x'].getPixelForValue(41_500), 6);
+      });
+
+      it('draws no badge outside the plot, where a y limit cuts its line off', async () => {
+        await renderOverlay(undefined, RUNS);
+        fixture.componentRef.setInput('graphConfig', { ...BASE_CONFIG, yMin: 60, yMax: 100 });
+        await settle();
+
+        expect(new Set(badges().map(({ letter }) => letter))).toEqual(new Set(['C']));
+      });
+
+      it('draws a line too busy to dash as solid, keeping its letter', async () => {
+        const noisy = Array.from({ length: 5_000 }, (_, i): [number, number] => [i * 20, i % 2 ? 50 : -50]);
+        await renderOverlay(undefined, [RUNS[0], graph('Run 2', saved('V 0', noisy))]);
+
+        expect(lines()[1]).toMatchObject({ borderDash: [], borderWidth: 1 });
+        expect(badges().some(({ letter }) => letter === 'B')).toBe(true);
+      });
+
+      it('hides a saved graph from its legend entry and fits the y-axis to the rest, the others keeping their looks', async () => {
+        const { c } = await renderOverlay(undefined, RUNS);
+        const dashes = lines().map(({ borderDash }) => borderDash);
+        expect(c.scales['y'].max).toBeGreaterThanOrEqual(90);
+
+        await toggle('Run 3');
+
+        expect(lines().map(({ borderDash }) => borderDash)).toEqual(dashes.filter((_, i) => i !== 2));
+        expect([...new Set(badges().map(({ letter }) => letter))].sort()).toEqual(['A', 'B', 'D', 'E']);
+        expect(entry('Run 3').getAttribute('aria-pressed')).toBe('false');
+        expect(c.scales['y'].max).toBeLessThan(60);
+        expectInLine(c);
+
+        await toggle('Run 3');
+
+        expect(lines().map(({ borderDash }) => borderDash)).toEqual(dashes);
+        expect(entry('Run 3').getAttribute('aria-pressed')).toBe('true');
+      });
+
+      it('keeps the live line and a zoom while saved graphs are hidden and shown', async () => {
+        const { c } = await renderOverlay(undefined, RUNS);
+        fixture.componentInstance.zoomBy(1.5);
+
+        for (const { name } of RUNS) await toggle(name);
+
+        expect(lines()).toEqual([]);
+        expect(c.data.datasets[0].data).toEqual([{ x: 1_000, y: 1 }]);
+        expectWindow(c, 25_000, 75_000);
+      });
+
+      it('hides a topic’s saved lines with its live line, from the live legend', async () => {
+        const both = graph('Run 1', wave('V 0', 10), wave('I 0', 500));
+        const { c } = await renderOverlay(undefined, [both]);
+
+        c.hide(1);
+
+        expect(lines().map(({ label }) => label)).toEqual(['V 0']);
+        expect(c.scales['y'].max).toBeLessThan(100);
+      });
+
+      it('lists a saved topic with no live data in the live legend, whose line takes that color when data comes', async () => {
+        const current = topic('I', []);
+        const c = await render({
+          valuesSubject: [topic('V', [{ x: 1_000, y: 1 }]), current],
+          realTime: true,
+          xWindow: X_WINDOW,
+          savedGraphs: [graph('Run 1', wave('I 0', 5))]
+        });
+        expect(c.data.datasets.map(({ label }) => label)).toEqual(['V 0', 'I 0']);
+        const color = c.data.datasets[1].borderColor;
+        expect(lines()[0].borderColor).toBe(savedLineColor(color as string));
+
+        current.updates.next([[{ x: 2_000, y: 3 }]]);
+        await settle();
+
+        expect(c.data.datasets[1]).toMatchObject({ label: 'I 0', data: [{ x: 2_000, y: 3 }], borderColor: color });
+      });
+
+      it('names the saved graphs shown at the top of a saved PNG, above the whole graph', async () => {
+        const { c } = await renderOverlay(undefined, RUNS);
+        await toggle('Run 2');
+        const toDataURL = vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/png;base64,');
+        vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+
+        fixture.componentInstance.savePng();
+
+        const image = toDataURL.mock.contexts[0] as unknown as HTMLCanvasElement;
+        const context = image.getContext('2d') as unknown as { __getEvents(): CanvasEvent[] };
+        const events = context.__getEvents();
+        const texts = events.filter(({ type }) => type === 'fillText').map(({ props }) => props['text']);
+        expect(texts).toEqual(['A', 'Run 1', 'C', 'Run 3', 'D', 'Run 4', 'E', 'Run 5']);
+        const added = image.height - c.canvas.height;
+        expect(added).toBeGreaterThan(0);
+        const images = events.filter(({ type }) => type === 'drawImage').map(({ props }) => props['dy']);
+        expect(images).toEqual([added, added]);
+      });
+
+      it('fades the others while the mouse is over an entry, without redrawing any line from its points', async () => {
+        const { drawn } = await renderOverlay(undefined, RUNS);
+        const enter = (name: string) =>
+          entry(name).dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+
+        enter('Run 2');
+
+        for (const { letter, alpha } of badges()) expect(alpha).toBe(letter === 'B' ? 1 : 0.2);
+
+        entry('Run 2').dispatchEvent(new PointerEvent('pointerleave', { pointerType: 'mouse' }));
+
+        for (const { alpha } of badges()) expect(alpha).toBe(1);
+        expect(drawn).not.toHaveBeenCalled();
+      });
+
+      it('fades nothing while a hidden one’s entry is under the mouse', async () => {
+        await renderOverlay(undefined, RUNS);
+        entry('Run 2').dispatchEvent(new PointerEvent('pointerenter', { pointerType: 'mouse' }));
+
+        await toggle('Run 2');
+        expect(badges().every(({ alpha }) => alpha === 1)).toBe(true);
+
+        await toggle('Run 2');
+        expect(badges().some(({ letter, alpha }) => letter === 'A' && alpha === 0.2)).toBe(true);
+      });
     });
 
     describe('alignment guard', () => {

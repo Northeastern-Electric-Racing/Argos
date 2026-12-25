@@ -43,7 +43,9 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
-import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { createSavedChart, SavedChartDraw, SavedGraph } from './saved-chart.utils';
+import { savedKey } from './saved-look.utils';
+import { SavedLegendComponent } from './saved-legend/saved-legend.component';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -64,7 +66,7 @@ function download(href: string, extension: string): void {
   templateUrl: './graph.component.html',
   // A flex item that may get smaller than the canvas's current size, so Chart.js gets a smaller box to fit
   host: { class: 'block min-h-0 min-w-0' },
-  imports: [BaseChartDirective, ButtonComponent],
+  imports: [BaseChartDirective, ButtonComponent, SavedLegendComponent],
   // Register only what the line chart uses, so the rest of Chart.js tree-shakes out
   providers: [
     provideCharts({
@@ -91,8 +93,10 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
-  /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
-  savedGraph = input<readonly SavedSeries[]>([]);
+  /** Saved graphs drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
+  savedGraphs = input<readonly SavedGraph[]>([]);
+  /** The ids of the saved graphs hidden from their legend. */
+  protected readonly hiddenGraphs = signal<ReadonlySet<string>>(new Set());
   /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
@@ -102,7 +106,8 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
-    series: () => this.savedGraph(),
+    graphs: () => this.savedGraphs(),
+    hidden: () => this.hiddenGraphs(),
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -146,12 +151,17 @@ export default class CustomGraphComponent implements OnDestroy {
     });
 
     effect(() => {
-      this.savedGraph();
+      this.savedGraphs();
       this.xWindow();
       untracked(() => {
         this.savedChart.invalidate();
         this.updateChart();
       });
+    });
+
+    effect(() => {
+      this.hiddenGraphs();
+      untracked(() => this.updateChart());
     });
 
     effect(() => {
@@ -204,16 +214,24 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!chart) return;
     const multipleYAxes = this.showMultipleYAxes();
     const config = this.graphConfig();
-    const keys = Array.from(this.data.keys());
+    const saved = this.savedGraphs();
+    // A saved topic with no live data still gets a color, an axis and a legend entry, through an empty live series
+    const lines = new Map(this.data);
+    for (const { key } of saved.flatMap(({ series }) => series)) {
+      if (!lines.has(key)) lines.set(key, this.datasets.get(key)?.samples ?? []);
+    }
+    const keys = Array.from(lines.keys());
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
-    chart.data.datasets = Array.from(this.data, ([key, points], index) => {
+    chart.data.datasets = Array.from(lines, ([key, points], index) => {
       let dataset = this.datasets.get(key);
       if (!dataset) {
         const color = SERIES_COLORS[this.datasets.size % SERIES_COLORS.length];
         dataset = { label: key, data: points, samples: points, borderColor: color, backgroundColor: color };
         this.datasets.set(key, dataset);
       }
+      // Its first live points came: until then the series was empty (see above)
+      if (dataset.samples !== points) dataset.data = dataset.samples = points;
       dataset.yAxisID = yAxisIdFor(index, multipleYAxes);
       return dataset;
     });
@@ -225,7 +243,6 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
-    const saved = this.savedGraph();
     if (saved.length) {
       for (const id of Object.keys(scales)) {
         if (id !== 'x') Object.assign(scales[id]!, this.savedChart.fitY(id));
@@ -356,6 +373,18 @@ export default class CustomGraphComponent implements OnDestroy {
     chart.pan({ x: (-ms * x.width) / (x.max - x.min) }, undefined, 'none');
   }
 
+  protected toggleSavedGraph(id: string): void {
+    this.hiddenGraphs.update((hidden) => {
+      const next = new Set(hidden);
+      if (!next.delete(id)) next.add(id);
+      return next;
+    });
+  }
+
+  protected spotlightSavedGraph(id: string | undefined): void {
+    this.savedChart.spotlight(id);
+  }
+
   /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
   saveCsv = () => {
     const { chart } = this;
@@ -369,19 +398,25 @@ export default class CustomGraphComponent implements OnDestroy {
     setTimeout(() => URL.revokeObjectURL(url));
   };
 
-  /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
+  /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent), under a key to the saved graphs. */
   savePng = () => {
     const { chart } = this;
     if (!chart) return;
     const image = document.createElement('canvas');
-    image.width = chart.canvas.width;
-    image.height = chart.canvas.height;
     const context = image.getContext('2d')!;
+    const shown = this.savedGraphs().flatMap(({ id, name }, slot) => (this.hiddenGraphs().has(id) ? [] : [{ slot, name }]));
+    const key = savedKey(context, shown, chart.width);
+    const ratio = chart.currentDevicePixelRatio;
+    const top = Math.round(key.height * ratio);
+    image.width = chart.canvas.width;
+    image.height = chart.canvas.height + top;
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
     const savedCanvas = this.savedCanvas()?.nativeElement;
-    if (savedCanvas) context.drawImage(savedCanvas, 0, 0);
-    context.drawImage(chart.canvas, 0, 0);
+    if (savedCanvas) context.drawImage(savedCanvas, 0, top);
+    context.drawImage(chart.canvas, 0, top);
+    context.scale(ratio, ratio);
+    key.draw();
     download(image.toDataURL('image/png'), 'png');
   };
 

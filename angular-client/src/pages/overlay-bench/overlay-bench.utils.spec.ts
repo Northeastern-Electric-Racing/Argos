@@ -2,6 +2,7 @@ import {
   benchValue,
   buildSavedGraph,
   dueTimes,
+  LAPS_DATA,
   misalignmentPx,
   BENCH_TOPICS,
   SAVED_DURATION_MS
@@ -18,7 +19,7 @@ describe('benchValue', () => {
 
 describe('buildSavedGraph', () => {
   const start = 1_700_000_000_000;
-  const saved = buildSavedGraph(start);
+  const { series: saved } = buildSavedGraph(start);
 
   it('has one series per bench topic, keyed as the graph keys live series', () => {
     expect(saved.length).toBe(BENCH_TOPICS);
@@ -36,6 +37,36 @@ describe('buildSavedGraph', () => {
   it('is shifted 1 s from the live lines, so the two differ', () => {
     const { times, values } = saved.at(4)!;
     expect(values[500]).toBeCloseTo(benchValue(4, times[500] + 1_000), 12);
+  });
+});
+
+describe('buildSavedGraph, for several Runs', () => {
+  const start = 1_700_000_000_000;
+
+  it('draws every Run over the same topics and times, each with its own values, id and name', () => {
+    const runs = Array.from({ length: 5 }, (_, run) => buildSavedGraph(start, run, 2));
+
+    expect(new Set(runs.map(({ id }) => id)).size).toBe(5);
+    expect(new Set(runs.map(({ name }) => name)).size).toBe(5);
+    for (const { series } of runs) {
+      expect(series.map(({ key }) => key)).toEqual(['Bench/T0 0', 'Bench/T1 0']);
+      expect(series[0].times).toEqual(runs[0].series[0].times);
+    }
+    expect(new Set(runs.map(({ series }) => series[0].values[500])).size).toBe(5);
+  });
+});
+
+describe('LAPS_DATA', () => {
+  it('has Runs close to each other and to the live one, but never the same', () => {
+    const start = 1_700_000_000_000;
+    const runs = Array.from({ length: 5 }, (_, run) => buildSavedGraph(start, run, 2, LAPS_DATA).series[0]);
+    const [{ times }] = runs;
+    expect(times.at(-1)! - start).toBeLessThan(LAPS_DATA.durationMs);
+
+    const at = 9_000; // 90 s in
+    const values = [...runs.map((series) => series.values[at]), LAPS_DATA.live(0, times[at], start)];
+    expect(new Set(values).size).toBe(6);
+    expect(Math.max(...values) - Math.min(...values)).toBeLessThan(40);
   });
 });
 

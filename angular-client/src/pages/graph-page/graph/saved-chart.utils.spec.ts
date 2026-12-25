@@ -5,6 +5,7 @@ import {
   sameView,
   seriesExtent,
   thinToColumns,
+  valueAt,
   visibleSlice
 } from './saved-chart.utils';
 
@@ -39,6 +40,22 @@ describe('seriesExtent', () => {
 
   it('is undefined when no point is in the window', () => {
     expect(seriesExtent(times(0, 10), Float64Array.from([1, 2]), 20, 30)).toBeUndefined();
+  });
+});
+
+describe('valueAt', () => {
+  const t = times(0, 10, 20);
+  const v = Float64Array.from([1, 5, -5]);
+
+  it('is the saved value at a sample, and on the line drawn between two samples elsewhere', () => {
+    expect([0, 10, 20].map((at) => valueAt(t, v, at))).toEqual([1, 5, -5]);
+    expect(valueAt(t, v, 15)).toBe(0);
+  });
+
+  it('is undefined where there is no line: before the first sample, after the last, and with no samples', () => {
+    expect(valueAt(t, v, -1)).toBeUndefined();
+    expect(valueAt(t, v, 21)).toBeUndefined();
+    expect(valueAt(times(), times(), 0)).toBeUndefined();
   });
 });
 

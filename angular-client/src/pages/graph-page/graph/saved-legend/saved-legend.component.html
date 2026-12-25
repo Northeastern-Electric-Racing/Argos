@@ -1,0 +1,52 @@
+<div
+  role="group"
+  aria-label="Saved graphs"
+  class="flex flex-wrap items-center gap-1.5"
+  title="A line's color is its topic; its letter and dashes are its saved graph. Click one to hide or show it."
+>
+  <span class="inline-flex items-center gap-2 pr-1 font-sans text-xs font-bold text-fg">
+    <svg class="h-5 w-8" viewBox="-16 -10 32 20" aria-hidden="true">
+      <path d="M-16 0H16" class="stroke-fg" stroke-width="3" />
+    </svg>
+    Live
+  </span>
+  @for (entry of entries(); track entry.id) {
+    <button
+      type="button"
+      uiButton
+      size="sm"
+      class="max-md:gap-1.5 max-md:px-2"
+      [variant]="entry.shown ? 'neutral' : 'text'"
+      [attr.aria-pressed]="entry.shown"
+      (click)="toggled.emit(entry.id)"
+      (pointerenter)="onPointerEnter($event, entry.id)"
+      (pointerleave)="spotlight.emit(undefined)"
+      (focus)="onFocus($event, entry.id)"
+      (blur)="spotlight.emit(undefined)"
+    >
+      <svg
+        class="h-5.5 w-12 shrink-0 max-md:w-5.5"
+        viewBox="-11 -11 48 22"
+        preserveAspectRatio="xMinYMid slice"
+        aria-hidden="true"
+      >
+        @if (entry.shown) {
+          <path d="M12 0H37" class="stroke-fg-label" stroke-width="1.5" [attr.stroke-dasharray]="entry.dash" />
+        }
+        <path [attr.d]="entry.badge" class="fill-page stroke-fg-label" stroke-width="1.5" />
+        <text
+          text-anchor="middle"
+          dominant-baseline="central"
+          [attr.y]="entry.letterY"
+          class="fill-fg font-sans text-[10px] font-bold"
+        >
+          {{ entry.letter }}
+        </text>
+      </svg>
+      <span class="max-w-40 truncate" [class.line-through]="!entry.shown">{{ entry.name }}</span>
+      @if (!entry.shown) {
+        <ui-icon name="visibility_off" size="xs" />
+      }
+    </button>
+  }
+</div>
