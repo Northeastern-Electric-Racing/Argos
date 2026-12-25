@@ -411,6 +411,21 @@ describe('GraphPageComponent — saved graphs on this browser', () => {
     expect(graph().xWindow()).toEqual({ min: RECORDED, max: RECORDED + 60_000 });
   });
 
+  it('shows Runs at their own times without the server too, when asked', async () => {
+    await mount();
+    const lines = [{ topic: 'A', unit: '', index: 0, points: toPoints([{ x: RECORDED + DAY, y: 1 }]) }];
+    await saved.save({ name: 'Today', source: '', lines });
+    unreachable(dataTypes[0]);
+    await saved.openGraphs(saved.graphs().map(({ id }) => id));
+    await settle();
+    expect(graph().xWindow()!.max - graph().xWindow()!.min).toBe(60_000);
+
+    button('Line Up Starts')!.click();
+    await settle();
+
+    expect(graph().xWindow()).toEqual({ min: RECORDED, max: RECORDED + DAY });
+  });
+
   it('is still the error page with no saved graph to show', async () => {
     await mount(false);
     unreachable(dataTypes[0]);
@@ -498,6 +513,9 @@ describe('GraphPageComponent — saved graphs on this browser', () => {
       live(now + 1_000);
       await settle();
       expect(graph().xWindow()).toEqual({ min: now, max: now + 60_000 });
+      // Live lines are never drawn beside a graph's own, long gone, times
+      saved.liningUp.set(false);
+      expect(saved.window()).toEqual({ min: now, max: now + 60_000 });
       expect(button('Restart from Now')).toBeDefined();
 
       button('Restart from Now')!.click();

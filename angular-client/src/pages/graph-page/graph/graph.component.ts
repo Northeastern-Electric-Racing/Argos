@@ -222,7 +222,7 @@ export default class CustomGraphComponent implements OnDestroy {
     // A topic only saved graphs have gets a series with no points, for its legend item, color and axis
     const savedOnly = new Set(saved.map(({ key }) => key).filter((key) => !this.data.has(key)));
     const keys = [...this.data.keys(), ...savedOnly];
-    const recolored = new Set(saved.filter(({ key, look }) => look?.color && savedOnly.has(key)).map(({ key }) => key));
+    const recolored = new Set(saved.filter(({ look }) => look?.color).map(({ key }) => key));
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
     chart.data.datasets = keys.map((key, index) => {
@@ -236,7 +236,7 @@ export default class CustomGraphComponent implements OnDestroy {
         dataset.samples = points;
         dataset.data = points;
       }
-      dataset.borderColor = dataset.backgroundColor = recolored.has(key) ? NO_COLOR : dataset.ownColor;
+      dataset.borderColor = dataset.backgroundColor = savedOnly.has(key) && recolored.has(key) ? NO_COLOR : dataset.ownColor;
       dataset.yAxisID = yAxisIdFor(index, multipleYAxes);
       return dataset;
     });

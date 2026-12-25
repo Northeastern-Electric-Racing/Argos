@@ -260,7 +260,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   /** Keeps open graphs lined up with the live lines: they start at the first live value after one was opened. */
   private lineUpWithLive(time: number): void {
     const open = this.saved.open().length > 0;
-    if (open && !this.saved.onScreen()) this.saved.onScreen.set({ min: time, max: time });
+    if (open && !this.saved.onScreen()) this.saved.onScreen.set({ min: time, max: time, live: true });
     else if (!open && this.saved.onScreen()) this.saved.onScreen.set(undefined);
   }
 
@@ -315,7 +315,6 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private setRealTime(realTime: boolean): void {
     if (!realTime || !this.realTime) this.saved.onScreen.set(undefined);
     this.realTime = realTime;
-    this.saved.live.set(realTime);
   }
 
   // INITIALIZE PAGES (NgOninit options)

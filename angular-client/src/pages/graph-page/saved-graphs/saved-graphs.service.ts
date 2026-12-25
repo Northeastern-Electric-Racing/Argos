@@ -47,12 +47,13 @@ export class SavedGraphsService {
   /** Whether finer points are taking a while to read, with the outline on screen meanwhile. */
   readonly readingSlowly = signal(false);
 
-  /** The time range of the other data on screen, whose start the open graphs line up with. */
-  readonly onScreen = signal<Extent | undefined>(undefined);
+  /**
+   * The time range of the other data on screen, whose start the open graphs line up with; for `live` data just where it
+   * started. Under live data they always are: at their own times they would be long gone.
+   */
+  readonly onScreen = signal<(Extent & { live?: true }) | undefined>(undefined);
   /** Whether the open graphs are drawn starting together, rather than at the times they were recorded. */
   readonly liningUp = signal(true);
-  /** Whether they are under live data, which they always start with: at their own times they would be long gone. */
-  readonly live = signal(false);
   /** Whether several open graphs get a color each, rather than their topics' colors. */
   readonly coloringByGraph = signal(true);
   readonly highlighted = signal<number | undefined>(undefined);
@@ -63,7 +64,8 @@ export class SavedGraphsService {
 
   private offsets = computed(() => {
     const graphs = this.open().map(({ graph }) => graph);
-    return this.live() || this.liningUp() ? lineUpOffsets(graphs, this.onScreen()?.min) : graphs.map(() => 0);
+    const onScreen = this.onScreen();
+    return onScreen?.live || this.liningUp() ? lineUpOffsets(graphs, onScreen?.min) : graphs.map(() => 0);
   });
 
   /** The x window that shows every open graph and the other data on screen; undefined with none open. */
