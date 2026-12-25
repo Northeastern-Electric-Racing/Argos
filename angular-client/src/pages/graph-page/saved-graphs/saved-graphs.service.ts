@@ -7,7 +7,7 @@ import { colorSlot, graphColor, lineUpOffsets, OpenGraph, sharedWindow } from '.
 import { createSavedGraphDb, StoredGraph } from './saved-graph-db';
 import { GraphToSave, parseSavedGraphFile, savedGraphFileParts } from './saved-graph.utils';
 
-/** Memory for chunks drawn lately but no longer on screen, so going back to where you were needs no read. */
+/** Memory for chunks read from disk, the last ones drawn kept, so going back needs no read; more only if the view does. */
 const SPARE_BYTES = 8e6;
 /** The open graphs' ids, for this tab: a reload opens them again. */
 const OPEN_KEY = 'argos-open-saved-graphs';
