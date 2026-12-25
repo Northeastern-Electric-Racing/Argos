@@ -141,7 +141,23 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
-          />
+            [savedGraph]="savedGraph"
+            [savedGraphFromLive]="true"
+          >
+            <!-- In the graph's own toolbar, which has room for them -->
+            @if (!realTime) {
+              <argos-button
+                [onClick]="compareLive"
+                label="Compare Live"
+                size="sm"
+                variant="tonal"
+                [disabled]="!graph()?.hasData()"
+              />
+            } @else if (savedGraph.length) {
+              <span class="self-center text-xs text-fg">Thin lines: {{ savedTitle }}</span>
+              <argos-button [onClick]="removeSaved" label="Remove Saved" size="sm" variant="tonal" />
+            }
+          </graph>
         </div>
         @if (isMobile()) {
           <graph-sidebar [dataTypes]="dataTypes" />

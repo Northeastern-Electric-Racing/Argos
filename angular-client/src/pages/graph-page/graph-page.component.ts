@@ -7,6 +7,7 @@ import {
   OnInit,
   signal,
   inject,
+  viewChild,
   DestroyRef,
   ChangeDetectionStrategy
 } from '@angular/core';
@@ -28,6 +29,7 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { SavedSeries } from './graph/saved-chart.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -118,6 +120,22 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   isPaused = false;
   togglePause = () => {
     this.isPaused = !this.isPaused;
+  };
+
+  protected graph = viewChild(CustomGraphComponent);
+  /** The past graph kept under live data, to compare the two; empty when there is none. */
+  savedGraph: readonly SavedSeries[] = [];
+  /** What the saved graph is of, as the header named it: a Run, or a historical range. */
+  protected savedTitle = '';
+  /** Keeps the historical graph on screen as the saved graph, and plots live data over it from now on. */
+  compareLive = () => {
+    const saved = this.graph()?.toSavedGraph() ?? [];
+    this.savedTitle = this.rightHeader;
+    this.onSetRealtime();
+    this.savedGraph = saved;
+  };
+  removeSaved = () => {
+    this.savedGraph = [];
   };
 
   rangePresets: RangePreset[] = [
@@ -298,6 +316,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = [];
 
     // Clear existing state first
     this.clearDataType();
@@ -318,6 +337,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = [];
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
