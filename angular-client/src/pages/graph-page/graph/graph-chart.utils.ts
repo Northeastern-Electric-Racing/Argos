@@ -12,6 +12,7 @@ import type {
 } from 'chart.js';
 import { getRelativePosition } from 'chart.js/helpers';
 import Theme from 'src/services/theme.service';
+import { csvText } from 'src/utils/csv.utils';
 import { GraphData } from 'src/utils/types.utils';
 
 /**
@@ -92,15 +93,6 @@ export function buildYScales(
   });
   return scales;
 }
-
-/** A CSV field, quoted when it holds a comma, a quote or a line break. */
-const csvField = (value: string): string => (/[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value);
-
-/**
- * A text CSV field, with a leading ' when it starts like a spreadsheet formula (OWASP's CSV injection advice).
- * Values are numbers, written as they are, so negative ones stay numbers.
- */
-const csvText = (value: string): string => csvField(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
 
 /**
  * The graph's data as CSV: an ISO 8601 UTC `time` column, then one column per series, headed by its seriesTitle.

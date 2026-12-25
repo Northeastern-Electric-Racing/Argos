@@ -1,0 +1,5 @@
+<save-option name="File" hint="Download the graph as a file, and open it (or a Save CSV export) again later">
+  <button uiButton type="button" [disabled]="!graph().hasData()" (click)="save()">Save File</button>
+  <button uiButton variant="neutral" type="button" (click)="fileInput.click()">Open File</button>
+  <input #fileInput type="file" accept=".json,.csv" class="hidden" aria-hidden="true" (change)="open($event)" />
+</save-option>

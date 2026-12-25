@@ -91,13 +91,13 @@
 
           <div class="flex items-center gap-1.25 max-md:flex-wrap max-md:gap-1.5">
             @if (onFaultPage) {
-              <fault-buttons [onClearData]="clearDataType" />
+              <fault-buttons [onClearData]="onClearGraph" />
             } @else {
               <general-buttons
                 [onRunSelected]="onRunSelected"
-                [onClearDataType]="clearDataType"
+                [onClearDataType]="onClearGraph"
                 [onSetRealTime]="onSetRealtime"
-                [historicalOn]="this.run !== undefined || this.historicalRangeActive()"
+                [historicalOn]="this.run !== undefined || this.historicalRangeActive() || this.savedGraph !== undefined"
                 [presets]="rangePresets"
                 [selectedPresetMinutes]="selectedPresetMinutes()"
                 [customActive]="customRangeActive()"
@@ -141,6 +141,8 @@
             [isPaused]="this.isPaused"
             [clearGraph]="this.clearGraph"
             [graphConfig]="this.graphConfig"
+            [source]="this.savedGraph?.source ?? this.rightHeader"
+            (savedGraphOpened)="showSavedGraph($event)"
           />
         </div>
         @if (isMobile()) {
