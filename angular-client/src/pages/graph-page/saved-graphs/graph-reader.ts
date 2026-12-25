@@ -43,8 +43,8 @@ export type GraphReader = {
   bytesHeld(): number;
 };
 
-/** The first read: enough for the preamble, and for the header of most graphs. */
-const FIRST_READ_BYTES = 64 * 1024;
+/** The first read: enough for the header of a 20-minute Run of ten topics (86 kB); a longer one takes a second read. */
+const FIRST_READ_BYTES = 128 * 1024;
 /** Reads closer together than this become one: skipping this much costs less than another round trip. */
 const MAX_READ_GAP_BYTES = 32 * 1024;
 /** Tiles kept past those a view needs, so that going back to where one was needs no read. */
