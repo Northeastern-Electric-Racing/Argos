@@ -353,3 +353,28 @@ async fn busy_metadata_connections_leave_tracks_alone() -> Result<(), ScyllaErro
     assert!(api.read_ns("busy").await.is_empty());
     Ok(())
 }
+
+/// Takes the 10 seconds Postgres gives a metadata query
+#[tokio::test]
+async fn a_write_that_times_out_can_be_sent_again_but_a_read_should_ask_for_less()
+-> Result<(), ScyllaError> {
+    let api = Api::with_kinds(&["stalled"]).await;
+    let mut blocker = api.argos_pool.get().await?;
+
+    let (read, written) = blocker
+        .transaction(async |blocker| {
+            blocker
+                .batch_execute("LOCK TABLE metadata IN ACCESS EXCLUSIVE MODE")
+                .await?;
+            Ok::<_, diesel::result::Error>(tokio::join!(
+                api.send("GET", "/metadata/stalled", None),
+                api.send("POST", "/metadata/stalled", Some(records(0..1))),
+            ))
+        })
+        .await?;
+
+    assert_eq!(read.0, StatusCode::GATEWAY_TIMEOUT, "{}", read.1);
+    assert_eq!(written.0, StatusCode::SERVICE_UNAVAILABLE, "{}", written.1);
+    assert_eq!(api.store("stalled", records(0..1)).await["stored"], 1);
+    Ok(())
+}

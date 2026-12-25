@@ -50,19 +50,23 @@ fn bad_request(reason: impl Into<String>) -> ScyllaError {
 }
 
 /// What a client should make of a failed metadata query. What it sent is checked before the database sees it, so the
-/// failure isn't in the request: it can send it again, unless the query itself takes too long
+/// failure isn't in the request, and it can send it again
 fn query_error(error: &diesel::result::Error) -> ScyllaError {
-    let reason = error.to_string();
-    if reason.contains("statement timeout") {
+    ScyllaError::HttpError(
+        StatusCode::SERVICE_UNAVAILABLE,
+        format!("The argos database failed: {error}"),
+    )
+}
+
+/// As [`query_error`], but a read that took too long would only do so again
+fn read_error(error: &diesel::result::Error) -> ScyllaError {
+    if error.to_string().contains("statement timeout") {
         return ScyllaError::HttpError(
             StatusCode::GATEWAY_TIMEOUT,
             "That reads too many records: ask for a shorter time".to_owned(),
         );
     }
-    ScyllaError::HttpError(
-        StatusCode::SERVICE_UNAVAILABLE,
-        format!("The argos database failed: {reason}"),
-    )
+    query_error(error)
 }
 
 fn time_from_ms(ms: f64) -> Result<DateTime<Utc>, ScyllaError> {
@@ -281,7 +285,7 @@ pub async fn get_records(
     // one more than the page, to know whether there is another
     let mut records = metadata_service::get_records(&mut db, kind_id, filter, limit + 1)
         .await
-        .map_err(|err| query_error(&err))?;
+        .map_err(|err| read_error(&err))?;
     let more = records.len() > limit;
     records.truncate(limit);
     let next = records.last().filter(|_| more).map(cursor);
@@ -326,7 +330,7 @@ pub async fn get_buckets(
     let kind_id = kind_id(&mut db, &kind).await?;
     let found = metadata_service::get_buckets(&mut db, kind_id, &field, from, to, width_us)
         .await
-        .map_err(|err| query_error(&err))?;
+        .map_err(|err| read_error(&err))?;
 
     Ok(Json::from(
         found

@@ -19,8 +19,11 @@ const RETRY_AFTER: Duration = Duration::from_secs(5);
 /// The most metadata requests at the database at once; the rest wait up to [`METADATA_WAIT`] for a turn
 const METADATA_CONNECTIONS: u32 = 4;
 const METADATA_WAIT: Duration = Duration::from_secs(2);
-/// Postgres stops a metadata query here, so one over too many records can't hold a connection for long
-const METADATA_QUERY_LIMIT: &str = "SET statement_timeout = '10s'";
+/// Postgres stops a metadata query after 10 seconds, so one over too many records can't hold a connection for long.
+/// None needs a big sort, but Postgres can't tell how few buckets a graph has, and would sort a kind's every record on
+/// disk to fill them. Compiling a query (JIT) takes longer than it saves on the short ones
+const METADATA_SESSION: &str =
+    "SET statement_timeout = '10s'; SET enable_sort = off; SET jit = off";
 
 /// A pool for the argos database at `database_url`, which holds Argos-only data such as tracks, migrated first
 pub async fn connect(
@@ -47,7 +50,7 @@ pub fn build_metadata_pool(database_url: &str) -> PoolHandle {
         Box::pin(async move {
             let mut connection = AsyncPgConnection::establish(&url).await?;
             connection
-                .batch_execute(METADATA_QUERY_LIMIT)
+                .batch_execute(METADATA_SESSION)
                 .await
                 .map_err(diesel::ConnectionError::CouldntSetupConfiguration)?;
             Ok(connection)

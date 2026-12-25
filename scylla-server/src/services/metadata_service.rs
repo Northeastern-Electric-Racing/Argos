@@ -192,14 +192,15 @@ pub async fn get_buckets(
     to: DateTime<Utc>,
     width_us: i64,
 ) -> Result<Vec<MetadataBucket>, diesel::result::Error> {
-    diesel::sql_query(
+    // ordered here, since asking Postgres to is a reason for it to sort every record rather than the buckets
+    let mut buckets: Vec<MetadataBucket> = diesel::sql_query(
         r#"SELECT date_bin($5 * interval '1 microsecond', "time", $3) AS "start", count(*) AS "count",
             min("value") AS "min", avg("value") AS "mean", max("value") AS "max"
         FROM (
             SELECT "time", ("data" -> $2)::float8 AS "value" FROM "metadata"
             WHERE "kindId" = $1 AND "time" >= $3 AND "time" < $4 AND jsonb_typeof("data" -> $2) = 'number'
         ) AS numeric_values
-        GROUP BY 1 ORDER BY 1"#,
+        GROUP BY 1"#,
     )
     .bind::<Integer, _>(kind_id)
     .bind::<Text, _>(field)
@@ -207,5 +208,7 @@ pub async fn get_buckets(
     .bind::<Timestamptz, _>(to)
     .bind::<BigInt, _>(width_us)
     .load(db)
-    .await
+    .await?;
+    buckets.sort_unstable_by_key(|bucket| bucket.start);
+    Ok(buckets)
 }
