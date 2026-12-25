@@ -137,6 +137,28 @@ describe('SaveGraphDialogComponent', () => {
     expect(row('link').querySelector('input')!.value).toMatch(/\/graph#graph=[\w-]+$/);
   });
 
+  it.each([
+    [
+      'with',
+      { clipboard: { write: async (items: { parts: Record<string, Promise<Blob>> }[]) => items[0].parts['text/plain'] } }
+    ],
+    ['without', {}]
+  ])('says a graph has too many lines for a link, %s a clipboard', async (_what, navigator) => {
+    vi.stubGlobal(
+      'ClipboardItem',
+      class {
+        constructor(readonly parts: Record<string, Promise<Blob>>) {}
+      }
+    );
+    vi.stubGlobal('navigator', navigator);
+    await open();
+    const points = Array.from({ length: 5 }, (_point, i) => ({ x: i * 25, y: Math.sin(i) }));
+    const series = Array.from({ length: 8000 }, (_line, i) => ({ topic: `topic/${Math.sin(i)}`, index: 0, points }));
+    vi.spyOn(TestBed.inject(DIALOG_DATA), 'graph').mockReturnValue({ ...GRAPH, series });
+    await save('link');
+    expect(result('link')).toBe('Not saved. This graph has too many lines to fit in a link.');
+  });
+
   it('saves through scylla-server, and gives the link that opens it', async () => {
     await open();
     await save('scylla-server');

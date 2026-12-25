@@ -65,6 +65,7 @@ export class FeatureOptionsService {
   showsDefault = <Id extends string>(feature: Feature<Id>): boolean =>
     this.all(feature).every(({ id }) => !this.isOn(feature, id));
 
+  /** Switches an option on or off, for this browser. */
   set = <Id extends string>(feature: Feature<Id>, option: Id, on: boolean): void => {
     // Changes what is stored rather than what this tab last read, so it keeps choices made in another tab
     const off = new Set(this.kept() ? readOff() : this.off());

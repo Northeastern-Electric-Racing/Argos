@@ -98,7 +98,7 @@ export type SaveOptionId = keyof typeof SAVE_GRAPH.options;
 
 /**
  * Puts text on the clipboard, false where the page has none (plain HTTP, as the car's router serves Argos) or the
- * browser refuses. The text goes in as a promise, so the write starts within the click: Safari refuses a write
+ * browser refuses; rejects if the text does. The text goes in as a promise, so the write starts within the click: Safari refuses a write
  * started after an await.
  */
 async function writeClipboard(text: Promise<string>): Promise<boolean> {
@@ -108,6 +108,7 @@ async function writeClipboard(text: Promise<string>): Promise<boolean> {
     ]);
     return true;
   } catch {
+    await text;
     return false;
   }
 }

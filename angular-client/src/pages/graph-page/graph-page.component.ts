@@ -639,7 +639,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     if (this.realTime) {
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.savedGraph !== undefined) {
-      // Ahead of the fault check, since the fault page always has a fault. A topic the saved graph lacks stays empty.
+      // A topic the saved graph lacks stays empty
       const saved = toTopicValues(this.savedGraph.series);
       for (const { label, updates } of this.selectedDataTypeValuesSubject) updates.next(saved.get(label) ?? []);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
