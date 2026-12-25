@@ -7,7 +7,8 @@
 // screenshot: where the saved brake's line leaves where it stood and stays away, then where the live line the page
 // lights up does (every topic but two moves at the launch, and any will do). They aim with a standard error of --aim
 // px, move up or down off a line that doesn't move there, and read the result off the page. Only then is the page
-// asked for the true shift, to score with.
+// asked for the true shift, to score with. That also tells when the user looked in the wrong place, which is not the
+// page's doing: a match whose launches were seen over 5 px too far apart or too close counts as misread, listed apart.
 //   view: full, all 20 minutes; zoomed, a drag-zoom to the first 2.5 minutes; close, a drag-zoom to about 12 s around
 //     each launch, by drag and double-click between the two clicks.
 //   pick: snap, a plain click; exact, an Alt-click, which takes the time under the pointer.
@@ -23,6 +24,8 @@ const seeds = option('seeds', 8);
 const AIM_ERROR_PX = option('aim', 2);
 const headed = args.includes('--headed');
 const PACING_MS = 10_000;
+/** A launch pair seen this much wider or closer than it is was misread. */
+const MISREAD_PX = 5;
 /** SERIES_COLORS, in topic order (RUN_TOPICS). */
 const COLORS = [
   [0, 143, 251],
@@ -218,12 +221,17 @@ const VIEWS = {
   zoomed: { spanMs: 150_000, steadyPx: 25 }
 };
 
-/** One match from the page's present zoom; null when a launch couldn't be seen, or the page took no match. */
+/**
+ * One match from the page's present zoom: the shift it ends at, and how far apart (px) the launches were seen at first.
+ * No shift when a launch couldn't be seen, or the page took no match.
+ */
 async function match(someone, view, exact) {
   const { steadyPx } = VIEWS[view === 'full' ? 'full' : 'zoomed'];
+  const seen = [];
   await someone.press('Match Points');
   for (const which of ['saved', 'live']) {
     let at = await someone.look(which, steadyPx);
+    seen.push(at?.x);
     if (at && view === 'close') {
       // 55 px either side of it at 2.5 minutes: about 12 s
       await someone.zoom(at.x - 55, at.x + 55);
@@ -231,7 +239,7 @@ async function match(someone, view, exact) {
     }
     if (!at) {
       await someone.press('Cancel Match');
-      return null;
+      return {};
     }
     await someone.click(at, which, exact);
     // Close up, back out to find the live launch; the zoom to 2.5 minutes went with it
@@ -243,7 +251,7 @@ async function match(someone, view, exact) {
   // A click with no live data under it leaves the page asking again
   const shift = await someone.readShift();
   if (shift === null) await someone.press('Cancel Match');
-  return shift;
+  return { shift, seenPx: seen[1] - seen[0] };
 }
 
 /** Drag-zooms from all 20 minutes to the first 2.5. */
@@ -257,6 +265,7 @@ async function accuracy(runs, views) {
   const errors = {};
   const costs = { savedRedraws: [], savedDrawMs: [] };
   const taken = {};
+  const misread = [];
   let changed = 0;
   let missed = 0;
   for (let seed = 1; seed <= seeds; seed++) {
@@ -264,19 +273,28 @@ async function accuracy(runs, views) {
     const page = await openBench(browser, benchUrl, { saved: 1, runs, seed }, headed, `${runs} ${seed}`, 2);
     const before = await page.evaluate(() => window.overlayBench.savedDigest());
     const someone = user(page, aimer(seed));
+    const { width } = await someone.box();
+    // The plot is the canvas less its y-axis and padding; zoomed, it shows what zoomIn drags across
+    const fullMsPerPx = VIEWS.full.spanMs / (width - 74);
+    const zoomedMsPerPx = (fullMsPerPx * (width - 80)) / 8 / (width - 74);
     for (const view of views) {
       for (const pick of ['snap', 'exact']) {
-        if (view !== 'full') await zoomIn(someone);
         Object.assign(someone.did, { clicks: 0, drags: 0, doubleClicks: 0 });
+        if (view !== 'full') await zoomIn(someone);
         await page.evaluate(() => window.overlayBench.savedLayerStats(true));
-        const shift = await match(someone, view, pick === 'exact');
+        const { shift = null, seenPx } = await match(someone, view, pick === 'exact');
         const stats = await page.evaluate(() => window.overlayBench.savedLayerStats());
         taken[view] ??= { ...someone.did };
         const trueShift = await page.evaluate(() => window.overlayBench.trueShiftMs);
-        console.error(`  ${view} ${pick}: ${shift === null ? 'missed' : `${round(shift - trueShift)} ms off`}`);
+        const readPx = seenPx - trueShift / (view === 'full' ? fullMsPerPx : zoomedMsPerPx);
+        const offBy = round(shift - trueShift);
+        console.error(
+          `  ${view} ${pick}: ${shift === null ? 'missed' : `${offBy} ms off, read ${round(readPx, 1)} px off`}`
+        );
         if (shift === null) missed++;
         else {
-          ((errors[view] ??= {})[pick] ??= []).push(Math.abs(shift - trueShift));
+          if (Math.abs(readPx) > MISREAD_PX) misread.push({ seed, view, pick, readPx: round(readPx, 1), offByMs: offBy });
+          else ((errors[view] ??= {})[pick] ??= []).push(Math.abs(offBy));
           // Close-up matching zooms between the clicks, and each zoom redraws the saved chart anyway
           if (view !== 'close') costs.savedRedraws.push(stats.drawMs.length);
           costs.savedDrawMs.push(stats.drawMs.at(-1));
@@ -287,11 +305,6 @@ async function accuracy(runs, views) {
       }
     }
     if ((await page.evaluate(() => window.overlayBench.savedDigest())) !== before) changed++;
-    if (seed === 1) {
-      const { width } = await someone.box();
-      for (const { spanMs } of [VIEWS.full, VIEWS.zoomed])
-        costs[`msPerPx${spanMs / 60_000}min`] = round(spanMs / (width - 82));
-    }
     await page.context().close();
   }
   const offBy = Object.fromEntries(
@@ -302,6 +315,7 @@ async function accuracy(runs, views) {
   );
   return {
     offByMs: offBy,
+    misread,
     missed,
     savedRedrawsPerMatch: summary(costs.savedRedraws),
     savedRedrawMs: summary(costs.savedDrawMs),
@@ -312,7 +326,7 @@ async function accuracy(runs, views) {
 
 /** What one drag of the saved graph along the time axis could do: it ends on a whole pixel. */
 function dragModel() {
-  const plotWidth = 1_326;
+  const plotWidth = 1_334;
   return Object.fromEntries(
     Object.entries(VIEWS).map(([view, { spanMs }]) => {
       const msPerPx = spanMs / plotWidth;
