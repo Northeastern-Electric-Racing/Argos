@@ -147,7 +147,7 @@ describe('HoverReadoutComponent', () => {
     expect(text()).toContain('Speed | — | 25 km/h | —');
   });
 
-  it('shows nothing with no lap ticked, as the cursor is then on the trace, nor while placing a line or in the right-click menu', async () => {
+  it("shows nothing with no lap ticked, as the cursor is then on the trace, nor while placing a line, in the right-click menu or a fault pin's popover", async () => {
     const { page, fixture, hover, panel } = await shown({ ticked: [] });
     page.cursor.set({ point: { lat: 0, lon: 0 }, fix: { lat: 42, lon: -84, timeMs: 2000 } });
     await fixture.whenStable();
@@ -167,6 +167,12 @@ describe('HoverReadoutComponent', () => {
     expect(panel()).toBeNull();
 
     page.contextMenu.set(null);
+    page.openPin.set('BMS/Critical/Cell_open_wire@1500');
+    await hover(0, 2);
+
+    expect(panel()).toBeNull();
+
+    page.openPin.set(null);
     await hover(0, 2);
 
     expect(panel()).not.toBeNull();

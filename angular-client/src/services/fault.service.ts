@@ -1,12 +1,13 @@
 import { Injectable } from '@angular/core';
-import { BehaviorSubject, Subject } from 'rxjs';
+import { BehaviorSubject } from 'rxjs';
 import { FaultData } from 'src/utils/types.utils';
 
 @Injectable({
   providedIn: 'root'
 })
 export class FaultService {
-  private faultData: Subject<FaultData[]> = new Subject();
+  // Keeps the last faults, so a page or panel that opens has them at once, not from scylla's next send
+  private faultData = new BehaviorSubject<FaultData[]>([]);
   private selectedFault: BehaviorSubject<FaultData | undefined> = new BehaviorSubject<FaultData | undefined>(undefined);
 
   addFault = (faultData: FaultData[]) => {

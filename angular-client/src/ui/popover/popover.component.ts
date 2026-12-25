@@ -38,6 +38,7 @@ export class UiPopoverComponent {
   protected origin = signal<FlexibleConnectedPositionStrategyOrigin | null>(null);
   protected positions = POSITIONS;
   protected readonly panelClass = panelBase;
+  private overlay = viewChild(CdkConnectedOverlay);
   private trap = viewChild(CdkTrapFocus);
   private panel = viewChild<ElementRef<HTMLElement>>('panel');
 
@@ -60,6 +61,11 @@ export class UiPopoverComponent {
     const restore = !active || active === document.body || !!this.panel()?.nativeElement.contains(active);
     this.open.set(false);
     if (restore) this.originElement()?.focus();
+  }
+
+  /** Moves the open panel back beside its trigger, for a trigger that moved without a scroll (a pin on a panned map). */
+  reposition(): void {
+    this.overlay()?.overlayRef?.updatePosition();
   }
 
   protected onAttach(): void {

@@ -34,30 +34,60 @@ describe('ViewOptionsComponent', () => {
     expect(['true', 'menu']).toContain(trigger.getAttribute('aria-haspopup'));
   });
 
-  it('holds Color by: Off, Speed and HV power, Speed chosen to start', async () => {
+  it('holds Fault pins as a checked menu checkbox, as the map starts with its fault pins shown', async () => {
+    const { items } = await setup();
+    const [faultPins] = await items();
+    const host = await faultPins.host();
+
+    expect(await faultPins.getText()).toBe('Fault pins');
+    expect(await host.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(await host.getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('hides the fault pins when Fault pins is chosen, and shows them again when it is chosen again', async () => {
+    const { items, page } = await setup();
+    await (await items())[0].click();
+
+    expect(page.faultPins()).toBe(false);
+    const [faultPins] = await items();
+    expect(await (await faultPins.host()).getAttribute('aria-checked')).toBe('false');
+
+    await faultPins.click();
+    expect(page.faultPins()).toBe(true);
+  });
+
+  it('holds Color by over Fault pins while a lap is ticked: Off, Speed and HV power, Speed chosen to start', async () => {
     const { items } = await setup([lap2.startMs]);
     const all = await items();
     const label = document.getElementById('map-color-by');
 
     // The chosen item's text ends in its check icon's ligature, which is hidden from assistive tech
-    expect(await Promise.all(all.map((item) => item.getText()))).toEqual(['Off', 'Speed check', 'HV power']);
+    expect(await Promise.all(all.map((item) => item.getText()))).toEqual(['Off', 'Speed check', 'HV power', 'Fault pins']);
     expect(label?.textContent).toBe('Color by');
     expect(label?.parentElement?.getAttribute('role')).toBe('group');
-    const hosts = await Promise.all(all.map((item) => item.host()));
+    const hosts = await Promise.all(all.slice(0, 3).map((item) => item.host()));
     expect(await Promise.all(hosts.map((host) => host.getAttribute('role')))).toEqual(Array(3).fill('menuitemradio'));
     expect(await Promise.all(hosts.map((host) => host.getAttribute('aria-checked')))).toEqual(['false', 'true', 'false']);
   });
 
-  it('colors the line by the choice chosen', async () => {
+  it('colors the line by the choice chosen, and leaves the fault pins be', async () => {
     const { items, page } = await setup([lap2.startMs]);
     await (await items())[2].click();
 
     expect(page.colorBy()).toBe('hv');
+    expect(page.faultPins()).toBe(true);
     const [off, speed, hv] = await items();
     expect(await (await hv.host()).getAttribute('aria-checked')).toBe('true');
     expect(await (await speed.host()).getAttribute('aria-checked')).toBe('false');
 
     await off.click();
     expect(page.colorBy()).toBe('off');
+  });
+
+  it('hides Color by while no lap is ticked, as there is no line to color', async () => {
+    const { items } = await setup();
+
+    expect(await Promise.all((await items()).map((item) => item.getText()))).toEqual(['Fault pins']);
+    expect(document.getElementById('map-color-by')).toBeNull();
   });
 });

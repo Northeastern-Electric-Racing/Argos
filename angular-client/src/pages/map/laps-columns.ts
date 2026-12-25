@@ -5,7 +5,7 @@
  */
 
 /** The columns after # and Time, which can be hidden and reordered, in the order they start in and Topics lists them */
-export const OPTIONAL_COLUMNS = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'] as const;
+export const OPTIONAL_COLUMNS = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp', 'faults'] as const;
 export type OptionalColumn = (typeof OPTIONAL_COLUMNS)[number];
 export const isOptional = (column: string): column is OptionalColumn =>
   (OPTIONAL_COLUMNS as readonly string[]).includes(column);
@@ -40,7 +40,8 @@ export const COLUMNS: Record<LapColumn, { title: string; px: number; name?: stri
   whPerKm: { title: 'Wh/km', px: 78 },
   avgKw: { title: 'Avg kW', px: 82 },
   socEnd: { title: 'SoC', px: 60, name: 'SoC at end' },
-  maxPackTemp: { title: 'Pack °C', px: 86, name: 'Max pack °C' }
+  maxPackTemp: { title: 'Pack °C', px: 86, name: 'Max pack °C' },
+  faults: { title: 'Faults', px: 80 }
 };
 /** How far into the sidebar # and Time end: its 22px margin, the box's 34px, then their own widths */
 export const PINS_PX = 22 + 34 + COLUMNS.number.px + COLUMNS.time.px;

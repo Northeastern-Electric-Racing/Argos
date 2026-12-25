@@ -314,7 +314,7 @@ describe('traceAt', () => {
     expect(traceAt(trace, 1000)).toEqual({ lat: 42, lon: -84, gps: true });
   });
 
-  // A straight line across a dropout could put the car off the track, as across the infield
+  // A straight line across a dropout could put a fault off the track, as across the infield
   it('places a time inside missing GPS where the car was last seen, and says so', () => {
     const dropout = [...trace, { lat: 42.01, lon: -84.01, timeMs: 14000 }, { lat: 42.011, lon: -84.01, timeMs: 15000 }];
 

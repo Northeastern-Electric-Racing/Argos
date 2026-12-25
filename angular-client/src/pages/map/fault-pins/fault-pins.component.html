@@ -1,0 +1,39 @@
+<ui-popover #popover ariaLabel="Fault on track">
+  @if (details(); as open) {
+    <div #content class="flex w-73 flex-col gap-3 p-4">
+      <p class="m-0 text-ctrl-sm font-bold text-fg-label">Fault on track</p>
+      <div class="flex flex-col items-start gap-1.5">
+        <div class="flex min-h-5 w-full items-center gap-2">
+          <ui-icon [name]="open.kind.glyph" size="xs" class="shrink-0" [class]="open.kind.color" />
+          <!-- A fault's name has no spaces to break at -->
+          <h2 class="m-0 min-w-0 flex-1 text-base font-medium wrap-anywhere">{{ open.fault.name }}</h2>
+          <!-- 28px, over the 24px a target needs; -my-1 keeps it from making the row taller -->
+          <button type="button" uiIconButton size="sm" class="-my-1 -mr-1.5" aria-label="Close" (click)="popover.hide()">
+            <ui-icon name="close" />
+          </button>
+        </div>
+        <p class="m-0 text-xs text-fg-muted">{{ open.source }}</p>
+        @if (!open.gps) {
+          <p class="m-0 text-xs text-fg-muted">No GPS: last known position</p>
+        }
+        <dl class="m-0 grid grid-cols-[4.5rem_auto] gap-y-1.5 text-ctrl-sm">
+          <dt class="text-fg-muted">Time</dt>
+          <dd class="m-0 font-medium">{{ open.fault.occurredAt | date: 'HH:mm:ss.S' }}</dd>
+          @if (open.lap; as lap) {
+            <dt class="text-fg-muted">Lap</dt>
+            <dd class="m-0 font-medium">{{ lap }}</dd>
+          }
+          @if (open.others.length) {
+            <dt class="text-fg-muted">Same time</dt>
+            <dd class="m-0 font-medium">
+              @for (name of open.others; track name) {
+                <div class="wrap-anywhere">{{ name }}</div>
+              }
+            </dd>
+          }
+        </dl>
+        <button type="button" uiButton variant="text" size="sm" (click)="openInFaults(open.fault)">Open in Faults</button>
+      </div>
+    </div>
+  }
+</ui-popover>

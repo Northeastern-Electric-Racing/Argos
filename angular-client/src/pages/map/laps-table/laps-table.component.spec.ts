@@ -1,10 +1,11 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
 import { LiveLap, TimedLap } from 'src/utils/types.utils';
 import { OptionalColumn } from '../laps-columns';
 import { MapPageService } from '../map-page.service';
-import { drag, lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
+import { drag, fault, lap as completedLap, liveLap, pending, placed, showing, textOf } from '../map.testing';
 import LapsTableComponent from './laps-table.component';
 
 const lap = (startMs: number, durationMs: number, energyWh: number | null = 14.23): TimedLap =>
@@ -317,6 +318,22 @@ describe('LapsTableComponent', () => {
       expect(numbers()).toEqual(['3', '1', '4', '2']);
     });
 
+    it("sorts Faults by each lap's count", () => {
+      const { page, fixture, rows } = setup(laps);
+      // one fault in lap 1 and two in lap 3
+      TestBed.inject(FaultService).addFault([
+        fault('Critical/Cell_open_wire', 10_000),
+        fault('Critical/Cell_open_wire', 90_000),
+        fault('Critical/Cell_open_wire', 100_000)
+      ]);
+      page.columns.set(showing('faults'));
+      fixture.detectChanges();
+
+      sortBy(fixture, 'Faults');
+
+      expect(rows().map((row) => row[1])).toEqual(['4', '2', '1', '3']);
+    });
+
     it('keeps the live lap on top, and each tick with its lap', () => {
       const { fixture, rows, tick, ticked } = setup(laps, liveLap(161_000, 170_000));
       tick(4);
@@ -412,7 +429,8 @@ describe('LapsTableComponent', () => {
       // 10 s and 200 m into the lap, using 40 Wh, with the pack at most 35.43 °C
       const live = { ...liveLap(40_000, 50_000, 40), distanceM: 200, maxPackTempC: 35.43 };
       const { page, storage, fixture, liveRow } = setup([lap(0, 40_000)], live);
-      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      TestBed.inject(FaultService).addFault([fault('Critical/Cell_open_wire', 45_000)]);
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp', 'faults'));
       fixture.detectChanges();
       const cells = () => [...liveRow().cells].slice(3);
 
@@ -426,7 +444,7 @@ describe('LapsTableComponent', () => {
       storage.addValue(topics.stateOfCharge(), { values: ['0.594'], time: '45000', unit: '%' });
       fixture.detectChanges();
 
-      expect(cells().map((cell) => cell.lastChild?.textContent?.trim())).toEqual(['200', '14.4 kW', '59%', '35.4°']);
+      expect(cells().map((cell) => cell.lastChild?.textContent?.trim())).toEqual(['200', '14.4 kW', '59%', '35.4°', '1']);
     });
 
     it('has no Wh/km or Avg kW until it has a distance and time to divide by, which is no data gap', () => {
@@ -459,35 +477,62 @@ describe('LapsTableComponent', () => {
   describe('the optional columns', () => {
     // 36 s over 640 m using 120 Wh, ending at 59.4% state of charge with the pack at most 35.43 °C
     const driven: TimedLap = { ...lap(0, 36_000, 120), distanceM: 640, maxPackTempC: 35.43, socEndPct: 59.4 };
-    const all = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'] as const;
+    const all = ['energy', 'delta', 'whPerKm', 'avgKw', 'socEnd', 'maxPackTemp', 'faults'] as const;
 
     it('follows # and Time in their own order, a cell for each on every row', () => {
       const { page, fixture, titles, rows } = setup([driven], liveLap(36_000, 40_000));
 
-      page.columns.set(showing('delta', 'whPerKm', 'maxPackTemp'));
+      page.columns.set(showing('delta', 'whPerKm', 'faults'));
       fixture.detectChanges();
 
-      expect(titles()).toEqual(['Show', '#', 'Time', 'Δ best', 'Wh/km', 'Pack °C']);
+      expect(titles()).toEqual(['Show', '#', 'Time', 'Δ best', 'Wh/km', 'Faults']);
       expect(rows().map((row) => row.length)).toEqual([6, 6]);
     });
 
-    it("reads each completed lap's Wh/km, Avg kW, SoC at end and Max pack °C as Compare reads a whole lap", () => {
+    it("reads each completed lap's Wh/km, Avg kW, SoC at end, Max pack °C and faults as Compare reads a whole lap", () => {
       const { page, fixture, rows } = setup([driven]);
+      // one fault in the lap, and one as the next began
+      TestBed.inject(FaultService).addFault([
+        fault('Critical/Cell_open_wire', 10_000),
+        fault('Critical/Cell_open_wire', 36_000)
+      ]);
 
       page.columns.set(showing(...all));
       fixture.detectChanges();
 
-      expect(rows()).toEqual([['', '1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°']]);
+      expect(rows()).toEqual([
+        ['', '1', '00:36.00', '120.0 Wh', 'Best lap 00:00.00', '188', '12.0 kW', '59%', '35.4°', '1']
+      ]);
+    });
+
+    it("leads a lap's faults with the worst one's sign, as its pin has", () => {
+      const { page, fixture, rows } = setup([lap(0, 36_000), lap(36_000, 72_000), lap(72_000, 108_000)]);
+      TestBed.inject(FaultService).addFault([
+        fault('Non-Critical/Low_SoC', 10_000),
+        fault('Critical/Cell_open_wire', 20_000),
+        fault('Non-Critical/Low_SoC', 40_000)
+      ]);
+
+      page.columns.set(showing('faults'));
+      fixture.detectChanges();
+
+      const faults = [...fixture.nativeElement.querySelectorAll('tbody tr')].map((row: HTMLTableRowElement) => row.cells[3]);
+      expect(rows().map((row) => row[3])).toEqual(['0', '1', '2']);
+      expect(faults.map((cell) => cell.querySelector('ui-icon')?.textContent?.trim() ?? null)).toEqual([
+        null,
+        'warning',
+        'error'
+      ]);
     });
 
     it("shows — for a missing value, saying why on hover as Energy's does", () => {
       // an energy gap, no pack temperature and no state of charge
       const { page, fixture, rows } = setup([{ ...lap(0, 36_000, null), distanceM: 640 }]);
 
-      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp'));
+      page.columns.set(showing('whPerKm', 'avgKw', 'socEnd', 'maxPackTemp', 'faults'));
       fixture.detectChanges();
 
-      expect(rows()[0]).toEqual(['', '1', '00:36.00', '—', '—', '—', '—']);
+      expect(rows()[0]).toEqual(['', '1', '00:36.00', '—', '—', '—', '—', '0']);
       const titled = [...fixture.nativeElement.querySelector('tbody tr').cells].map((cell: HTMLElement) =>
         cell.getAttribute('title')
       );
@@ -495,15 +540,16 @@ describe('LapsTableComponent', () => {
         'No energy data for part of this lap.',
         'No energy data for part of this lap.',
         "No state of charge within 5 s of the lap's end.",
-        'No pack temperature during this lap.'
+        'No pack temperature during this lap.',
+        null
       ]);
     });
 
     it('scrolls sideways to the title of a column the menu adds, leaving the list where it is, and not as one goes', () => {
       const { page, fixture } = setup([driven]);
       const body = fixture.nativeElement.parentElement as HTMLElement;
-      // The test DOM has no layout: a body 360px wide, with Pack °C past its right edge and Energy under the pins
-      const lefts: Record<string, number> = { maxPackTemp: 500, energy: 100 };
+      // The test DOM has no layout: a body 360px wide, with Faults past its right edge and Energy under the pins
+      const lefts: Record<string, number> = { faults: 500, energy: 100 };
       vi.spyOn(body, 'clientWidth', 'get').mockReturnValue(360);
       vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
         return new DOMRect(lefts[this.getAttribute('data-column') ?? ''], 0, 75, 0);
@@ -516,18 +562,18 @@ describe('LapsTableComponent', () => {
       };
 
       // its right edge 22px in from the body's
-      expect(show('energy', 'delta', 'maxPackTemp')).toBe(500 + 75 - (360 - 22));
-      expect(show('delta', 'maxPackTemp')).toBe(237);
+      expect(show('energy', 'delta', 'faults')).toBe(500 + 75 - (360 - 22));
+      expect(show('delta', 'faults')).toBe(237);
       // its left edge where the pins end
-      expect(show('energy', 'delta', 'maxPackTemp')).toBe(237 - (178 - 100));
+      expect(show('energy', 'delta', 'faults')).toBe(237 - (178 - 100));
       expect(body.scrollTop).toBe(200);
     });
 
     describe('dragging a title', () => {
-      /** The table showing Energy, Δ best and Pack °C, and its title of a column */
+      /** The table showing Energy, Δ best and Faults, and its title of a column */
       const dragging = () => {
         const table = setup([driven]);
-        table.page.columns.set(showing('energy', 'delta', 'maxPackTemp'));
+        table.page.columns.set(showing('energy', 'delta', 'faults'));
         table.fixture.detectChanges();
         const title = (column: string) =>
           table.fixture.nativeElement.querySelector(`th[data-column="${column}"]`) as HTMLElement;
@@ -537,18 +583,18 @@ describe('LapsTableComponent', () => {
       it("moves its column, title and values, to the place it's dropped on, and nothing before then", () => {
         const { fixture, title, titles, rows } = dragging();
 
-        const { drop } = drag(title('maxPackTemp'), title('energy'));
+        const { drop } = drag(title('faults'), title('energy'));
         fixture.detectChanges();
 
-        expect(titles().slice(3)).toEqual(['Energy', 'Δ best', 'Pack °C']);
-        expect(title('maxPackTemp').dataset['dragged']).toBe('true');
+        expect(titles().slice(3)).toEqual(['Energy', 'Δ best', 'Faults']);
+        expect(title('faults').dataset['dragged']).toBe('true');
 
         drop();
         fixture.detectChanges();
 
-        expect(titles().slice(3)).toEqual(['Pack °C', 'Energy', 'Δ best']);
-        expect(rows()[0].slice(3)).toEqual(['35.4°', '120.0 Wh', 'Best lap 00:00.00']);
-        expect(title('maxPackTemp').dataset['dragged']).toBeUndefined();
+        expect(titles().slice(3)).toEqual(['Faults', 'Energy', 'Δ best']);
+        expect(rows()[0].slice(3)).toEqual(['0', '120.0 Wh', 'Best lap 00:00.00']);
+        expect(title('faults').dataset['dragged']).toBeUndefined();
       });
 
       it('marks the edge it would land on: before a title to its left, after one to its right', () => {
@@ -559,12 +605,12 @@ describe('LapsTableComponent', () => {
         expect(title('energy').dataset['drop']).toBe('before');
         left.drop();
 
-        const right = drag(title('delta'), title('maxPackTemp'));
+        const right = drag(title('delta'), title('faults'));
         fixture.detectChanges();
-        expect(title('maxPackTemp').dataset['drop']).toBe('after');
+        expect(title('faults').dataset['drop']).toBe('after');
         right.drop();
         fixture.detectChanges();
-        expect(title('maxPackTemp').dataset['drop']).toBeUndefined();
+        expect(title('faults').dataset['drop']).toBeUndefined();
       });
 
       it('moves its column from the keyboard too, a shown place at a time, and keeps the focus on it', async () => {
@@ -577,14 +623,14 @@ describe('LapsTableComponent', () => {
         title('delta').querySelector('button')?.focus();
 
         await press('ArrowRight');
-        expect(titles().slice(3)).toEqual(['Energy', 'Pack °C', 'Δ best']);
+        expect(titles().slice(3)).toEqual(['Energy', 'Faults', 'Δ best']);
         expect(document.activeElement).toBe(title('delta').querySelector('button'));
 
         await press('ArrowRight');
         await press('ArrowLeft');
         await press('ArrowLeft');
         await press('ArrowLeft');
-        expect(titles().slice(1)).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Pack °C']);
+        expect(titles().slice(1)).toEqual(['#', 'Time', 'Δ best', 'Energy', 'Faults']);
         expect(page.lapSort()).toBeNull();
       });
 
@@ -600,7 +646,7 @@ describe('LapsTableComponent', () => {
         drag(title('delta'), title('time')).drop();
         fixture.detectChanges();
 
-        expect(titles().slice(1)).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Pack °C']);
+        expect(titles().slice(1)).toEqual(['#', 'Time', 'Energy', 'Δ best', 'Faults']);
       });
     });
   });
