@@ -36,6 +36,17 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { DialogRef } from '@angular/cdk/dialog';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
+import { SavedChartDraw } from './graph/saved-chart.utils';
+import { GraphSnapshot, snapshotGraph } from './saved-graphs/graph-snapshot.utils';
+import { OpenGraphsBarComponent } from './saved-graphs/open-graphs-bar/open-graphs-bar.component';
+import { colorByGraph, overlayLayers, overlayWindow } from './saved-graphs/overlay.utils';
+import {
+  SavedGraphsDialogComponent,
+  SavedGraphsDialogData
+} from './saved-graphs/saved-graphs-dialog/saved-graphs-dialog.component';
+import { SavedGraphsService } from './saved-graphs/saved-graphs.service';
 
 @Component({
   selector: 'graph-page',
@@ -53,6 +64,7 @@ import { FormsModule, NgModel } from '@angular/forms';
     GraphSidebarComponent,
     CustomGraphComponent,
     LiveValueStripComponent,
+    OpenGraphsBarComponent,
     UiInputDirective,
     FormsModule
   ]
@@ -68,6 +80,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private topicSelectionService = inject(TopicSelectionService);
   private router = inject(Router); // for fault page navigation
   private route = inject(ActivatedRoute);
+  private savedGraphs = inject(SavedGraphsService);
+  private dialogService = inject(UiDialogService);
+  private savedGraphsDialogRef?: DialogRef;
   // Required: forces CD when the isLoading BehaviorSubject transitions during the initial CD cycle
   // (removing this re-introduces NG0100 on the loading→content branch flip). See PR #550 review thread.
   private cdr = inject(ChangeDetectorRef);
@@ -152,6 +167,23 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     if (range !== undefined) return this.formatDateRange(range.startMs, range.endMs);
     return null;
   });
+
+  // SAVED GRAPHS drawn over the graph
+  private selectedTopics = signal<ReadonlySet<string>>(new Set());
+  /** When the data shown starts, which open graphs' starts line up with; until there is any, the first graph's own. */
+  private dataStart = signal<number | undefined>(undefined);
+  /** When loaded data ends; undefined in real time, which plots across the open graphs' span. */
+  private dataEnd = signal<number | undefined>(undefined);
+  protected readonly savedLayers = computed(() => {
+    const topics = this.selectedTopics();
+    return overlayLayers(this.savedGraphs.open(), { at: this.dataStart(), wanted: (topic) => topics.has(topic) });
+  });
+  protected readonly savedWindow = computed(() => {
+    const window = overlayWindow(this.savedGraphs.open(), this.dataStart());
+    return window && { min: window.min, max: Math.max(window.max, this.dataEnd() ?? -Infinity) };
+  });
+  protected readonly savedByColor = computed(() => colorByGraph(this.savedGraphs.open(), this.dataStart()));
+  protected readonly savedDraw = signal<SavedChartDraw | undefined>(undefined);
 
   // store the values for each selected data type.
   // When we are in live mode the data  is constantly udpated.
@@ -245,6 +277,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   // All memory in use should be discarded here.
   ngOnDestroy(): void {
+    this.savedGraphsDialogRef?.close();
     this.selectedDataTypeValuesSubject.forEach((item) => {
       item.updates.complete();
     });
@@ -289,6 +322,54 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.rightHeader = `Fault: ${this.selectedFault?.name}`;
   };
 
+  openSavedGraphsDialog = () => {
+    const data: SavedGraphsDialogData = { snapshot: () => this.savedGraphSnapshot(), open: this.openSavedGraph };
+    this.savedGraphsDialogRef = this.dialogService.open(SavedGraphsDialogComponent, {
+      header: 'Saved Graphs',
+      width: '760px',
+      draggable: true,
+      data
+    });
+  };
+
+  /** The graph on screen to save, or null in real time (its values arrive a point at a time) or with nothing shown. */
+  savedGraphSnapshot(): GraphSnapshot | null {
+    if (this.realTime) return null;
+    const snapshot = snapshotGraph(this.rightHeader, this.dataTypes, this.selectedDataTypeValuesSubject);
+    return snapshot.lines.length > 0 ? snapshot : null;
+  }
+
+  /** Draws a saved graph's selected topics over the graph; with none of them selected, selects them all. */
+  openSavedGraph = async (id: number): Promise<void> => {
+    // The first graph opened over live data lines up with the live point that comes next
+    if (this.realTime && this.savedGraphs.open().length === 0) this.dataStart.set(undefined);
+    const { reader } = await this.savedGraphs.openGraph(id);
+    const units = new Map(reader.header.lines.map(({ topic, unit }) => [topic, unit]));
+    const topics = Array.from(units.keys());
+    if (topics.some((topic) => this.selectedTopics().has(topic))) return;
+    // A topic this server doesn't have still shows its saved line
+    this.topicSelectionService.addDataTypes(
+      topics.map((name) => this.dataTypes.find((dt) => dt.name === name) ?? { name, unit: units.get(name)! })
+    );
+  };
+
+  /** Lines the open graphs' starts up with the next live point, dropping the live lines so far, as a Run starts. */
+  startFromNow(): void {
+    this.dataStart.set(undefined);
+    this.clearGraph++;
+  }
+
+  onClearGraph = () => {
+    this.clearDataType();
+    this.savedGraphs.closeAll();
+    this.clearDataSpan();
+  };
+
+  private clearDataSpan(): void {
+    this.dataStart.set(undefined);
+    this.dataEnd.set(undefined);
+  }
+
   private clearHistoricalRangeState() {
     this.selectedPresetMinutes.set(undefined);
     this.customLastXMinutes.set(undefined);
@@ -304,6 +385,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     this.run = run;
     this.realTime = false;
+    this.clearDataSpan();
     this.clearHistoricalRangeState();
     this.selectedDataTypeValuesSubject = [];
     this.selectedDataTypeValuesIsLoading = false;
@@ -317,6 +399,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   };
 
   private startHistoricalQuery() {
+    this.clearDataSpan();
     this.isPaused = false;
     this.run = undefined;
     this.realTime = false;
@@ -376,6 +459,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   onSetRealtime = () => {
     // Clear existing state first
     this.clearDataType();
+    // Kept when already live, as when a y limit changes: a live Run stays lined up with the saved ones
+    if (!this.realTime) this.clearDataSpan();
 
     this.run = undefined;
     this.realTime = true;
@@ -461,6 +546,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
             if (this.isPaused) {
               return;
             }
+
+            if (this.savedGraphs.open().length > 0 && this.dataStart() === undefined) this.dataStart.set(+value.time);
 
             const newPoints: GraphData[][] = value.values.map((val) => {
               return [{ x: +value.time, y: +val }];
@@ -550,10 +637,19 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
           }
 
           target.updates.next(graphData);
+          this.updateDataSpan();
         }
       });
     });
   };
+
+  /** Finds when the loaded data starts and ends, over every topic; each is in time order. */
+  private updateDataSpan(): void {
+    const lines = this.selectedDataTypeValuesSubject.flatMap(({ updates }) => updates.value).filter((line) => line.length);
+    if (lines.length === 0) return;
+    this.dataStart.set(Math.min(...lines.map((line) => line[0].x)));
+    this.dataEnd.set(Math.max(...lines.map((line) => line[line.length - 1].x)));
+  }
 
   /**
    * Processes data type selection changes from the service.
@@ -563,6 +659,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   private processDataTypeSelection = (dataTypes: DataType[]) => {
     this.clearDataType();
     this.selectedDataTypes = dataTypes;
+    this.selectedTopics.set(new Set(dataTypes.map((dt) => dt.name)));
 
     this.selectedDataTypeValuesSubject = dataTypes.map((dt) => ({
       label: dt.name,

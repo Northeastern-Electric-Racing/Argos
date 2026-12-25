@@ -65,5 +65,11 @@ export const routes: Routes = [
     path: 'overlay-bench',
     canMatch: [() => isDevMode()],
     loadComponent: () => import('src/pages/overlay-bench/overlay-bench.component')
+  },
+  // Saved graphs on synthetic Runs, with no backend (#1138)
+  {
+    path: 'saved-graphs-bench',
+    canMatch: [() => isDevMode()],
+    loadComponent: () => import('src/pages/saved-graphs-bench/saved-graphs-bench.component')
   }
 ];

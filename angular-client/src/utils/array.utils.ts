@@ -17,3 +17,15 @@ export function binarySearchInsertIndex(arr: readonly { x: number }[], x: number
   }
   return lo;
 }
+
+/** The first index of sorted `times` whose time is at least `t` (or, with `after`, past it). */
+export function timeIndex(times: Float64Array, t: number, after = false): number {
+  let lo = 0;
+  let hi = times.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] < t || (after && times[mid] === t)) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}

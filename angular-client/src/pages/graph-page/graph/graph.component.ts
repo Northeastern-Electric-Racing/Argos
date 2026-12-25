@@ -11,6 +11,7 @@ import {
   viewChild,
   signal,
   afterNextRender,
+  computed,
   output
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -43,7 +44,7 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
-import { createSavedChart, SavedChartDraw, SavedSeries } from './saved-chart.utils';
+import { createSavedChart, SavedChartDraw, SavedLayer, SavedSeries } from './saved-chart.utils';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
@@ -93,6 +94,9 @@ export default class CustomGraphComponent implements OnDestroy {
   range = input<number | undefined>(undefined);
   /** A saved graph drawn under the live lines, by a second chart on its own canvas (see createSavedChart). */
   savedGraph = input<readonly SavedSeries[]>([]);
+  /** More saved graphs drawn the same way, each loading only the detail the view needs. */
+  savedLayers = input<readonly SavedLayer[]>([]);
+  protected readonly hasSaved = computed(() => this.savedGraph().length > 0 || this.savedLayers().length > 0);
   /** A fixed x window (epoch ms), such as a saved graph's span, instead of the one that follows the data. */
   xWindow = input<{ min: number; max: number } | undefined>(undefined);
   /** Emits how long each redraw of the saved chart took. */
@@ -102,7 +106,8 @@ export default class CustomGraphComponent implements OnDestroy {
   readonly savedChartMisaligned = signal(false);
   private savedChart = createSavedChart({
     canvas: () => this.savedCanvas()?.nativeElement,
-    series: () => this.savedGraph(),
+    lineCount: () => this.savedLayers().reduce((sum, { keys }) => sum + keys.length, this.savedGraph().length),
+    series: (view) => [...this.savedGraph(), ...this.savedLayers().flatMap((layer) => layer.series(view))],
     onDraw: (draw) => this.savedChartDrawn.emit(draw),
     onMisaligned: () => this.savedChartMisaligned.set(true)
   });
@@ -155,6 +160,12 @@ export default class CustomGraphComponent implements OnDestroy {
     });
 
     effect(() => {
+      // More of a saved graph has loaded: the next frame draws it, and refits the y-axes to it
+      for (const { version } of this.savedLayers()) version();
+      untracked(() => this.updateChart());
+    });
+
+    effect(() => {
       // Per-topic axes are rebuilt every frame (see syncChart), so they stay matched to the selected topics (#630)
       this.showMultipleYAxes();
       untracked(() => this.updateChart());
@@ -204,6 +215,10 @@ export default class CustomGraphComponent implements OnDestroy {
     if (!chart) return;
     const multipleYAxes = this.showMultipleYAxes();
     const config = this.graphConfig();
+    // A saved graph's topics get their color, legend entry and axis even before, or without, live data
+    for (const key of this.savedLayers().flatMap((layer) => layer.keys)) {
+      if (!this.data.has(key)) this.data.set(key, []);
+    }
     const keys = Array.from(this.data.keys());
 
     // Reuse dataset objects across frames: Chart.js keys its per-dataset state (legend toggles) on identity
@@ -225,15 +240,15 @@ export default class CustomGraphComponent implements OnDestroy {
     }
     const colors = chart.data.datasets.map((dataset) => dataset.borderColor as string);
     Object.assign(scales, buildYScales(keys, multipleYAxes, config, colors));
-    const saved = this.savedGraph();
-    if (saved.length) {
+    const hasSaved = this.hasSaved();
+    if (hasSaved) {
       for (const id of Object.keys(scales)) {
         if (id !== 'x') Object.assign(scales[id]!, this.savedChart.fitY(id));
       }
     }
 
     const series = Array.from(this.data.values()).filter((points) => points.length > 0);
-    const hasData = series.length > 0 || saved.length > 0;
+    const hasData = series.length > 0 || hasSaved;
     this.hasData.set(hasData);
     // Hidden with no data (the empty state says why), but kept when every series is hidden from the legend,
     // which 'auto' would also blank. Per-series axes stay 'auto' so a hidden series takes its axis with it.
@@ -302,15 +317,17 @@ export default class CustomGraphComponent implements OnDestroy {
       if (this.realTime() && line.length > 0) {
         const config = this.graphConfig();
         const latestX = line[line.length - 1].x;
+        // A fixed window, such as a saved graph's span, keeps every live point in it, whatever the live range
+        const fixedFrom = this.xWindow()?.min ?? Infinity;
 
         if (config.rangeMode === 'time') {
           // remove point if outside the time range + 10% buffer (for better UX)
           const buffer = config.timeRangeMs * 0.1;
           const cutoff = latestX - config.timeRangeMs - buffer;
-          if (line[0].x < cutoff) {
+          if (line[0].x < Math.min(cutoff, fixedFrom)) {
             line.shift();
           }
-        } else if (line.length > config.maxPoints * 1.1) {
+        } else if (line.length > config.maxPoints * 1.1 && line[0].x < fixedFrom) {
           const shiftedPoint = line.shift();
           // point based trim requires is to calculate the max time range we can show that
           // doesn't show points being deleted. So we default to smallest range.

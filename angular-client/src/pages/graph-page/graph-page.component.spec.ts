@@ -12,6 +12,11 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import CustomGraphComponent from './graph/graph.component';
+import { GRAPH_STORE } from './saved-graphs/graph-store';
+import { GraphSnapshot } from './saved-graphs/graph-snapshot.utils';
+import { memoryGraphStore } from './saved-graphs/memory-graph-store.testing';
+import { SavedGraphsService } from './saved-graphs/saved-graphs.service';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -79,6 +84,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
         FaultService,
         Storage,
         ToastService,
+        { provide: GRAPH_STORE, useValue: memoryGraphStore() },
         { provide: APIService, useValue: apiServiceMock },
         { provide: ActivatedRoute, useValue: routeMock },
         { provide: Router, useValue: routerMock }
@@ -192,6 +198,137 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('saved graphs', () => {
+    const DAY_MS = 86_400_000;
+    /** A graph of two topics, a minute long, saved from the start given. */
+    const run = (start: number, topics = [dataTypeA, dataTypeB]): GraphSnapshot => ({
+      source: 'Run #3',
+      lines: topics.map(({ name, unit }) => ({
+        topic: name,
+        unit,
+        index: 0,
+        times: Float64Array.from([start, start + 60_000]),
+        values: Float64Array.from([1, 2])
+      }))
+    });
+    const page = () => fixture.componentInstance;
+    const save = async (snapshot: GraphSnapshot) => (await TestBed.inject(SavedGraphsService).save('Run', snapshot)).id;
+    const open = async (...snapshots: GraphSnapshot[]) => {
+      for (const snapshot of snapshots) await page().openSavedGraph(await save(snapshot));
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+    const graph = () =>
+      fixture.debugElement.query(By.directive(CustomGraphComponent)).componentInstance as CustomGraphComponent;
+    /** Each open graph's lines as the graph draws them, by the time their first sample is drawn at. */
+    const drawn = () =>
+      graph()
+        .savedLayers()
+        .map((layer) =>
+          layer
+            .series({ min: -Infinity, max: Infinity, width: 100 })
+            .map(({ key, times, shiftMs = 0 }) => [key, times[0] + shiftMs])
+        );
+    const selected = () => topicService.getSelectedDataTypes().value.map(({ name }) => name);
+    const live = (time: number) =>
+      TestBed.inject(Storage).addValue(dataTypeA.name, { values: ['5'], time: String(time), unit: '' });
+    const settle = async () => {
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      await fixture.whenStable();
+    };
+
+    it("selects a graph's topics when none is selected, even one this server lacks, and draws them", async () => {
+      await mountLoaded();
+
+      await open(run(1_000, [dataTypeA, { name: 'Old/Topic', unit: 'kW' }]));
+
+      expect(selected()).toEqual([dataTypeA.name, 'Old/Topic']);
+      expect(drawn()).toEqual([
+        [
+          [`${dataTypeA.name} 0`, 1_000],
+          ['Old/Topic 0', 1_000]
+        ]
+      ]);
+    });
+
+    it('draws only the selected topics of each graph', async () => {
+      topicService.setSelectedDataTypes([dataTypeB, dataTypeC]);
+      await mountLoaded();
+
+      await open(run(1_000), run(1_000 + DAY_MS));
+
+      expect(selected()).toEqual([dataTypeB.name, dataTypeC.name]);
+      expect(drawn()).toEqual([[[`${dataTypeB.name} 0`, 1_000]], [[`${dataTypeB.name} 0`, 1_000]]]);
+      expect(graph().xWindow()).toEqual({ min: 1_000, max: 61_000 });
+    });
+
+    it('lines the starts up with the next live point, and again on Start From Now', async () => {
+      await mountLoaded();
+      await open(run(1_000));
+
+      live(500_000);
+      live(500_010);
+      await settle();
+      expect(graph().xWindow()).toEqual({ min: 500_000, max: 560_000 });
+
+      page().startFromNow();
+      live(700_000);
+      await settle();
+      expect(graph().xWindow()).toEqual({ min: 700_000, max: 760_000 });
+      expect(drawn()[0][0][1]).toBe(700_000);
+    });
+
+    it('keeps a live Run lined up when a y limit or the topics change', async () => {
+      await mountLoaded();
+      await open(run(1_000));
+      live(500_000);
+
+      page().yAxisMin = 0;
+      page().onGraphConfigChange();
+      topicService.addDataType(dataTypeC);
+      live(510_000);
+      await settle();
+
+      expect(graph().xWindow()).toEqual({ min: 500_000, max: 560_000 });
+    });
+
+    it('goes back to the graph as it was once every saved graph is closed', async () => {
+      await mountLoaded();
+      await open(run(1_000));
+
+      page().onClearGraph();
+      await settle();
+
+      expect(TestBed.inject(SavedGraphsService).open()).toEqual([]);
+      expect(graph().savedLayers()).toEqual([]);
+      expect(graph().xWindow()).toBeUndefined();
+    });
+
+    it('saves a loaded Run with every point, named by the header, and nothing in real time', async () => {
+      await mountLoaded();
+      expect(page().savedGraphSnapshot()).toBeNull();
+
+      page().onRunSelected({ id: 3 } as Run);
+      page().selectedDataTypeValuesSubject = [
+        { label: dataTypeB.name, updates: new BehaviorSubject([[{ x: 1_000, y: 12.5 }]]) }
+      ];
+
+      expect(page().savedGraphSnapshot()).toEqual({
+        source: 'Run #3',
+        lines: [
+          {
+            topic: dataTypeB.name,
+            unit: dataTypeB.unit,
+            index: 0,
+            times: Float64Array.from([1_000]),
+            values: Float64Array.from([12.5])
+          }
+        ]
+      });
     });
   });
 
