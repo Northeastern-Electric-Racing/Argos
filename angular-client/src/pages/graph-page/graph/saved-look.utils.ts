@@ -82,12 +82,13 @@ const DASH_MAX_STRETCH = 10;
  * There a dash reads as speckle, takes the peaks out of the line, and costs many times a solid line's drawing.
  */
 export function isTooBusyToDash(points: readonly GraphData[], pxPer: { x: number; y: number }): boolean {
+  if (points.length < 2) return false;
+  const most = DASH_MAX_STRETCH * (points[points.length - 1].x - points[0].x) * pxPer.x;
   let length = 0;
-  for (let i = 1; i < points.length; i++) {
+  for (let i = 1; i < points.length && length <= most; i++) {
     length += Math.hypot((points[i].x - points[i - 1].x) * pxPer.x, (points[i].y - points[i - 1].y) * pxPer.y);
   }
-  const across = points.length ? (points[points.length - 1].x - points[0].x) * pxPer.x : 0;
-  return length > DASH_MAX_STRETCH * across;
+  return length > most;
 }
 
 const KEY_FONT = "bold 12px 'Roboto', sans-serif";

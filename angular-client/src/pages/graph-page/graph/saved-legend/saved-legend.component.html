@@ -43,7 +43,7 @@
           {{ entry.letter }}
         </text>
       </svg>
-      <span class="max-w-40 truncate" [class.line-through]="!entry.shown">{{ entry.name }}</span>
+      <span class="max-w-40 truncate" [class.line-through]="!entry.shown" [title]="entry.name">{{ entry.name }}</span>
       @if (!entry.shown) {
         <ui-icon name="visibility_off" size="xs" />
       }
