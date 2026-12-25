@@ -3,7 +3,7 @@ import { ActivatedRoute } from '@angular/router';
 import { BehaviorSubject } from 'rxjs';
 import { Chart } from 'chart.js';
 import CustomGraphComponent from 'src/pages/graph-page/graph/graph.component';
-import { SavedChartDraw } from 'src/pages/graph-page/graph/saved-chart.utils';
+import { SavedChartDraw, SavedSeries } from 'src/pages/graph-page/graph/saved-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   BENCH_PERIOD_MS,
@@ -17,7 +17,8 @@ import {
   SAVED_DURATION_MS,
   UNEVEN_DURATION_MS,
   UNEVEN_TOPICS,
-  unevenSample
+  unevenSample,
+  unevenSavedCurve
 } from './overlay-bench.utils';
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
@@ -35,6 +36,9 @@ type OverlayBench = {
    * far it is now, between redraws, as a live frame that moved the view without one would leave it.
    */
   savedLayerStats(reset?: boolean): SavedLayerStats;
+  /** For bench/saved-gap-hover.mjs, to check readings against: the saved samples, and the curve they were taken from. */
+  savedGraph: readonly SavedSeries[];
+  savedCurve(key: string, time: number): number;
 };
 
 type SavedLayerStats = {
@@ -113,7 +117,9 @@ export default class OverlayBenchComponent {
       savedLayerStats: (reset = false) => {
         if (reset) this.stats = noStats();
         return { ...this.stats, misalignNowPx: misalignmentNow() };
-      }
+      },
+      savedGraph: this.savedGraph,
+      savedCurve: (key, time) => unevenSavedCurve(key, time - this.start)
     };
     inject(DestroyRef).onDestroy(() => {
       clearInterval(timer);

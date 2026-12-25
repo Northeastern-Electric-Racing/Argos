@@ -60,7 +60,7 @@ export const UNEVEN_TOPICS: UnevenTopic[] = [
   { label: 'Bench/LiveGaps', curve: swing(7), livePeriodMs: 10, savedPeriodMs: 100, liveGaps: true },
   { label: 'Bench/LiveOnly', curve: swing(8), livePeriodMs: 10 },
   // Steps between whole-number states
-  { label: 'Bench/State', curve: (t) => 180 + 5 * (Math.floor(t / 3000) % 3), livePeriodMs: 100, savedPeriodMs: 100 },
+  { label: 'Bench/State', curve: (t) => 180 + 5 * (Math.floor(t / 3000) % 3), livePeriodMs: 10, savedPeriodMs: 100 },
   { label: 'Bench/SavedOnly', curve: swing(10), savedPeriodMs: 100 }
 ];
 
@@ -74,9 +74,14 @@ export function unevenSample({ curve, livePeriodMs, liveGaps }: UnevenTopic, t: 
   return measured(curve(t));
 }
 
+/** The curve a saved topic of the uneven bench was sampled from, `t` ms after the start: what its samples miss, too. */
+export function unevenSavedCurve(key: string, t: number): number {
+  return UNEVEN_TOPICS.find(({ label }) => key === `${label} 0`)!.curve(t + SAVED_SHIFT_MS);
+}
+
 /** The uneven bench's saved graph: the same curves 1 s later, each topic on its own clock. */
 export function buildUnevenGraph(start: number): SavedSeries[] {
-  return UNEVEN_TOPICS.flatMap(({ label, curve, savedPeriodMs, savedGaps }) => {
+  return UNEVEN_TOPICS.flatMap(({ label, savedPeriodMs, savedGaps }) => {
     if (!savedPeriodMs) return [];
     const times: number[] = [];
     for (let t = 3; t <= UNEVEN_DURATION_MS; t += savedPeriodMs) if (!savedGaps || !inDropout(t)) times.push(t);
@@ -84,7 +89,7 @@ export function buildUnevenGraph(start: number): SavedSeries[] {
       {
         key: `${label} 0`,
         times: Float64Array.from(times, (t) => start + t),
-        values: Float64Array.from(times, (t) => measured(curve(t + SAVED_SHIFT_MS)))
+        values: Float64Array.from(times, (t) => measured(unevenSavedCurve(`${label} 0`, t)))
       }
     ];
   });
