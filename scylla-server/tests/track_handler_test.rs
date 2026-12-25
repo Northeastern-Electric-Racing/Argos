@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use scylla_server::{
     ArgosPoolHandle, ClientData, PoolHandle,
+    lap_energy::{DC_CURRENT_TOPIC, INPUT_VOLTAGE_TOPIC},
     lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, METRES_PER_DEGREE, TimingLine},
-    track_handler::{LiveRun, LiveRunHandle, RunLaps, TracksChanged, track_handler},
+    track_handler::{LiveRun, LiveRunHandle, TracksChanged, track_handler},
     transformers::track_transformer::PublicTrack,
 };
 use socketioxide::{SocketIo, extract::SocketRef};
@@ -55,11 +56,46 @@ fn push_seconds(live_run: &mut LiveRun, run_id: i32, seconds: &[i64]) {
     }
 }
 
-fn lap(start_ms: f64, end_ms: f64) -> Lap {
-    Lap {
+/// A lap's times and energy, what most tests here check of it
+type Timed = (Lap, Option<f64>);
+
+/// A lap without its energy, as the run has no motor controller readings in it
+fn lap(start_ms: f64, end_ms: f64) -> Timed {
+    metered_lap(start_ms, end_ms, None)
+}
+
+fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> Timed {
+    let lap = Lap {
         start_ms,
         end_ms,
         duration_ms: end_ms - start_ms,
+    };
+    (lap, energy_wh)
+}
+
+/// The times and energy of the run's laps on `track_id`
+fn laps_on(live_run: &LiveRun, track_id: i32) -> Vec<Timed> {
+    live_run.run_laps().laps[&track_id]
+        .iter()
+        .map(|metered| (metered.lap, metered.energy_wh))
+        .collect()
+}
+
+/// 360 V at 80 A every 125 ms, so 1 Wh exactly between readings and 8 Wh a second
+const VOLTS: f64 = 360.0;
+const AMPS: f64 = 80.0;
+const READING_MS: usize = 125;
+
+/// The motor controller's readings of `run_id` from `from_ms` to `to_ms` inclusive
+fn push_power(live_run: &mut LiveRun, run_id: i32, from_ms: i32, to_ms: i32) {
+    push_current(live_run, run_id, from_ms, to_ms, AMPS);
+}
+
+/// As [`push_power`], at `amps`: negative while the motor regenerates
+fn push_current(live_run: &mut LiveRun, run_id: i32, from_ms: i32, to_ms: i32, amps: f64) {
+    for time_ms in (from_ms..=to_ms).step_by(READING_MS) {
+        live_run.push_voltage(run_id, f64::from(time_ms), VOLTS);
+        live_run.push_current(run_id, f64::from(time_ms), amps);
     }
 }
 
@@ -74,32 +110,36 @@ fn laps_are_timed_on_every_track_with_a_start_line_as_fixes_arrive() {
 
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
+    assert_eq!(live_run.run_laps().run_id, 3);
     assert_eq!(
-        live_run.run_laps(),
-        RunLaps {
-            run_id: 3,
-            laps: BTreeMap::from([
-                (7, &[lap(1000.0, 3000.0), lap(3000.0, 5000.0)][..]),
-                (8, &[][..]),
-            ]),
-        }
+        laps_on(&live_run, 7),
+        [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
+    assert_eq!(laps_on(&live_run, 8), []);
+    assert!(!live_run.run_laps().laps.contains_key(&9));
 }
 
 #[test]
-fn a_new_run_starts_timing_over() {
+fn each_lap_has_the_energy_used_between_its_crossings_once_the_readings_cover_it() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
-    push_seconds(&mut live_run, 3, &[0, 2, 4]);
 
-    push_seconds(&mut live_run, 4, &[6, 8, 10]);
+    push_power(&mut live_run, 3, 0, 4000);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     assert_eq!(
-        live_run.run_laps(),
-        RunLaps {
-            run_id: 4,
-            laps: BTreeMap::from([(7, &[lap(7000.0, 9000.0)][..])]),
-        }
+        laps_on(&live_run, 7),
+        [
+            metered_lap(1000.0, 3000.0, Some(16.0)),
+            metered_lap(3000.0, 5000.0, None)
+        ]
+    );
+
+    push_power(&mut live_run, 3, 4125, 5000);
+
+    assert_eq!(
+        laps_on(&live_run, 7)[1],
+        metered_lap(3000.0, 5000.0, Some(16.0))
     );
 }
 
@@ -114,7 +154,7 @@ fn a_fix_no_newer_than_the_last_is_dropped() {
     push_seconds(&mut live_run, 3, &[6]);
 
     assert_eq!(
-        live_run.run_laps().laps[&7],
+        laps_on(&live_run, 7),
         [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
 }
@@ -127,7 +167,26 @@ fn setting_the_tracks_times_the_run_so_far() {
 
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
-    assert_eq!(live_run.run_laps().laps[&7], [lap(1000.0, 3000.0)]);
+    assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
+}
+
+#[test]
+fn a_new_run_starts_its_laps_and_their_energy_over() {
+    let [mut live_run, mut fresh] = [(); 2].map(|()| {
+        let mut live_run = LiveRun::default();
+        live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+        live_run
+    });
+    push_power(&mut live_run, 3, 0, 4000);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    // no lap yet, then one with the same times as run 3's first
+    for seconds in [&[0][..], &[2, 4]] {
+        push_seconds(&mut live_run, 4, seconds);
+        push_seconds(&mut fresh, 4, seconds);
+
+        assert_eq!(live_run.run_laps(), fresh.run_laps());
+    }
 }
 
 /// A fix at `point` at `time_ms`
@@ -247,9 +306,31 @@ fn a_long_runs_trace_keeps_every_nth_fix() {
     assert_eq!(trace[..2], [fix(0), fix(3)]);
 }
 
-/// The live run's trace once the track handler has read one GPS fix behind a burst of other data, as busy as the car,
-/// with `argos_pool` for its tracks
-async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
+fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {
+    ClientData {
+        run_id: 3,
+        name: name.to_owned(),
+        unit: String::new(),
+        values,
+        timestamp: chrono::DateTime::from_timestamp_millis(time_ms).unwrap(),
+    }
+}
+
+/// `fix(second)` as the car sends it; its degrees survive the f32 exactly
+fn gps_data(second: i64) -> ClientData {
+    let fix = fix(second);
+    client_data(
+        GPS_LOCATION_TOPIC,
+        vec![fix.point.lat as f32, fix.point.lon as f32],
+        second * 1000,
+    )
+}
+
+/// The live run once the track handler, with `argos_pool` for its tracks, has read `data`
+async fn live_run_after(
+    argos_pool: ArgosPoolHandle,
+    data: impl IntoIterator<Item = ClientData>,
+) -> LiveRunHandle {
     let (data_send, data_recv) = broadcast::channel(10_000);
     let (_, io) = SocketIo::new_layer();
     // as main.rs does; the handler's sends go to the default namespace
@@ -265,23 +346,46 @@ async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
     ));
     // the handler loads the tracks as it starts, so this data arrives while that load is under way
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", vec![400.0]), 5_000);
-    for (name, values) in other_data.chain([(GPS_LOCATION_TOPIC, vec![42.5, -71.25])]) {
-        data_send
-            .send(ClientData {
-                run_id: 3,
-                name: name.to_owned(),
-                unit: String::new(),
-                values,
-                timestamp: chrono::DateTime::from_timestamp_millis(1_000).unwrap(),
-            })
-            .unwrap();
+    for datum in data {
+        data_send.send(datum).unwrap();
     }
 
     // the handler stops once it has read every message on the closed channel
     drop(data_send);
     handler.await.unwrap();
-    live_run.0.lock().await.trace(3)
+    live_run
+}
+
+/// The live run's trace once the track handler has read one GPS fix behind a burst of other data, as busy as the car,
+/// with `argos_pool` for its tracks
+async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
+    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", vec![400.0]), 5_000);
+    let data = other_data
+        .chain([(GPS_LOCATION_TOPIC, vec![42.5, -71.25])])
+        .map(|(name, values)| client_data(name, values, 1_000));
+    live_run_after(argos_pool, data)
+        .await
+        .0
+        .lock()
+        .await
+        .trace(3)
+}
+
+#[tokio::test]
+async fn the_track_handler_meters_each_laps_energy() {
+    let power = (0..=4000).step_by(READING_MS).flat_map(|time_ms| {
+        [(INPUT_VOLTAGE_TOPIC, VOLTS), (DC_CURRENT_TOPIC, AMPS)]
+            .map(|(topic, value)| client_data(topic, vec![value as f32], time_ms))
+    });
+    let data = power.chain([0, 2, 4].map(gps_data));
+
+    let live_run = live_run_after(ArgosPoolHandle::default(), data).await;
+
+    let mut live_run = live_run.0.lock().await;
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    let laps = &live_run.run_laps().laps[&7];
+    assert_eq!(laps.len(), 1);
+    assert_eq!(laps[0].energy_wh, Some(16.0));
 }
 
 #[tokio::test]
