@@ -8,7 +8,9 @@ import {
   signal,
   inject,
   DestroyRef,
-  ChangeDetectionStrategy
+  ChangeDetectionStrategy,
+  ElementRef,
+  viewChild
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, ParamMap, Router } from '@angular/router';
@@ -21,6 +23,7 @@ import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
+import { readTextFile } from 'src/utils/file.utils';
 import { DataValue } from 'src/utils/socket.utils';
 import { DataType, FaultData, GraphData, ObservableGraphInfo, Run } from 'src/utils/types.utils';
 import { ButtonComponent } from '../../components/argos-button/argos-button.component';
@@ -28,6 +31,8 @@ import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-butto
 import { GeneralButtonsComponent, RangePreset } from './graph-caption/general-buttons/general-buttons.component';
 import GraphSidebarComponent from './graph-sidebar/graph-sidebar.component';
 import CustomGraphComponent from './graph/graph.component';
+import { SavedGraph } from './graph/saved-chart.utils';
+import { layOut, parseSavedGraphFile } from './graph/saved-graph-file.utils';
 import LiveValueStripComponent from './live-value-strip/live-value-strip.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import SidebarToggleComponent from 'src/components/sidebar-toggle/sidebar-toggle.component';
@@ -168,24 +173,56 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Range mode: 'time' for time-based range, 'points' for data point-based range
   rangeMode: 'time' | 'points' = 'time'; // Default to time-based
   timeRangeSeconds: number = 30; // Default to 30 seconds
-  graphConfig = {
-    maxPoints: this.dataPoints,
-    yMin: this.yAxisMin,
-    yMax: this.yAxisMax,
-    rangeMode: this.rangeMode,
-    timeRangeMs: this.timeRangeSeconds * 1000
-  };
+  /** Saved graphs to draw under the live lines, laid out from when live plotting last started; undefined with none. */
+  overlay?: ReturnType<typeof layOut>;
+  graphConfig = this.buildGraphConfig();
   onGraphConfigChange = () => {
     if (this.realTime) {
       this.onSetRealtime();
     }
-    this.graphConfig = {
+    this.graphConfig = this.buildGraphConfig();
+  };
+  private buildGraphConfig() {
+    const window = this.overlay?.xWindow;
+    return {
       maxPoints: this.dataPoints,
       yMin: this.yAxisMin,
       yMax: this.yAxisMax,
-      rangeMode: this.rangeMode,
-      timeRangeMs: this.timeRangeSeconds * 1000
+      // Over saved graphs, live points are kept for as long as the saved graphs last
+      rangeMode: window ? 'time' : this.rangeMode,
+      timeRangeMs: window ? window.max - window.min : this.timeRangeSeconds * 1000
     };
+  }
+
+  private savedGraphFiles = viewChild<ElementRef<HTMLInputElement>>('savedGraphFiles');
+  /** One array, not a new one each check, which the graph would take for a change. */
+  protected readonly noSavedGraphs: SavedGraph[] = [];
+  /** How many have been added, for ids of their own. */
+  private savedGraphCount = 0;
+
+  protected pickSavedGraphs = () => this.savedGraphFiles()?.nativeElement.click();
+
+  /** Adds saved graphs from files to the overlay, selects their topics, and starts live plotting over them. */
+  protected async onSavedGraphFiles(input: HTMLInputElement): Promise<void> {
+    const files = Array.from(input.files ?? []);
+    // So that picking the same file again is a change
+    input.value = '';
+    const added: SavedGraph[] = [];
+    for (const file of files) {
+      const parsed = parseSavedGraphFile(await readTextFile(file, '.json').catch(() => ''));
+      if (parsed) added.push({ id: `${++this.savedGraphCount}`, ...parsed });
+      else this.toastService.add({ severity: 'error', summary: 'Not a Saved Graph', detail: file.name });
+    }
+    if (!added.length) return;
+    this.overlay = layOut([...(this.overlay?.graphs ?? []), ...added], Date.now());
+    const keys = new Set(added.flatMap(({ series }) => series.map(({ key }) => key.replace(/ \d+$/, ''))));
+    this.topicSelectionService.addDataTypes(this.dataTypes.filter(({ name }) => keys.has(name)));
+    this.onGraphConfigChange();
+    this.cdr.markForCheck();
+  }
+  protected clearSavedGraphs = () => {
+    this.overlay = undefined;
+    this.onGraphConfigChange();
   };
   // Getter/setter to allow same function input for ngModel in template.
   get rangeValue(): number {
@@ -570,6 +607,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     }));
 
     if (this.realTime) {
+      // Live lines start again from nothing, so the saved graphs start again with them
+      if (this.overlay) this.overlay = layOut(this.overlay.graphs, Date.now());
       this.processRealTimeDataTypeSelection(dataTypes);
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array

@@ -12,6 +12,7 @@ import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
 import GraphPageComponent from './graph-page.component';
+import CustomGraphComponent from './graph/graph.component';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -192,6 +193,99 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
       await type(field, '45');
       expect(field.value).toBe('45');
       expect(fixture.componentInstance.graphConfig.timeRangeMs).toBe(45000);
+    });
+  });
+
+  describe('saved graphs', () => {
+    /** A saved graph's file, as #861's prototype exports it: one topic, from last week, `seconds` long. */
+    const savedFile = (name: string, topic: DataType, seconds: number) => {
+      const line = [0, seconds].map((s) => [LAST_WEEK + s * 1_000, s]);
+      const graph = { version: 1, source: name, series: [{ topic: topic.name, unit: topic.unit, lines: [line] }] };
+      return new File([JSON.stringify({ id: 1, name, savedAt: 1, graph })], `${name}.json`);
+    };
+    const LAST_WEEK = Date.now() - 604_800_000;
+    const query = <T extends Element>(selector: string) => (fixture.nativeElement as HTMLElement).querySelector<T>(selector);
+    const legend = () =>
+      Array.from(query('saved-legend')?.querySelectorAll('button') ?? [], (b) => b.textContent!.trim().replace(/\s+/g, ' '));
+    const graph = () =>
+      fixture.debugElement.query(By.directive(CustomGraphComponent)).componentInstance as CustomGraphComponent;
+    const press = (label: string) =>
+      Array.from((fixture.nativeElement as HTMLElement).querySelectorAll('button'))
+        .find((button) => button.textContent?.trim() === label)!
+        .click();
+    async function open(...files: File[]) {
+      const input = query<HTMLInputElement>('input[type="file"]')!;
+      const transfer = { files, value: 'C:\\fakepath\\file' };
+      Object.defineProperty(input, 'files', { configurable: true, get: () => transfer.files });
+      input.dispatchEvent(new Event('change'));
+      await vi.waitFor(async () => {
+        fixture.detectChanges();
+        await fixture.whenStable();
+        expect(legend().length + toasts().length).toBeGreaterThan(0);
+      });
+      fixture.detectChanges();
+    }
+    const toasts = () => TestBed.inject(ToastService).toasts();
+
+    it('opens several from files over the live graph, each with its legend entry, and selects their topics', async () => {
+      await mountLoaded();
+      await open(savedFile('Soft', dataTypeA, 60), savedFile('Stiff', dataTypeB, 90));
+
+      expect(legend()).toEqual(['A Soft', 'B Stiff']);
+      expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeA, dataTypeB]);
+    });
+
+    it('starts them where live plotting starts, in a window as long as the longest, keeping live points that long', async () => {
+      await mountLoaded();
+      const before = Date.now();
+      await open(savedFile('Soft', dataTypeA, 60), savedFile('Stiff', dataTypeB, 90));
+
+      const { min, max } = graph().xWindow()!;
+      expect(min).toBeGreaterThanOrEqual(before);
+      expect(max - min).toBe(90_000);
+      for (const { series, offsetMs } of graph().savedGraphs()) expect(series[0].times[0] + offsetMs!).toBe(min);
+      expect(graph().savedGraphs()[0].series[0].times[0]).toBe(LAST_WEEK);
+      expect(graph().graphConfig()).toMatchObject({ rangeMode: 'time', timeRangeMs: 90_000 });
+    });
+
+    it('adds to those already open, and clears them all', async () => {
+      await mountLoaded();
+      await open(savedFile('Soft', dataTypeA, 60));
+      await open(savedFile('Stiff', dataTypeA, 90));
+      await vi.waitFor(() => {
+        fixture.detectChanges();
+        expect(legend()).toEqual(['A Soft', 'B Stiff']);
+      });
+
+      press('Clear Saved');
+      fixture.detectChanges();
+
+      expect(legend()).toEqual([]);
+      expect(graph().xWindow()).toBeUndefined();
+      expect(graph().graphConfig().timeRangeMs).toBe(30_000);
+    });
+
+    it('says which file is not a saved graph, and opens the others', async () => {
+      await mountLoaded();
+      await open(new File(['{}'], 'preset.json'), savedFile('Soft', dataTypeA, 60));
+
+      expect(legend()).toEqual(['A Soft']);
+      expect(toasts().map(({ detail }) => detail)).toEqual(['preset.json']);
+    });
+
+    it('draws them in real time only, and keeps them for when it comes back', async () => {
+      await mountLoaded();
+      await open(savedFile('Soft', dataTypeA, 60));
+
+      fixture.componentInstance.onSelectPreset(5);
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      expect(legend()).toEqual([]);
+
+      fixture.componentInstance.onSetRealtime();
+      fixture.componentRef.changeDetectorRef.markForCheck();
+      fixture.detectChanges();
+      expect(legend()).toEqual(['A Soft']);
     });
   });
 

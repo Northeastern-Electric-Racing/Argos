@@ -9,11 +9,11 @@ import {
   BENCH_PERIOD_MS,
   BENCH_TOPICS,
   benchTopic,
-  benchValue,
   buildSavedGraph,
+  DENSE_DATA,
   dueTimes,
-  misalignmentPx,
-  SAVED_DURATION_MS
+  LAPS_DATA,
+  misalignmentPx
 } from './overlay-bench.utils';
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
@@ -60,7 +60,9 @@ declare global {
 
 /**
  * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099): the real graph in live mode, fed 10 synthetic
- * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`).
+ * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`), or
+ * several (`?saved=5`, #1141). `?topics=2` cuts the topics down to a number people would compare Runs by, and
+ * `?data=laps` plots three minutes of laps, smooth enough to follow, rather than the shared load.
  */
 @Component({
   selector: 'overlay-bench',
@@ -74,21 +76,25 @@ export default class OverlayBenchComponent {
   private readonly start = Date.now();
   private next = this.start;
   private stats = noStats();
+  private readonly params = inject(ActivatedRoute).snapshot.queryParamMap;
 
-  readonly topics: ObservableGraphInfo[] = Array.from({ length: BENCH_TOPICS }, (_, i) => ({
+  private readonly data = this.params.get('data') === 'laps' ? LAPS_DATA : DENSE_DATA;
+
+  readonly topics: ObservableGraphInfo[] = Array.from({ length: this.countParam('topics') ?? BENCH_TOPICS }, (_, i) => ({
     label: benchTopic(i),
     updates: new BehaviorSubject<GraphData[][]>([])
   }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
+  readonly savedGraphs = Array.from({ length: this.countParam('saved') ?? 0 }, (_, run) =>
+    buildSavedGraph(this.start, run, this.topics.length, this.data)
+  );
   // The saved graph's span, with or without it, so A/B runs plot the same axes
-  readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
+  readonly xWindow = { min: this.start, max: this.start + this.data.durationMs };
   readonly config = {
     maxPoints: 1000,
     yMin: null,
     yMax: null,
     rangeMode: 'time' as const,
-    timeRangeMs: SAVED_DURATION_MS
+    timeRangeMs: this.data.durationMs
   };
 
   constructor() {
@@ -109,7 +115,7 @@ export default class OverlayBenchComponent {
       delete window.overlayBench;
       delete document.body.dataset['ready'];
     });
-    if (!this.savedGraph.length) afterNextRender(() => requestAnimationFrame(() => this.ready()));
+    if (!this.savedGraphs.length) afterNextRender(() => requestAnimationFrame(() => this.ready()));
   }
 
   savedChartDrawn({ totalMs, chartMs }: SavedChartDraw): void {
@@ -120,13 +126,19 @@ export default class OverlayBenchComponent {
     this.ready();
   }
 
+  /** A whole number of at least 0 from the URL, or undefined. */
+  private countParam(name: string): number | undefined {
+    const count = Number(this.params.get(name) ?? NaN);
+    return Number.isInteger(count) && count >= 0 ? count : undefined;
+  }
+
   private ready(): void {
     document.body.dataset['ready'] = '1';
   }
 
   private feed(): void {
     for (const t of dueTimes(this.next, Date.now())) {
-      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: benchValue(i, t) }]]));
+      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: this.data.live(i, t, this.start) }]]));
       this.next = t + BENCH_PERIOD_MS;
     }
   }
