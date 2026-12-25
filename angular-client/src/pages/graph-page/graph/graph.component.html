@@ -7,8 +7,11 @@
     <argos-button label="Zoom In" size="sm" variant="tonal" [onClick]="zoomIn" [disabled]="!hasData()" />
     <argos-button label="Zoom Out" size="sm" variant="tonal" [onClick]="zoomOut" [disabled]="!zoomed()" />
     <argos-button label="Reset Zoom" size="sm" variant="tonal" [onClick]="resetZoom" [disabled]="!zoomed()" />
-    <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
+    @if (flags.isOn('save-graph-png')) {
+      <argos-button label="Save PNG" size="sm" variant="tonal" [onClick]="savePng" [disabled]="!hasData()" />
+    }
     <argos-button label="Save CSV" size="sm" variant="tonal" [onClick]="saveCsv" [disabled]="!hasData()" />
+    <argos-button label="Save / Open" size="sm" variant="tonal" ariaHaspopup="dialog" [onClick]="openSaveDialog" />
   </div>
   <!-- Chart.js sizes the canvas to this box (responsive, no fixed aspect ratio) -->
   <div class="relative min-h-0 w-full flex-auto">

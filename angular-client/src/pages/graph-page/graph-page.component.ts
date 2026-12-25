@@ -36,6 +36,7 @@ import { numberInputClass } from 'src/ui/recipes/number-input';
 import { injectIsMobile } from 'src/ui/layout/mobile';
 import { UiInputDirective } from 'src/ui/field/field.directive';
 import { FormsModule, NgModel } from '@angular/forms';
+import { decodeGraphSnapshot, GraphSnapshot, readGraphFragment, snapshotToGraphInfo } from 'src/utils/graph-snapshot.utils';
 
 @Component({
   selector: 'graph-page',
@@ -105,6 +106,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // GRAPH State variables
   realTime: boolean = true;
   run?: Run;
+  /** The saved graph on screen, whose data the selected topics show; undefined in other modes. */
+  savedGraph?: GraphSnapshot;
   // Historical-range state. Exactly one of these is set when the user is in historical mode.
   // Signals so derived computeds and downstream OnPush children update reliably even if
   // graph-page itself is later switched to OnPush change detection.
@@ -241,6 +244,43 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.onFaultPage = this.router.url.includes(appRoutes.faultsRoute());
     if (this.onFaultPage) this.initFaultPage();
     else this.initGeneralPage();
+
+    // Also on a link pasted into a tab already on this page, which changes only the fragment
+    this.route.fragment.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((fragment) => this.openGraphLink(fragment));
+  }
+
+  /** Shows the graph a link carries in its fragment, and takes it off the URL. */
+  private async openGraphLink(fragment: string | null) {
+    const encoded = readGraphFragment(fragment ?? '');
+    if (encoded === undefined) return;
+    this.router.navigate([], {
+      relativeTo: this.route,
+      fragment: undefined,
+      queryParamsHandling: 'preserve',
+      replaceUrl: true
+    });
+    try {
+      this.showSavedGraph(await decodeGraphSnapshot(encoded));
+      this.cdr.markForCheck();
+    } catch {
+      this.toastService.add({ severity: 'error', summary: 'Error', detail: 'This graph link is broken or incomplete.' });
+    }
+  }
+
+  showSavedGraph(graph: GraphSnapshot) {
+    this.isPaused = false;
+    this.run = undefined;
+    this.realTime = false;
+    this.clearHistoricalRangeState();
+    this.savedGraph = graph;
+    this.rightHeader = `Saved: ${graph.title || 'graph'}`;
+    // Selects its topics, in the URL too; processDataTypeSelection then draws them from the saved graph. A topic this
+    // server doesn't have (or hasn't loaded yet) is selected by name.
+    this.topicSelectionService.setSelectedDataTypes(
+      snapshotToGraphInfo(graph).map(
+        ({ label }) => this.dataTypes.find((dt) => dt.name === label) ?? { name: label, unit: '' }
+      )
+    );
   }
 
   // All memory in use should be discarded here.
@@ -298,6 +338,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
   // Reset graph state and switch into Run mode when a run is selected.
   onRunSelected = (run: Run) => {
     this.isPaused = false;
+    this.savedGraph = undefined;
 
     // Clear existing state first
     this.clearDataType();
@@ -318,6 +359,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
   private startHistoricalQuery() {
     this.isPaused = false;
+    this.savedGraph = undefined;
     this.run = undefined;
     this.realTime = false;
     this.selectedDataTypeValuesIsLoading = false;
@@ -378,6 +420,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
     this.clearDataType();
 
     this.run = undefined;
+    this.savedGraph = undefined;
     this.realTime = true;
     // Clear pause explicitly: today the only path back to RT is via the historical-mode
     // Realtime button (which goes through startHistoricalQuery — also clears pause), but
@@ -571,6 +614,13 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
     if (this.realTime) {
       this.processRealTimeDataTypeSelection(dataTypes);
+    } else if (this.savedGraph !== undefined) {
+      // Ahead of the fault check, since the fault page always has a fault. A topic the saved graph lacks stays empty.
+      const saved = snapshotToGraphInfo(this.savedGraph);
+      for (const { label, updates } of this.selectedDataTypeValuesSubject) {
+        const info = saved.find((topic) => topic.label === label);
+        if (info) updates.next(info.data);
+      }
     } else if (this.run !== undefined || this.selectedFault !== undefined || this.historicalRangeActive()) {
       this.processHistoricalDataTypeSelection(dataTypes); // ← pass whole array
     } else {
