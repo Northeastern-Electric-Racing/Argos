@@ -72,6 +72,26 @@ diesel migration generate --config-file diesel.argos.toml <migration_name>
 
 Write its `up.sql` and `down.sql`, then `diesel migration run --config-file diesel.argos.toml --database-url <ARGOS_DATABASE_URL>` applies it and regenerates `src/argos_schema.rs`.
 
+#### Experimental metadata:
+
+Data Argos collects as an experiment, which isn't car telemetry, is stored in the argos database as records: a time, a source (such as a viewer or a tire) and a JSON object. Each kind has its own partition, so there is nothing to migrate for a new one.
+
+```
+curl -X PUT localhost:8000/metadata/tire-temps
+curl -X POST localhost:8000/metadata/tire-temps -H 'content-type: application/json' \
+  -d '[{"timeMs": 1798120800000, "source": "front-left", "data": {"tempC": 71.5}}]'
+curl 'localhost:8000/metadata/tire-temps?from=1798120800000&to=1798124400000&source=front-left'
+curl 'localhost:8000/metadata/tire-temps/buckets?field=tempC&runId=12&buckets=200'
+curl localhost:8000/metadata
+curl -X POST localhost:8000/metadata/tire-temps/delete
+```
+
+- Records are read newest first, up to 1,000 at a time; pass a page's `next` as `before` for the page after it. `where={"page":"map"}` (URL-encoded) keeps those whose data contains it, and `runId` those between that run's start and the next run's.
+- A time and source hold one record per kind. Send a batch again after a timeout or a 503: what was already stored is counted under `duplicates` and left as it is. A request body is at most 2 MB.
+- `GET /metadata` gives each kind's size on disk and about how many records it holds, which can trail the writes by a few seconds.
+- Metadata has its own four connections. A request that can't get one in 2 seconds answers 503, and a query over 10 seconds answers 504.
+- `bench/metadata.mts` measures all of this against throwaway databases; its first lines say how to run it.
+
 #### Tests:
 
 - Unit tests need no database and run in parallel: `cargo test`.

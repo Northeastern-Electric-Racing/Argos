@@ -3,6 +3,7 @@
 
 mod data_service;
 mod data_type_service;
+mod metadata;
 mod run_service;
 mod test_utils;
 mod track_handler;

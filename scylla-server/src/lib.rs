@@ -71,6 +71,25 @@ impl ArgosPoolHandle {
     }
 }
 
+/// The argos database's pool for metadata alone, set with [`ArgosPoolHandle`]'s: apart from it, so metadata moving in
+/// bulk can't take the connections that tracks and laps need
+#[derive(Clone, Default)]
+pub struct MetadataPoolHandle(pub Arc<OnceLock<PoolHandle>>);
+
+impl MetadataPoolHandle {
+    pub async fn get(&self) -> Result<Database<'_>, ScyllaError> {
+        let unavailable = |reason: &str| {
+            ScyllaError::HttpError(StatusCode::SERVICE_UNAVAILABLE, reason.to_owned())
+        };
+        let Some(pool) = self.0.get() else {
+            return Err(unavailable("The argos database is unavailable"));
+        };
+        pool.get()
+            .await
+            .map_err(|_| unavailable("The argos database is down, or busy with other metadata"))
+    }
+}
+
 #[derive(clap::ValueEnum, Debug, PartialEq, Copy, Clone, Default)]
 #[repr(u8)]
 #[clap(rename_all = "kebab_case")]

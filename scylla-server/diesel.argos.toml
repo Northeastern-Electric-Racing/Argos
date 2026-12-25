@@ -2,6 +2,8 @@
 
 [print_schema]
 file = "src/argos_schema.rs"
+# a metadata kind's partition, which scylla adds as it runs
+filter = { except_tables = ["^metadata_[0-9]+$"] }
 
 [migrations_directory]
 dir = "./argos_migrations"
