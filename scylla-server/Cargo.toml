@@ -15,7 +15,7 @@ unused-async = "allow" # cant handle axum callbacks
 missing-errors-doc = "allow"
 
 [dependencies]
-diesel = { version = "2.3", features = ["postgres", "chrono"] }
+diesel = { version = "2.3", features = ["postgres", "chrono", "serde_json"] }
 dotenvy = "0.15"
 serde = "1.0.228"
 protobuf-codegen = "3.7.1"

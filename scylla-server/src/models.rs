@@ -100,3 +100,45 @@ pub struct NewLap {
     pub startMs: f64,
     pub endMs: f64,
 }
+
+/// One record of experimental metadata; its kind is known by where it was read from
+#[derive(Queryable, Debug, Selectable)]
+#[diesel(table_name = crate::argos_schema::metadata)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct MetadataRecord {
+    pub time: DateTime<Utc>,
+    pub source: String,
+    pub data: serde_json::Value,
+}
+
+/// A kind of metadata and what it holds
+#[derive(QueryableByName, Debug)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct MetadataKindSummary {
+    #[diesel(sql_type = diesel::sql_types::Text)]
+    pub name: String,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub approxRecords: i64,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub bytes: i64,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
+    pub oldest: Option<DateTime<Utc>>,
+    #[diesel(sql_type = diesel::sql_types::Nullable<diesel::sql_types::Timestamptz>)]
+    pub newest: Option<DateTime<Utc>>,
+}
+
+/// A numeric field's values over one span of time
+#[derive(QueryableByName, Debug)]
+#[diesel(check_for_backend(diesel::pg::Pg))]
+pub struct MetadataBucket {
+    #[diesel(sql_type = diesel::sql_types::Timestamptz)]
+    pub start: DateTime<Utc>,
+    #[diesel(sql_type = diesel::sql_types::BigInt)]
+    pub count: i64,
+    #[diesel(sql_type = diesel::sql_types::Double)]
+    pub min: f64,
+    #[diesel(sql_type = diesel::sql_types::Double)]
+    pub mean: f64,
+    #[diesel(sql_type = diesel::sql_types::Double)]
+    pub max: f64,
+}

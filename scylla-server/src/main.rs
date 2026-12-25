@@ -17,12 +17,14 @@ use diesel_async::{AsyncConnection, AsyncPgConnection};
 use diesel_migrations::{EmbeddedMigrations, MigrationHarness, embed_migrations};
 use dotenvy::dotenv;
 use scylla_server::{
-    ArgosPoolHandle, BATCH_UPSERT_TIME, DATA_UPLOAD_DISABLE, RATE_LIMIT_MODE, RateLimitMode,
-    SOCKET_DISCARD_PERCENT, STATIC_RATE_LIMIT_VALUE, SirenSendable, argos_database, build_pool,
+    ArgosPoolHandle, BATCH_UPSERT_TIME, DATA_UPLOAD_DISABLE, MetadataPoolHandle, RATE_LIMIT_MODE,
+    RateLimitMode, SOCKET_DISCARD_PERCENT, STATIC_RATE_LIMIT_VALUE, SirenSendable, argos_database,
+    build_pool,
     controllers::{
         self, OutputDirectory, VideoSuffix,
         car_command_controller::{self},
         data_type_controller, file_insertion_controller,
+        metadata_controller::metadata_router,
         rule_controller::rule_router,
         run_controller, scylla_config_controller, trace_controller, track_controller,
         video_streamer_controller::{self},
@@ -219,11 +221,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Argos-only data must never hold up telemetry, so its database connects in the background; until then the map
     // has no tracks
     let argos_pool = ArgosPoolHandle::default();
+    let metadata_pool = MetadataPoolHandle::default();
     let tracks_changed = TracksChanged::default();
     if let Ok(argos_database_url) = std::env::var("ARGOS_DATABASE_URL") {
         tokio::spawn(argos_database::keep_connecting(
             argos_database_url,
             argos_pool.clone(),
+            metadata_pool.clone(),
             tracks_changed.clone(),
         ));
     } else {
@@ -445,6 +449,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .layer(DefaultBodyLimit::disable()),
         )
         .merge(rule_router(rules_manager))
+        .merge(metadata_router(metadata_pool))
         // for CORS handling
         .layer(
             CorsLayer::new()

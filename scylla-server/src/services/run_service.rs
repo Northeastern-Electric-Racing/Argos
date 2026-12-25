@@ -32,6 +32,28 @@ pub async fn get_run_by_id(
     run.find(run_id).first::<Run>(db).await.optional()
 }
 
+/// Gets when a run was: from its start to the next run's
+/// * `db` - The database connection to use
+/// * `run_id` - The id of the run
+///   returns: A result containing the start and end, which is None for the last run, (or None if no run has that id) or
+///   the `QueryError` propogated by the db
+pub async fn get_run_span(
+    db: &mut Database<'_>,
+    run_id: i32,
+) -> Result<Option<(DateTime<Utc>, Option<DateTime<Utc>>)>, diesel::result::Error> {
+    let Some(found) = get_run_by_id(db, run_id).await? else {
+        return Ok(None);
+    };
+    let end = run
+        .filter(time.gt(found.time))
+        .select(time)
+        .order(time.asc())
+        .first(db)
+        .await
+        .optional()?;
+    Ok(Some((found.time, end)))
+}
+
 /// Creates a run
 /// * `db` - The prisma client to make the call to
 /// * `timestamp` - time when the run starts
