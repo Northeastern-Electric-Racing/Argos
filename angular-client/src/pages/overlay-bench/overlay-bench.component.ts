@@ -11,9 +11,11 @@ import {
   benchTopic,
   benchValue,
   buildSavedGraph,
+  DrawnChart,
   dueTimes,
-  misalignmentPx,
-  SAVED_DURATION_MS
+  largestMisalignmentPx,
+  SAVED_DURATION_MS,
+  swingValue
 } from './overlay-bench.utils';
 
 /** The harness bench/overlay-bench.mjs drives: zoom and pan through the live chart's zoom plugin. */
@@ -26,9 +28,9 @@ type OverlayBench = {
    * The saved chart's redraws since the last reset (`true` resets), for the harness' savedLayer section, to show it
    * redraws on view changes only and what each costs. drawMs: thinning plus Chart.js's update and draw calls, all on
    * the main thread, in the live chart's update; scriptMs: Chart.js's part alone. lagsMs stays empty: the saved chart
-   * is drawn in the same task as the live update that moved the view, so the two commit in the same frame.
-   * misalignPx: how far out of line with the live chart each redraw left it (see misalignmentPx); misalignNowPx: how
-   * far it is now, between redraws, as a live frame that moved the view without one would leave it.
+   * is moved in the same task as the live update that moved the view, so the two commit in the same frame.
+   * misalignPx: how far out of line with the live chart each redraw left it (see largestMisalignmentPx);
+   * misalignNowPx: how far it is now, between redraws, as a live frame that moved the view without one leaves it.
    */
   savedLayerStats(reset?: boolean): SavedLayerStats;
 };
@@ -43,13 +45,24 @@ type SavedLayerStats = {
 
 const noStats = (): SavedLayerStats => ({ drawMs: [], scriptMs: [], lagsMs: [], misalignPx: [] });
 
-/** How far out of line the page's saved chart is with its live chart, or null without a saved chart. */
+/** A chart's scales, and its canvas's box on the page as laid out, transforms included. */
+function drawnChart(canvas: HTMLCanvasElement): DrawnChart | undefined {
+  const chart = Chart.getChart(canvas);
+  return chart && { scales: chart.scales, width: chart.width, height: chart.height, box: canvas.getBoundingClientRect() };
+}
+
+/**
+ * How far out of line the saved chart on the page is with its live chart, or null without one. Read from the page, not
+ * from the graph, so it measures #1099's one canvas and #1142's sliding tiles alike.
+ */
 function misalignmentNow(): number | null {
-  const savedCanvas = document.querySelector<HTMLCanvasElement>('graph canvas[data-layer="saved"]');
-  const liveCanvas = document.querySelector<HTMLCanvasElement>('graph canvas:not([data-layer])');
-  const saved = savedCanvas && Chart.getChart(savedCanvas);
-  const live = liveCanvas && Chart.getChart(liveCanvas);
-  return saved && live ? misalignmentPx(saved, live) : null;
+  const canvases = Array.from(document.querySelectorAll<HTMLCanvasElement>('graph canvas'));
+  const isSaved = (canvas: HTMLCanvasElement) => canvas.closest('[data-layer="saved"]') !== null;
+  const [live] = canvases.filter((canvas) => !isSaved(canvas)).map(drawnChart);
+  const saved = canvases
+    .filter((canvas) => isSaved(canvas) && canvas.checkVisibility({ visibilityProperty: true }))
+    .flatMap((canvas) => drawnChart(canvas) ?? []);
+  return live && saved.length ? largestMisalignmentPx(saved, live) : null;
 }
 
 declare global {
@@ -59,8 +72,11 @@ declare global {
 }
 
 /**
- * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099): the real graph in live mode, fed 10 synthetic
- * topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph (`?saved=1`).
+ * Dev-only benchmark page for the graph-overlay spikes (#1090-#1093, #1099, #1142): the real graph in live mode, fed 10
+ * synthetic topics at 100 Hz through the per-topic series the graph page builds, over a 20-minute saved graph
+ * (`?saved=1`). The time window is the saved graph's 20 minutes, or, with `&window=<seconds>`, that long and scrolling
+ * to end at the newest point, as on the graph page. `&swing=1` grows and shrinks the lines, so scrolling keeps
+ * changing the y range too; `&axes=multi` gives each topic its own y-axis.
  */
 @Component({
   selector: 'overlay-bench',
@@ -71,6 +87,7 @@ declare global {
 })
 export default class OverlayBenchComponent {
   private graph = viewChild.required(CustomGraphComponent);
+  private readonly params = inject(ActivatedRoute).snapshot.queryParamMap;
   private readonly start = Date.now();
   private next = this.start;
   private stats = noStats();
@@ -79,16 +96,19 @@ export default class OverlayBenchComponent {
     label: benchTopic(i),
     updates: new BehaviorSubject<GraphData[][]>([])
   }));
-  readonly savedGraph =
-    inject(ActivatedRoute).snapshot.queryParamMap.get('saved') === '1' ? buildSavedGraph(this.start) : [];
-  // The saved graph's span, with or without it, so A/B runs plot the same axes
-  readonly xWindow = { min: this.start, max: this.start + SAVED_DURATION_MS };
+  private readonly valueAt = this.params.get('swing') === '1' ? swingValue : benchValue;
+  readonly savedGraph = this.params.get('saved') === '1' ? buildSavedGraph(this.start, this.valueAt) : [];
+  /** The scrolling window's length, or 0 for a fixed one. */
+  private readonly windowMs = Number(this.params.get('window') ?? 0) * 1000;
+  // Fixed, the saved graph's span, with or without it, so A/B runs plot the same axes
+  readonly xWindow = this.windowMs ? undefined : { min: this.start, max: this.start + SAVED_DURATION_MS };
+  readonly multipleYAxes = this.params.get('axes') === 'multi';
   readonly config = {
     maxPoints: 1000,
     yMin: null,
     yMax: null,
     rangeMode: 'time' as const,
-    timeRangeMs: SAVED_DURATION_MS
+    timeRangeMs: this.windowMs || SAVED_DURATION_MS
   };
 
   constructor() {
@@ -126,7 +146,7 @@ export default class OverlayBenchComponent {
 
   private feed(): void {
     for (const t of dueTimes(this.next, Date.now())) {
-      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: benchValue(i, t) }]]));
+      this.topics.forEach((topic, i) => topic.updates.next([[{ x: t, y: this.valueAt(i, t) }]]));
       this.next = t + BENCH_PERIOD_MS;
     }
   }
