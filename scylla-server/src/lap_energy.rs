@@ -91,6 +91,18 @@ impl EnergyMeter {
         Some(self.wh_at(end_ms)? - self.wh_at(start_ms)?)
     }
 
+    /// The Wh used from `start_ms` to `end_ms`, the newest GPS fix of a lap still being driven. The motor controller's
+    /// readings arrive apart from the fixes, so the newest is often a little older than the fix, and the energy so far
+    /// then ends at the reading. More than a gap older leaves the energy unknown
+    #[must_use]
+    pub fn energy_so_far_wh(&self, start_ms: f64, end_ms: f64) -> Option<f64> {
+        self.energy_wh(start_ms, end_ms).or_else(|| {
+            let newest = self.readings[..self.first_from(end_ms)].last()?;
+            (end_ms - newest.time_ms <= MAX_GAP_MS)
+                .then(|| self.energy_wh(start_ms, newest.time_ms))?
+        })
+    }
+
     /// The index of the first reading at or after `time_ms`
     fn first_from(&self, time_ms: f64) -> usize {
         self.readings

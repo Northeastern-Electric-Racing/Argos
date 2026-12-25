@@ -1,7 +1,12 @@
-use std::{collections::BTreeMap, sync::Arc, time::Duration};
+use std::{
+    collections::{BTreeMap, HashSet},
+    sync::Arc,
+    time::Duration,
+};
 
 use serde::Serialize;
-use socketioxide::{BroadcastError, SocketIo};
+use serde_json::json;
+use socketioxide::{BroadcastError, SocketIo, socket::Sid};
 use tokio::sync::{Mutex, MutexGuard, Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, trace, warn};
@@ -10,7 +15,10 @@ use crate::{
     ArgosPoolHandle, ClientData,
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine, is_dropout},
+    lap_profile::{LapPath, LapProfile},
+    lap_timing::{
+        GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine, is_dropout,
+    },
     models::NewLap,
     services::{lap_service, track_service},
     transformers::track_transformer::PublicTrack,
@@ -18,6 +26,8 @@ use crate::{
 
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
+/// `laps` without its completed laps
+const LIVE_LAPS_SOCKET_KEY: &str = "live_laps";
 
 /// GPS fixes queue behind a track load in this task, so a database that stops answering must not hold it longer
 const LOAD_TRACKS_TIMEOUT: Duration = Duration::from_secs(1);
@@ -48,15 +58,40 @@ pub struct MeteredLap {
     /// Less regen; none while the motor controller's readings have a gap in the lap or don't yet cover it
     #[serde(rename = "energyWh")]
     pub energy_wh: Option<f64>,
+    /// Along the lap's GPS fixes, from crossing to crossing: this and the profile are for the live lap's Δ best, and the
+    /// client doesn't get them
+    #[serde(skip)]
+    pub distance_m: f64,
+    /// When the car was how far along the lap
+    #[serde(skip)]
+    pub profile: LapProfile,
+}
+
+/// The lap being driven on one track, as sent to the client: from its start crossing to the run's newest fix
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LiveLap {
+    #[serde(rename = "startMs")]
+    pub start_ms: f64,
+    #[serde(rename = "lastFixMs")]
+    pub last_fix_ms: f64,
+    /// As a completed lap's, from `start_ms` to `last_fix_ms`
+    #[serde(rename = "energyWh")]
+    pub energy_wh: Option<f64>,
+    /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
+    /// none in the first lap or once the lap is untimed
+    #[serde(rename = "deltaBestMs")]
+    pub delta_best_ms: Option<f64>,
 }
 
 /// The current run's laps on each track, as sent to the client
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Default, PartialEq)]
 pub struct RunLaps {
     #[serde(rename = "runId")]
     pub run_id: i32,
     /// By track id
     pub laps: BTreeMap<i32, Vec<MeteredLap>>,
+    /// By track id: the lap being driven
+    pub live: BTreeMap<i32, LiveLap>,
 }
 
 /// The current run's GPS fixes and the laps they time on each track with a start line, with the energy each lap
@@ -135,20 +170,57 @@ impl LiveRun {
         self.fixes.clone()
     }
 
-    /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends
+    /// The run's laps as of `latest_ms`, the time of the last datapoint received on any topic. Every lap is measured
+    /// again on each call, as its energy can still arrive after it ends
     #[must_use]
-    pub fn run_laps(&self) -> RunLaps {
-        let metered = |&lap: &Lap| MeteredLap {
+    pub fn run_laps(&self, latest_ms: f64) -> RunLaps {
+        let mut run_laps = RunLaps {
+            run_id: self.run_id,
+            laps: BTreeMap::new(),
+            live: BTreeMap::new(),
+        };
+        for (&track_id, timer) in &self.timers {
+            let laps: Vec<MeteredLap> = timer.laps().iter().map(|&lap| self.metered(lap)).collect();
+            if let Some(live) = self.live_lap(timer, &laps, latest_ms) {
+                run_laps.live.insert(track_id, live);
+            }
+            run_laps.laps.insert(track_id, laps);
+        }
+        run_laps
+    }
+
+    /// The lap being driven after `timer`'s completed `laps`, if one is open. One that began more than [`MAX_LAP_MS`]
+    /// before `latest_ms` is left out, as a car parked with its GPS off never ends its lap
+    fn live_lap(&self, timer: &LapTimer, laps: &[MeteredLap], latest_ms: f64) -> Option<LiveLap> {
+        let start_ms = timer.open_lap_start_ms()?;
+        let last_fix_ms = self.fixes.last()?.time_ms;
+        if latest_ms - start_ms > MAX_LAP_MS {
+            return None;
+        }
+        let path = LapPath::new(&self.fixes, start_ms, last_fix_ms);
+        let distance_m = path.distance_m();
+        // its distance across a dropout is a guess
+        let best_ms = if timer.dropout_in_lap() {
+            None
+        } else {
+            best_elapsed_ms(laps, distance_m)
+        };
+        Some(LiveLap {
+            start_ms,
+            last_fix_ms,
+            energy_wh: self.energy.energy_so_far_wh(start_ms, last_fix_ms),
+            delta_best_ms: best_ms.map(|best_ms| last_fix_ms - start_ms - best_ms),
+        })
+    }
+
+    /// A completed lap as sent to the client, with its energy and its path along the run's fixes
+    fn metered(&self, lap: Lap) -> MeteredLap {
+        let path = LapPath::new(&self.fixes, lap.start_ms, lap.end_ms);
+        MeteredLap {
             lap,
             energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
-        };
-        RunLaps {
-            run_id: self.run_id,
-            laps: self
-                .timers
-                .iter()
-                .map(|(&track_id, timer)| (track_id, timer.laps().iter().map(metered).collect()))
-                .collect(),
+            distance_m: path.distance_m(),
+            profile: path.profile(),
         }
     }
 
@@ -174,6 +246,15 @@ impl LiveRun {
     }
 }
 
+/// When the fastest of `laps` reached `distance_m`, read from its profile; its whole time for a distance past its end
+fn best_elapsed_ms(laps: &[MeteredLap], distance_m: f64) -> Option<f64> {
+    let best = laps
+        .iter()
+        .min_by(|left, right| left.lap.duration_ms.total_cmp(&right.lap.duration_ms))?;
+    best.profile
+        .elapsed_at(distance_m, best.distance_m, best.lap.duration_ms)
+}
+
 /// Takes one reading of a run: its run id, time in ms and value
 type PushReading = fn(&mut LiveRun, i32, f64, f64);
 
@@ -194,7 +275,7 @@ fn plausible(previous: GpsFix, fix: GpsFix) -> bool {
 }
 
 /// Whether `to` is over [`JUMP_M`] further from `from` than the car could have come
-fn is_jump(from: GpsFix, to: GpsFix) -> bool {
+pub(crate) fn is_jump(from: GpsFix, to: GpsFix) -> bool {
     out_of_reach_m(from, to) > JUMP_M
 }
 
@@ -205,7 +286,8 @@ fn out_of_reach_m(from: GpsFix, to: GpsFix) -> f64 {
 }
 
 /// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor
-/// controller's readings, and sends every client the tracks and those laps each second and whenever the tracks change
+/// controller's readings, and sends the clients the tracks and the laps each second and whenever the tracks change (see
+/// [`send`])
 pub async fn track_handler(
     cancel_token: CancellationToken,
     mut data_channel: broadcast::Receiver<ClientData>,
@@ -218,6 +300,10 @@ pub async fn track_handler(
     let mut tracks: Vec<PublicTrack> = Vec::new();
     let mut tracks_current = false;
     let mut send_interval = tokio::time::interval(Duration::from_secs(1));
+    // The time of the last datapoint received, on any topic, to age out a live lap the car stopped driving. The last,
+    // not the largest, so one datapoint stamped far ahead can't hide the live lap past the next one
+    let mut latest_ms = f64::NEG_INFINITY;
+    let mut sent = Default::default();
     loop {
         tokio::select! {
             // queued data first, so a slow track load on a tick can't leave GPS fixes waiting behind the next one
@@ -229,13 +315,14 @@ pub async fn track_handler(
             },
             () = tracks_changed.notified() => {
                 tracks_current = reload_tracks(&argos_pool, &mut tracks, &live_run).await;
-                send(&io, &tracks, &live_run).await;
+                send(&io, &tracks, &live_run, latest_ms, &mut sent).await;
             },
             res = data_channel.recv() => {
                 match res {
                     Ok(data) => {
                         let (run_id, timestamp_us) = (data.run_id, data.timestamp.timestamp_micros());
                         let time_ms = timestamp_us as f64 / 1000.0;
+                        latest_ms = time_ms;
                         match (data.name.as_str(), &data.values[..]) {
                             (GPS_LOCATION_TOPIC, &[lat, lon, ..]) => following(&live_run, run_id, &argos_pool)
                                 .await
@@ -263,7 +350,7 @@ pub async fn track_handler(
                 if !tracks_current {
                     tracks_current = reload_tracks(&argos_pool, &mut tracks, &live_run).await;
                 }
-                send(&io, &tracks, &live_run).await;
+                send(&io, &tracks, &live_run, latest_ms, &mut sent).await;
             },
         }
     }
@@ -348,9 +435,31 @@ async fn save_laps(argos_pool: ArgosPoolHandle, laps: Vec<NewLap>) {
     }
 }
 
-async fn send(io: &SocketIo, tracks: &[PublicTrack], live_run: &Mutex<LiveRun>) {
+/// Sends every client the tracks and the laps. The completed laps of a long run are large enough to fill the pit's Wi-Fi
+/// and hold back the GPS fixes, so a client that has the latest gets just the laps being driven. `last_sent` is the laps
+/// as last sent, and `had_by` the clients that have its completed ones
+async fn send(
+    io: &SocketIo,
+    tracks: &[PublicTrack],
+    live_run: &Mutex<LiveRun>,
+    latest_ms: f64,
+    (last_sent, had_by): &mut (RunLaps, HashSet<Sid>),
+) {
     emit(io, TRACKS_SOCKET_KEY, tracks).await;
-    emit(io, LAPS_SOCKET_KEY, &live_run.lock().await.run_laps()).await;
+    let run_laps = live_run.lock().await.run_laps(latest_ms);
+    if (last_sent.run_id, &last_sent.laps) != (run_laps.run_id, &run_laps.laps) {
+        had_by.clear();
+    }
+    let live = json!({ "runId": run_laps.run_id, "live": run_laps.live });
+    for socket in io.sockets() {
+        // a failure is routine, as in `emit`: a client still connecting or with no room gets them next time
+        if had_by.contains(&socket.id) {
+            socket.emit(LIVE_LAPS_SOCKET_KEY, &live).ok();
+        } else if socket.emit(LAPS_SOCKET_KEY, &run_laps).is_ok() {
+            had_by.insert(socket.id);
+        }
+    }
+    *last_sent = run_laps;
 }
 
 /// Logs a failed emit as `send_socket_msg` does: a transmit error is routine, any other is a bug

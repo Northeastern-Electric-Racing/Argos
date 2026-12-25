@@ -1,15 +1,19 @@
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
+use engineioxide::Packet;
 use scylla_server::{
     ArgosPoolHandle, ClientData, PoolHandle,
     lap_energy::{DC_CURRENT_TOPIC, INPUT_VOLTAGE_TOPIC},
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, METRES_PER_DEGREE, TimingLine},
-    track_handler::{LiveRun, LiveRunHandle, TracksChanged, track_handler},
+    lap_timing::{
+        GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
+    },
+    track_handler::{LiveLap, LiveRun, LiveRunHandle, TracksChanged, track_handler},
     transformers::track_transformer::PublicTrack,
 };
+use serde_json::json;
 use socketioxide::{SocketIo, extract::SocketRef};
-use tokio::sync::broadcast;
+use tokio::sync::{broadcast, mpsc::Receiver};
 use tokio_util::sync::CancellationToken;
 
 const LINE_LON: f64 = -71.0;
@@ -75,7 +79,7 @@ fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> Timed {
 
 /// The times and energy of the run's laps on `track_id`
 fn laps_on(live_run: &LiveRun, track_id: i32) -> Vec<Timed> {
-    live_run.run_laps().laps[&track_id]
+    live_run.run_laps(0.0).laps[&track_id]
         .iter()
         .map(|metered| (metered.lap, metered.energy_wh))
         .collect()
@@ -110,13 +114,13 @@ fn laps_are_timed_on_every_track_with_a_start_line_as_fixes_arrive() {
 
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
-    assert_eq!(live_run.run_laps().run_id, 3);
+    assert_eq!(live_run.run_laps(0.0).run_id, 3);
     assert_eq!(
         laps_on(&live_run, 7),
         [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
     assert_eq!(laps_on(&live_run, 8), []);
-    assert!(!live_run.run_laps().laps.contains_key(&9));
+    assert!(!live_run.run_laps(0.0).laps.contains_key(&9));
 }
 
 #[test]
@@ -163,11 +167,50 @@ fn a_fix_no_newer_than_the_last_is_dropped() {
 fn setting_the_tracks_times_the_run_so_far() {
     let mut live_run = LiveRun::default();
     push_seconds(&mut live_run, 3, &[0, 2, 4]);
-    assert_eq!(live_run.run_laps().laps, BTreeMap::new());
+    assert_eq!(live_run.run_laps(0.0).laps, BTreeMap::new());
 
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
     assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
+}
+
+/// Metres from the line to a fix either side of it
+fn half_step_m() -> f64 {
+    STEP * 42_f64.to_radians().cos() * METRES_PER_DEGREE
+}
+
+fn assert_near(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-6, "{actual} vs {expected}");
+}
+
+#[test]
+fn each_lap_is_measured_along_its_fixes() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4]);
+
+    let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
+    // from the line out to a fix and back
+    assert_near(laps[0].distance_m, 2.0 * half_step_m());
+}
+
+#[test]
+fn moving_the_start_line_measures_the_retimed_laps_from_their_new_crossings() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8]);
+
+    // a quarter of the way to the fixes east of it, so the run crosses it at 1.5, 2.5, 5.5 and 6.5 s, and only the lap
+    // from 2.5 to 5.5 s is long enough to time
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON + STEP / 2.0)))]);
+
+    let laps = live_run.run_laps(0.0).laps.remove(&7).unwrap();
+    assert_eq!(
+        laps.iter().map(|lap| lap.lap).collect::<Vec<_>>(),
+        [lap(2500.0, 5500.0).0]
+    );
+    assert_near(laps[0].distance_m, 3.0 * half_step_m());
 }
 
 #[test]
@@ -185,8 +228,149 @@ fn a_new_run_starts_its_laps_and_their_energy_over() {
         push_seconds(&mut live_run, 4, seconds);
         push_seconds(&mut fresh, 4, seconds);
 
-        assert_eq!(live_run.run_laps(), fresh.run_laps());
+        assert_eq!(live_run.run_laps(0.0), fresh.run_laps(0.0));
     }
+}
+
+/// A live lap's start, newest fix and energy so far, what the live lap tests here check of it
+type LiveTimed = (f64, f64, Option<f64>);
+
+/// The run's live laps as of `latest_ms`, by track
+fn live_laps(live_run: &LiveRun, latest_ms: f64) -> BTreeMap<i32, LiveTimed> {
+    live_run
+        .run_laps(latest_ms)
+        .live
+        .into_iter()
+        .map(|(track_id, live)| (track_id, (live.start_ms, live.last_fix_ms, live.energy_wh)))
+        .collect()
+}
+
+/// Track 7's lap being driven since `start_ms`, as of the fix at `last_fix_ms`
+fn live_on_7(start_ms: f64, last_fix_ms: f64, energy_wh: Option<f64>) -> BTreeMap<i32, LiveTimed> {
+    BTreeMap::from([(7, (start_ms, last_fix_ms, energy_wh))])
+}
+
+/// A run timed on track 7 with fixes at 0, 2, 4 and 6 s: laps from 1 to 3 s and 3 to 5 s, and one open since 5 s
+fn run_driving_since_5_s() -> LiveRun {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[
+        track(7, Some(start_line(LINE_LON))),
+        track(8, Some(start_line(LINE_LON + 1.0))),
+    ]);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+    live_run
+}
+
+#[test]
+fn there_is_no_live_lap_before_the_first_start_crossing() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    push_seconds(&mut live_run, 3, &[0]);
+
+    assert_eq!(live_laps(&live_run, 0.0), BTreeMap::new());
+}
+
+#[test]
+fn a_separate_finish_line_ends_the_live_lap_until_the_next_start_crossing() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[PublicTrack {
+        finish_line: Some(start_line(LINE_LON + 2.0 * STEP)),
+        ..track(7, Some(start_line(LINE_LON)))
+    }]);
+    // east over the start line at 1 s and the finish line at 3 s, then back over them at 5 and 7 s
+    let mut live_after = |second: i64, steps_east: f64| {
+        let point = GeoPoint {
+            lat: 42.0,
+            lon: LINE_LON + steps_east * STEP,
+        };
+        let time_ms = second as f64 * 1000.0;
+        live_run.push(3, fix_at(point, time_ms));
+        live_laps(&live_run, time_ms)
+    };
+
+    assert_eq!(live_after(0, -1.0), BTreeMap::new());
+    assert_eq!(live_after(2, 1.0), live_on_7(1000.0, 2000.0, None));
+    assert_eq!(live_after(4, 3.0), BTreeMap::new());
+    assert_eq!(live_after(6, 1.0), BTreeMap::new());
+    assert_eq!(live_after(8, -1.0), live_on_7(7000.0, 8000.0, None));
+}
+
+#[test]
+fn the_live_lap_runs_from_the_last_start_crossing_to_the_newest_fix_on_each_track_driven() {
+    let live_run = run_driving_since_5_s();
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5000.0, 6000.0, None)
+    );
+}
+
+#[test]
+fn the_live_laps_energy_so_far_is_net_of_regen_and_none_across_a_gap() {
+    let mut live_run = run_driving_since_5_s();
+    push_power(&mut live_run, 3, 0, 5000);
+    // 7 readings of regen after 5 s, each giving back 1 Wh
+    push_current(&mut live_run, 3, 5125, 6000, -AMPS);
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5000.0, 6000.0, Some(-7.0))
+    );
+
+    let mut live_run = run_driving_since_5_s();
+    push_power(&mut live_run, 3, 0, 5000);
+    push_power(&mut live_run, 3, 5625, 6000);
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5000.0, 6000.0, None)
+    );
+}
+
+#[test]
+fn the_live_laps_energy_so_far_ends_at_the_newest_reading_while_the_readings_catch_up_with_the_fix()
+{
+    let mut live_run = run_driving_since_5_s();
+    push_power(&mut live_run, 3, 0, 5875);
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5000.0, 6000.0, Some(7.0))
+    );
+
+    // readings that stopped longer before the fix than a gap in them are a gap
+    let mut live_run = run_driving_since_5_s();
+    push_power(&mut live_run, 3, 0, 5375);
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5000.0, 6000.0, None)
+    );
+}
+
+#[test]
+fn moving_the_start_line_times_the_live_lap_again() {
+    let mut live_run = run_driving_since_5_s();
+
+    // a quarter of the way from the fix at 6 s back to the one at 4 s, so the car crossed it at 5.5 s
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON + STEP / 2.0)))]);
+
+    assert_eq!(
+        live_laps(&live_run, 6000.0),
+        live_on_7(5500.0, 6000.0, None)
+    );
+}
+
+#[test]
+fn a_live_lap_ages_out_once_it_began_longer_than_a_lap_before_the_last_datapoint() {
+    let live_run = run_driving_since_5_s();
+
+    // the GPS is off, but the motor controller still reports
+    assert_eq!(
+        live_laps(&live_run, 5000.0 + MAX_LAP_MS),
+        live_on_7(5000.0, 6000.0, None)
+    );
+    assert_eq!(live_laps(&live_run, 5001.0 + MAX_LAP_MS), BTreeMap::new());
 }
 
 /// A fix at `point` at `time_ms`
@@ -257,6 +441,66 @@ fn a_small_shift_that_lasts_drops_only_the_fix_it_shows_in() {
     assert_eq!(live_run.trace(3), [&fixes[..5], &fixes[6..]].concat());
 }
 
+#[test]
+fn a_jump_longer_than_a_dropout_ends_the_laps_delta_best() {
+    // off the course from 6.5 s, and taken as the car's place once that's 2 s past its last one
+    let jumped = live_after(&[off_course(6500.0), off_course(8100.0), fix(9), fix(11)]);
+
+    assert_eq!(jumped.delta_best_ms, None);
+}
+
+/// Track 7's live lap once `live_run` has taken `fixes` after the fixes at 0, 2, 4 and 6 s: laps from 1 to 3 and 3 to
+/// 5 s, the line to the fix east of it and back at the same speed, and the lap being driven since 5 s
+fn live_after(fixes: &[GpsFix]) -> LiveLap {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+    for &fix in fixes {
+        live_run.push(3, fix);
+    }
+    live_run.run_laps(10_000.0).live.remove(&7).unwrap()
+}
+
+/// To the millisecond the best lap's profile is kept to
+fn assert_ms(actual: Option<f64>, expected: f64) {
+    let actual = actual.unwrap();
+    assert!((actual - expected).abs() < 1.0, "{actual} vs {expected}");
+}
+
+#[test]
+fn the_live_lap_is_timed_against_the_best_lap_at_the_same_distance() {
+    // at the fix east of the line at 6 s, as fast as the best lap
+    assert_ms(live_after(&[]).delta_best_ms, 0.0);
+    // still there a second later, so a second behind
+    assert_ms(live_after(&[fix(7)]).delta_best_ms, 1000.0);
+}
+
+#[test]
+fn there_is_no_delta_best_in_the_first_lap() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    push_seconds(&mut live_run, 3, &[0, 2]);
+
+    assert_eq!(live_run.run_laps(2000.0).live[&7].delta_best_ms, None);
+}
+
+#[test]
+fn past_the_best_laps_distance_the_live_lap_is_timed_against_its_whole_time() {
+    // 3 s in and past the 2 s best lap's 2 half steps
+    assert_ms(
+        live_after(&[east_of_line(3.0 * half_step_m(), 8000.0)]).delta_best_ms,
+        1000.0,
+    );
+}
+
+#[test]
+fn the_live_lap_has_no_delta_best_once_the_gps_drops_out_in_it() {
+    // 3 s without a fix and just over 10 m on, still short of the best lap's distance
+    let live = live_after(&[east_of_line(half_step_m() + 10.05, 9000.0)]);
+
+    assert_eq!(live.delta_best_ms, None);
+}
+
 /// A fix `metres` east of the line, level with its middle, at `time_ms`
 fn east_of_line(metres: f64, time_ms: f64) -> GpsFix {
     fix_at(
@@ -296,7 +540,7 @@ fn a_jump_past_the_speed_limit_and_gps_jitter_is_dropped_and_times_no_lap() {
     live_run.push(3, east_of_line(-5.5, 3100.0));
 
     assert_eq!(live_run.trace(3), fixes);
-    assert_eq!(live_run.run_laps().laps[&7], []);
+    assert_eq!(live_run.run_laps(0.0).laps[&7], []);
 }
 
 #[test]
@@ -423,7 +667,7 @@ async fn the_track_handler_meters_each_laps_energy() {
 
     let mut live_run = live_run.0.lock().await;
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
-    let laps = &live_run.run_laps().laps[&7];
+    let laps = &live_run.run_laps(0.0).laps[&7];
     assert_eq!(laps.len(), 1);
     assert_eq!(laps[0].energy_wh, Some(16.0));
 }
@@ -456,4 +700,147 @@ async fn the_track_handler_keeps_taking_gps_fixes_while_the_tracks_database_hang
         trace.expect("GPS intake stalled behind the tracks load"),
         [GpsFix::new(42.5, -71.25, 1_000_000)]
     );
+}
+
+/// A track handler that sends to the returned sockets, timing laps on track 7 from the data sent to it
+async fn track_handler_on_7() -> (SocketIo, broadcast::Sender<ClientData>) {
+    let (_, io) = SocketIo::new_layer();
+    io.ns("/", async |_: SocketRef| {});
+    let (data_send, data_recv) = broadcast::channel(100);
+    let live_run = LiveRunHandle::default();
+    tokio::spawn(track_handler(
+        CancellationToken::new(),
+        data_recv,
+        ArgosPoolHandle::default(),
+        TracksChanged::default(),
+        live_run.clone(),
+        io.clone(),
+    ));
+    // the handler loads no tracks as it starts, without a database, so this sets them after
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    live_run
+        .0
+        .lock()
+        .await
+        .set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    (io, data_send)
+}
+
+/// The next event the track handler sends `rx` about laps, and its data
+async fn laps_sent(rx: &mut Receiver<Packet>) -> (String, serde_json::Value) {
+    let laps = async {
+        loop {
+            // an event, `2["laps",{...}]`, after its packet type
+            let Some(Packet::Message(message)) = rx.recv().await else {
+                continue;
+            };
+            let event: serde_json::Value =
+                serde_json::from_str(message.trim_start_matches(|c: char| c.is_ascii_digit()))
+                    .unwrap();
+            if let Some(name @ ("laps" | "live_laps")) = event[0].as_str() {
+                return (name.to_owned(), event[1].clone());
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), laps)
+        .await
+        .expect("no laps sent")
+}
+
+/// How many completed laps on track 7 `sent` holds, if it holds any laps
+fn laps_on_7(sent: &serde_json::Value) -> Option<usize> {
+    sent["laps"]["7"].as_array().map(Vec::len)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_datapoint_stamped_far_ahead_hides_the_live_lap_only_until_the_next() {
+    let (io, data_send) = track_handler_on_7().await;
+    let other = |time_ms: f64| client_data("BMS/Pack/Voltage", vec![400.0], time_ms as i64);
+
+    // laps from 1 to 3 s and 3 to 5 s, and one open since 5 s, then a datapoint a lap and more ahead
+    let gps = [0, 2, 4, 6].map(gps_data);
+    for datum in gps.into_iter().chain([other(6000.0 + MAX_LAP_MS)]) {
+        data_send.send(datum).unwrap();
+    }
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    let (_, sent) = laps_sent(&mut rx).await;
+    assert_eq!(laps_on_7(&sent), Some(2));
+    assert_eq!(sent["live"], json!({}));
+
+    data_send.send(other(6100.0)).unwrap();
+    let (_, sent) = laps_sent(&mut rx).await;
+    let live = &sent["live"]["7"];
+    assert_eq!(
+        (&live["startMs"], &live["lastFixMs"]),
+        (&json!(5000.0), &json!(6000.0))
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn completed_laps_are_sent_again_only_once_one_changes_or_a_client_connects() {
+    let (io, data_send) = track_handler_on_7().await;
+    // a lap from 1 to 3 s, and one open since
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    let (event, sent) = laps_sent(&mut rx).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(1));
+
+    let (event, sent) = laps_sent(&mut rx).await;
+    assert_eq!(event, "live_laps");
+    assert_eq!(sent["runId"], 3);
+    assert_eq!(sent["live"]["7"]["startMs"], 3000.0);
+    assert_eq!(sent.get("laps"), None);
+
+    let (_tx, mut later) = io.new_dummy_sock("/", ()).await;
+    let (event, sent) = laps_sent(&mut later).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(1));
+    assert_eq!(laps_sent(&mut later).await.0, "live_laps");
+
+    data_send.send(gps_data(6)).unwrap();
+    let (event, sent) = laps_sent(&mut later).await;
+    assert_eq!(event, "laps");
+    assert_eq!(laps_on_7(&sent), Some(2));
+}
+
+#[tokio::test(start_paused = true)]
+async fn completed_laps_a_client_had_no_room_for_are_sent_again() {
+    let (io, data_send) = track_handler_on_7().await;
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    // unread for long enough to fill the socket's queue before the next lap completes
+    tokio::time::sleep(Duration::from_secs(200)).await;
+    data_send.send(gps_data(6)).unwrap();
+    tokio::time::sleep(Duration::from_secs(5)).await;
+
+    let resent = async { while laps_on_7(&laps_sent(&mut rx).await.1) != Some(2) {} };
+    tokio::time::timeout(Duration::from_mins(5), resent)
+        .await
+        .expect("the missed lap was never sent");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_client_with_no_room_for_the_completed_laps_doesnt_have_them_sent_to_the_others_again() {
+    let (io, data_send) = track_handler_on_7().await;
+    let (_stuck_tx, _stuck) = io.new_dummy_sock("/", ()).await;
+    let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
+    for second in [0, 2, 4] {
+        data_send.send(gps_data(second)).unwrap();
+    }
+    // long enough to fill the unread socket's queue before the next lap completes
+    for _ in 0..200 {
+        laps_sent(&mut rx).await;
+    }
+    data_send.send(gps_data(6)).unwrap();
+
+    let mut times_sent = 0;
+    for _ in 0..10 {
+        times_sent += usize::from(laps_sent(&mut rx).await.0 == "laps");
+    }
+    assert_eq!(times_sent, 1);
 }

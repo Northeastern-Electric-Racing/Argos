@@ -7,11 +7,11 @@ import Storage from 'src/services/storage.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate, Fix, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, RunLaps, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
 import { MapPageService } from './map-page.service';
-import { failed, json, laps, liveFix, pending, placed, settle, track } from './map.testing';
+import { failed, json, laps, liveFix, liveLap, pending, placed, settle, track } from './map.testing';
 
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 
@@ -62,7 +62,7 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     storage.setTracks([track(7)]);
     page.selectedTrackId.set(7);
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
     fixture.detectChanges();
     storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
 
@@ -280,27 +280,160 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     storage.setTracks([track(7), track(8)]);
     page.selectedTrackId.set(7);
-    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] }, live: {} });
     const shown = page.laps();
-    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps], 8: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps], 8: laps }, live: {} });
 
     expect(page.laps()).toBe(shown);
   });
 
-  it('shows the laps of the selected track on the current run only', () => {
+  it("keeps the selected track's live lap apart from its laps, which the live lap's progress leaves as they were", () => {
+    const { storage, page } = setup();
+    storage.setCurrentRunId(1);
+    storage.setTracks([track(7), track(8)]);
+    page.selectedTrackId.set(7);
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: { 7: liveLap(72500, 80000), 8: liveLap(0, 80000) } });
+    const shown = page.laps();
+
+    expect(page.live()).toMatchObject(liveLap(72500, 80000));
+
+    storage.setLiveLaps({ runId: 1, laps: { 7: [...laps] }, live: { 7: liveLap(72500, 81000) } });
+
+    expect(page.laps()).toBe(shown);
+    expect(page.live()).toMatchObject(liveLap(72500, 81000));
+
+    storage.setLiveLaps({ runId: 2, laps: {}, live: { 7: liveLap(72500, 81000) } });
+
+    expect(page.live()).toBeNull();
+  });
+
+  it('reads what an older scylla leaves out of a lap as missing, and no lap as live', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    storage.setTracks([placed]);
+    page.selectedTrackId.set(7);
+    storage.setLiveLaps({
+      runId: 1,
+      laps: { 7: [{ startMs: 0, endMs: 72500, durationMs: 72500 }] }
+    } as unknown as RunLaps);
+    fixture.detectChanges();
+
+    const rows = [...fixture.nativeElement.querySelectorAll('map-laps-table tbody tr')] as HTMLTableRowElement[];
+    const cells = rows.map((row) => [...row.cells].map((cell) => cell.textContent?.trim()));
+    expect(cells).toEqual([['1', '01:12.50', '—', 'Best lap 00:00.00']]);
+    expect(page.live()).toBeNull();
+  });
+
+  it('shows the live laps of the selected track on the current run only', () => {
     const { storage, page } = setup();
     storage.setCurrentRunId(1);
     storage.setTracks([track(7), track(8)]);
     page.selectedTrackId.set(7);
 
-    storage.setLiveLaps({ runId: 1, laps: { 8: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 8: laps }, live: {} });
     expect(page.laps()).toEqual([]);
 
-    storage.setLiveLaps({ runId: 2, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 2, laps: { 7: laps }, live: {} });
     expect(page.laps()).toEqual([]);
 
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] }, live: {} });
     expect(page.laps()).toEqual(laps);
+  });
+});
+
+describe('MapComponent GPS staleness', () => {
+  // The browser's clock, at 0 when the page opens; fixes keep the car's, which staleness never reads
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    vi.setSystemTime(0);
+  });
+  afterEach(() => vi.useRealTimers());
+
+  const opened = () => {
+    const view = setup();
+    view.storage.setCurrentRunId(1);
+    view.fixture.detectChanges();
+    const sendFix = (lat: number, timeMs: number) => view.storage.addValue(topics.gpsLocation(), liveFix(lat, timeMs));
+    const gps = () => ({ staleForMs: view.page.gpsStaleForMs(), stale: view.page.gpsStale() });
+    return { ...view, sendFix, gps };
+  };
+
+  it('stays fresh, stale for 0 ms, while fixes keep coming', () => {
+    const { sendFix, gps } = opened();
+    [1000, 1500, 2000, 2500, 3000].forEach((timeMs) => {
+      vi.advanceTimersByTime(500);
+      sendFix(42, timeMs);
+    });
+    vi.advanceTimersByTime(1000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+  });
+
+  it('goes stale once no fix has come for over 2 s, counting from the last one', () => {
+    const { sendFix, gps } = opened();
+    vi.advanceTimersByTime(1000);
+    sendFix(42, 1000);
+    vi.advanceTimersByTime(2000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+
+    vi.advanceTimersByTime(250);
+
+    expect(gps()).toEqual({ staleForMs: 2250, stale: true });
+  });
+
+  it('is fresh again the moment the next fix comes', () => {
+    const { sendFix, gps } = opened();
+    vi.advanceTimersByTime(5100);
+    sendFix(42, 1000);
+
+    expect(gps()).toEqual({ staleForMs: 0, stale: false });
+  });
+
+  it('counts from when the page opened until a fix comes, as for a car parked with its GPS off', () => {
+    const { gps } = opened();
+    vi.advanceTimersByTime(2250);
+
+    expect(gps()).toEqual({ staleForMs: 2250, stale: true });
+  });
+
+  it("goes stale on fixes the trace skips: a receiver without a fix's (0, 0), and a fix no newer than the last", () => {
+    const { storage, sendFix, gps } = opened();
+    sendFix(42, 1000);
+    vi.advanceTimersByTime(3000);
+    storage.addValue(topics.gpsLocation(), { values: ['0', '0'], time: '1500', unit: 'deg' });
+    sendFix(42, 1000);
+
+    expect(gps()).toEqual({ staleForMs: 3000, stale: true });
+  });
+
+  it('grays the car while GPS is stale, and turns it red again with the next fix', () => {
+    const { map, sendFix } = opened();
+    const setData = vi.fn();
+    map.onMapLoaded(fakeMap({ getSource: (id: string) => (id === 'car' ? { setData } : undefined) }));
+    const carStale = () => {
+      TestBed.tick();
+      return setData.mock.lastCall?.[0].features[0]?.properties.stale;
+    };
+    sendFix(42, 1000);
+
+    expect(carStale()).toBe(false);
+
+    vi.advanceTimersByTime(2250);
+
+    expect(carStale()).toBe(true);
+
+    sendFix(42.0001, 3250);
+
+    expect(carStale()).toBe(false);
+  });
+
+  it('keeps counting through a new run, as GPS that was off is still off', () => {
+    const { storage, gps } = opened();
+    vi.advanceTimersByTime(3000);
+    storage.setCurrentRunId(2);
+
+    expect(gps()).toEqual({ staleForMs: 3000, stale: true });
   });
 });
 
@@ -344,7 +477,7 @@ describe('MapComponent sidebar', () => {
   it('holds the track and its timing lines on the Track tab, and the laps on the Laps tab', async () => {
     const { storage, openTab, panel } = await shown([placed]);
     storage.setCurrentRunId(1);
-    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
     await openTab('Track');
 
     expect(panel()).toContain('Timing lines');
@@ -401,6 +534,21 @@ describe('MapComponent sidebar', () => {
 
     expect(document.activeElement).toBe(outside);
     outside.remove();
+  });
+
+  it('says GPS is stale over both tabs', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'] });
+    const { storage, fixture, openTab, panel } = await shown([placed]);
+    storage.setCurrentRunId(1);
+    vi.advanceTimersByTime(3000);
+    const banner = () => fixture.nativeElement.querySelector('map-stale-banner').textContent;
+    for (const title of ['Laps', 'Track']) {
+      await openTab(title);
+
+      expect(banner()).toContain('No GPS for 3 s');
+      expect(panel()).not.toContain('No GPS');
+    }
+    vi.useRealTimers();
   });
 
   // Placing a line stays on the tab it starts from, Laps during a live run: the map's banner says what to do.

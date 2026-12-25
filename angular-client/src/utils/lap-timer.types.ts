@@ -60,7 +60,9 @@ export const formatMs = (ms: number): string => {
 
 export const formatDeltaMs = (deltaMs: number | null): string => {
   if (deltaMs === null || deltaMs === undefined || isNaN(deltaMs)) return '—';
-  const sign = deltaMs > 0 ? '+' : deltaMs < 0 ? '-' : '±';
+  // formatMs reads to the hundredth, so a difference under 10 ms would read as a signed zero
+  if (Math.abs(deltaMs) < 10) return `±${formatMs(0)}`;
+  const sign = deltaMs > 0 ? '+' : '-';
   return `${sign}${formatMs(Math.abs(deltaMs))}`;
 };
 
