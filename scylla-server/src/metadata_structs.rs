@@ -3,6 +3,8 @@ use chrono::{DateTime, Utc, serde::ts_milliseconds};
 use rustc_hash::FxHashMap;
 use std::time::{Duration, Instant};
 
+use crate::track_handler::Place;
+
 pub const DATA_SOCKET_KEY: &str = "data";
 
 #[derive(Serialize, Clone)]
@@ -59,6 +61,16 @@ pub struct FaultData {
     #[serde(skip)]
     pub last_received: Instant,
 }
+
+/// A fault as sent to the client, with where the car was as it began: worked out here, as only scylla has every GPS fix
+/// of the run. None for a fault from before the run's first
+#[derive(Serialize)]
+pub struct PlacedFault<'a> {
+    #[serde(flatten)]
+    pub fault: &'a FaultData,
+    pub place: Option<Place>,
+}
+
 pub const FAULT_SOCKET_KEY: &str = "faults";
 /// how long a Fault can go unseen before it expires
 pub const FAULT_MIN_REG_GAP: Duration = Duration::from_secs(8);

@@ -10,7 +10,7 @@ use scylla_server::{
         GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
     },
     track_handler::{
-        LapRanges, LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, SPEED_TOPIC,
+        LapRanges, LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, Place, SOC_TOPIC, SPEED_TOPIC,
         TracksChanged, track_handler,
     },
     transformers::track_transformer::PublicTrack,
@@ -882,6 +882,24 @@ fn only_a_lap_of_the_live_run_has_detail() {
     assert_eq!(live_run.lap_detail(3, f64::NAN, 3000.0), None);
     // longer than any lap
     assert_eq!(live_run.lap_detail(3, 1000.0, 601_001.0), None);
+}
+
+#[test]
+fn a_faults_place_is_on_the_line_between_the_fixes_either_side_or_where_the_car_was_last_seen() {
+    let mut live_run = LiveRun::default();
+    // a dropout from 4 to 10 s, while the car crosses to the other side of the line
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 10]);
+    let at = |fix: GpsFix, gps| {
+        Some(Place {
+            point: fix.point,
+            gps,
+        })
+    };
+
+    assert_eq!(live_run.place_at(-1.0), None);
+    assert_eq!(live_run.place_at(1500.0), at(braking_point(1500.0), true));
+    assert_eq!(live_run.place_at(7000.0), at(fix(4), false));
+    assert_eq!(live_run.place_at(11_000.0), at(fix(10), false));
 }
 
 #[test]

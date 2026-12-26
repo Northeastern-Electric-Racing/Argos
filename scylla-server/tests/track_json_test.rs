@@ -1,9 +1,11 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, time::Instant};
 
+use chrono::DateTime;
 use scylla_server::{
     lap_profile::LapProfile,
     lap_timing::{GeoPoint, GpsFix, Lap, LineKind, TimingLine},
-    track_handler::{LapDetail, LapRanges, LiveLap, MeteredLap, RunLaps},
+    metadata_structs::{FaultData, Node, PlacedFault},
+    track_handler::{LapDetail, LapRanges, LiveLap, MeteredLap, Place, RunLaps},
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -175,6 +177,37 @@ fn a_laps_detail_is_camel_case() {
                 "speedKmh": [58, null], "hvPowerKw": [-12, null]
             },
             "brakingPoints": [{ "lat": 42.2, "lon": -84.3, "timeMs": 1_712_345_700_000.5 }]
+        })
+    );
+}
+
+#[test]
+fn a_fault_is_sent_with_its_place() {
+    let fault = FaultData {
+        node: Node::Bms,
+        name: "Critical/Cell_open_wire".to_owned(),
+        occured_at: DateTime::from_timestamp_millis(1_712_345_678_901).unwrap(),
+        last_seen: DateTime::from_timestamp_millis(1_712_345_679_901).unwrap(),
+        expired: false,
+        last_received: Instant::now(),
+    };
+    let place = Some(Place {
+        point: GeoPoint {
+            lat: 42.1,
+            lon: -84.2,
+        },
+        gps: true,
+    });
+
+    assert_eq!(
+        serde_json::to_value(PlacedFault {
+            fault: &fault,
+            place
+        })
+        .unwrap(),
+        json!({
+            "node": "Bms", "name": "Critical/Cell_open_wire", "occured_at": 1_712_345_678_901_i64,
+            "last_seen": 1_712_345_679_901_i64, "expired": false, "place": { "lat": 42.1, "lon": -84.2, "gps": true }
         })
     );
 }
