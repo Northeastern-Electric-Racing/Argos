@@ -21,7 +21,7 @@ import { iconBaseClass, iconClasses, iconFontClass, iconFontLeadingClass } from 
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatMs } from 'src/utils/lap-timer.types';
 import { FaultData } from 'src/utils/types.utils';
-import { FAULT_KINDS, faultKind, lapFaults } from '../lap-faults';
+import { FAULT_KINDS, beganIn, faultKind } from '../lap-faults';
 import { MapPageService, sameJson } from '../map-page.service';
 
 /** A fault, `at` where the car was as it began; `key` tells it from a later fault of the same name */
@@ -186,7 +186,7 @@ export default class FaultPinsComponent {
       if (!this.page.map()) return;
       const ticked = this.page.tickedLaps();
       this.pins().forEach(({ key, fault }) => {
-        const inTicked = ticked.some(({ live, lap }) => lapFaults([fault], lap.startMs, live ? Infinity : lap.endMs).length);
+        const inTicked = ticked.some(({ live, lap }) => beganIn(fault, lap.startMs, live ? Infinity : lap.endMs));
         markers.get(key)?.getElement().toggleAttribute('data-ticked', inTicked);
       });
     });
@@ -259,8 +259,7 @@ export default class FaultPinsComponent {
   private lapAt(fault: FaultData) {
     const timeMs = fault.occurredAt.getTime();
     const laps = this.page.laps();
-    // As lapFaults counts a lap's faults: from its start up to (not including) its end
-    const index = laps.findIndex(({ startMs, endMs }) => startMs <= timeMs && timeMs < endMs);
+    const index = laps.findIndex(({ startMs, endMs }) => beganIn(fault, startMs, endMs));
     if (index >= 0)
       return `${index + 1} · ${formatMs(laps[index].durationMs)} · ${seconds(timeMs - laps[index].startMs)} in`;
     const live = this.page.live();

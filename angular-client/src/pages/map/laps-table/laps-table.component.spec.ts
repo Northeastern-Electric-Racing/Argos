@@ -534,6 +534,21 @@ describe('LapsTableComponent', () => {
       ]);
     });
 
+    it('shows — for the faults of a lap that began before the oldest of the 100 scylla keeps, as it may have dropped some', () => {
+      const { page, fixture, rows } = setup([lap(0, 36_000), lap(36_000, 72_000), lap(72_000, 108_000)]);
+      const faults = Array.from({ length: 100 }, (_, index) => fault('Critical/Cell_open_wire', 40_000 + index));
+      page.columns.set(showing('faults'));
+      TestBed.inject(FaultService).addFault(faults.slice(1));
+      fixture.detectChanges();
+
+      expect(rows().map((row) => row[3])).toEqual(['0', '99', '0']);
+
+      TestBed.inject(FaultService).addFault(faults);
+      fixture.detectChanges();
+
+      expect(rows().map((row) => row[3])).toEqual(['0', '—', '—']);
+    });
+
     it("shows — for a missing value, saying why on hover as Energy's does", () => {
       // an energy gap, no pack temperature and no state of charge
       const { page, fixture, rows } = setup([{ ...lap(0, 36_000, null), distanceM: 640 }]);

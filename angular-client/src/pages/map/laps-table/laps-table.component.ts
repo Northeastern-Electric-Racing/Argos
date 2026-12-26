@@ -62,16 +62,14 @@ const lapCells = (lap: Measured, faults: FaultTally, noSoc = "No state of charge
     maxPackTemp: read(lap.maxPackTempC, formatCelsius, 'No pack temperature during this lap.'),
     // The glyph and the dimmer 0 make the laps with faults stand out down the column
     faults: {
-      text: String(faults.count),
-      title: null,
-      quiet: faults.count === 0,
+      ...read(faults.count, String, 'Only the last 100 faults are kept, and this lap may have had others.', !faults.count),
       sign: faults.worst && FAULT_KINDS[faults.worst]
     }
   };
 };
 
 // What each column sorts by, given a lap, its number and its fault count; null is a "—". Δ best orders as Time does
-const sortKeys: Record<LapColumn, (lap: TimedLap, number: number, faults: number) => number | null> = {
+const sortKeys: Record<LapColumn, (lap: TimedLap, number: number, faults: number | null) => number | null> = {
   number: (_, number) => number,
   time: (lap) => lap.durationMs,
   energy: (lap) => lap.energyWh,

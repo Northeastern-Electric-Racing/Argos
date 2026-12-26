@@ -13,15 +13,28 @@ type FaultKind = keyof typeof FAULT_KINDS;
 export const faultKind = (fault: FaultData): FaultKind => (fault.name.startsWith('Non-Critical/') ? 'warning' : 'critical');
 
 /**
- * The faults that began from `startMs` up to (not including) `endMs`, on the car's clock as laps are: Compare and the
- * laps table both count a lap's faults with it, so they agree, and a fault at a crossing counts in one lap only
+ * Whether a fault began from `startMs` up to (not including) `endMs`, on the car's clock as laps are, so one at a
+ * crossing is in one lap only
  */
-export const lapFaults = (faults: FaultData[], startMs: number, endMs: number) =>
-  faults.filter((fault) => fault.occurredAt.getTime() >= startMs && fault.occurredAt.getTime() < endMs);
+export const beganIn = ({ occurredAt }: FaultData, startMs: number, endMs: number) =>
+  occurredAt.getTime() >= startMs && occurredAt.getTime() < endMs;
 
-/** A lap's faults for the laps table: how many, and the kind of the worst */
-export type FaultTally = { count: number; worst: FaultKind | null };
-export const tally = (faults: FaultData[]): FaultTally => {
-  const kinds = faults.map(faultKind);
-  return { count: kinds.length, worst: kinds.includes('critical') ? 'critical' : kinds[0] ?? null };
+// scylla keeps only this many, the latest
+const KEPT_FAULTS = 100;
+/**
+ * The faults that began in a lap, which Compare and the laps table both count, so they agree. Null for a lap that began
+ * before the oldest scylla keeps, as it may have had others: a count would be too low, or call it clean.
+ */
+export const lapFaults = (faults: FaultData[], startMs: number, endMs: number) => {
+  const oldestMs = Math.min(...faults.map(({ occurredAt }) => occurredAt.getTime()));
+  return faults.length >= KEPT_FAULTS && startMs < oldestMs
+    ? null
+    : faults.filter((fault) => beganIn(fault, startMs, endMs));
+};
+
+/** A lap's faults for the laps table: how many, null if that isn't known, and the kind of the worst */
+export type FaultTally = { count: number | null; worst: FaultKind | null };
+export const tally = (faults: FaultData[] | null): FaultTally => {
+  const kinds = faults?.map(faultKind) ?? [];
+  return { count: faults && kinds.length, worst: kinds.includes('critical') ? 'critical' : kinds[0] ?? null };
 };

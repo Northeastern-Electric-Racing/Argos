@@ -34,7 +34,7 @@ const measures = (
   energyWh: number | null,
   distanceM: number,
   maxPackTempC: number | null,
-  faults: number
+  faults: number | null
 ) => [timeMs, energyWh, whPerKm(energyWh, distanceM), avgKw(energyWh, timeMs), maxPackTempC, faults];
 
 /**
@@ -114,7 +114,7 @@ export default class CompareComponent {
     // The live lap's time stops at its latest fix, where the laps table's keeps running: its distance stops there too,
     // so only there is the Δ to the past lap at the same distance true.
     const [timeMs, endMs] = live ? [lap.lastFixMs - lap.startMs, Infinity] : [lap.durationMs, lap.endMs];
-    const faults = lapFaults(this.page.faults(), lap.startMs, endMs).length;
+    const faults = lapFaults(this.page.faults(), lap.startMs, endMs)?.length ?? null;
     return measures(timeMs, lap.energyWh, lap.distanceM, lap.maxPackTempC, faults);
   }
 
@@ -137,7 +137,7 @@ export default class CompareComponent {
     const [energyFrom, energyTo] = [energyWh[index], last ? lap.energyWh : energyWh[index + 1]];
     const energy = energyFrom === null || energyTo === null ? null : lerp(energyFrom, energyTo);
     const temps = packTempC.slice(0, index + 1).filter((celsius) => celsius !== null);
-    const faults = lapFaults(this.page.faults(), lap.startMs, lap.startMs + timeMs).length;
+    const faults = lapFaults(this.page.faults(), lap.startMs, lap.startMs + timeMs)?.length ?? null;
     return measures(timeMs, energy, pointM, temps.length ? Math.max(...temps) : null, faults);
   }
 }
