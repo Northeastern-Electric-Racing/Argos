@@ -736,6 +736,33 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
+fn a_laps_detail_is_its_profile_and_its_fixes_with_the_one_either_side() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8]);
+
+    let detail = live_run.lap_detail(3, 3000.0, 5000.0).unwrap();
+
+    assert_eq!(detail.path, [fix(2), fix(4), fix(6)]);
+    assert_eq!(
+        detail.profile,
+        live_run.run_laps(8000.0).laps[&7][1].profile
+    );
+}
+
+#[test]
+fn only_a_lap_of_the_live_run_has_detail() {
+    let mut live_run = LiveRun::default();
+    push_seconds(&mut live_run, 3, &[0, 2, 4]);
+
+    assert_eq!(live_run.lap_detail(2, 1000.0, 3000.0), None);
+    assert_eq!(live_run.lap_detail(3, 3000.0, 1000.0), None);
+    assert_eq!(live_run.lap_detail(3, f64::NAN, 3000.0), None);
+    // longer than any lap
+    assert_eq!(live_run.lap_detail(3, 1000.0, 601_001.0), None);
+}
+
+#[test]
 fn a_long_runs_trace_is_its_last_10_minutes() {
     let mut live_run = LiveRun::default();
     push_seconds(&mut live_run, 3, &(0..=20_000).collect::<Vec<_>>());

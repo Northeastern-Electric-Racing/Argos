@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/c
 import { tableClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, signed } from 'src/utils/lap-timer.types';
-import { TimedLap } from 'src/utils/types.utils';
 import LapLabelComponent from '../lap-label/lap-label.component';
 import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
 import { MapPageService, TickedLap, untimed } from '../map-page.service';
@@ -15,6 +14,8 @@ type Cell = { text: string; title: string | null };
 const ENERGY = 1;
 // The GPS dropped out in the live lap: its distance is a guess, so there's no same point on the past lap to read
 const NO_GPS: Cell = { text: '—', title: 'No GPS for part of this lap.' };
+// The past lap's samples are still loading, or couldn't be
+const NOT_LOADED: Cell = { text: '—', title: "The past lap hasn't loaded yet." };
 
 /** Each row's name, how its values and differences read, and whether it comes from energy, whose data can have a gap */
 const ROWS = [
@@ -62,7 +63,9 @@ export default class CompareComponent {
       };
     // Only the focus, the newer, can be live: how far it is now is how far into the ghost to read
     const pointM = focus.live ? focus.lap.distanceM : null;
-    const [focusMeasures, ghostMeasures] = [focus, ghost].map((ticked) => this.measure(ticked, pointM));
+    const focusMeasures = this.whole(focus);
+    // Whole too once the live lap has gone further than it did
+    const ghostMeasures = pointM === null || pointM >= ghost.lap.distanceM ? this.whole(ghost) : this.upTo(ghost, pointM);
     return {
       header:
         pointM === null
@@ -79,6 +82,7 @@ export default class CompareComponent {
           title: measures[index] === null && fromEnergy && measures[ENERGY] === null ? GAP_TITLE : null
         });
         if (untimed(focus)) return { name, cells: [cell(focusMeasures), NO_GPS, NO_GPS] };
+        if (!ghostMeasures) return { name, cells: [cell(focusMeasures), NOT_LOADED, NOT_LOADED] };
         const [value, other] = [focusMeasures[index], ghostMeasures[index]];
         const difference = value === null || other === null ? '—' : delta(value - other);
         return { name, cells: [cell(focusMeasures), cell(ghostMeasures), { text: difference, title: null }] };
@@ -103,16 +107,6 @@ export default class CompareComponent {
     )
   };
 
-  /**
-   * A ticked lap's measures: the live lap's so far, or a completed lap's; against the live lap, only up to `pointM`,
-   * how far the live lap is, until it has gone further than the completed lap did
-   */
-  private measure(ticked: TickedLap, pointM: number | null): Measures {
-    return ticked.live || pointM === null || pointM >= ticked.lap.distanceM
-      ? this.whole(ticked)
-      : this.upTo(ticked.lap, pointM);
-  }
-
   /** A lap from its start to its end, or the live lap to its latest fix */
   private whole({ live, lap }: TickedLap): Measures {
     // The live lap's time stops at its latest fix, where the laps table's keeps running: its distance stops there too,
@@ -124,10 +118,12 @@ export default class CompareComponent {
   /**
    * A completed lap up to `pointM` along it, read from its profile: its time and energy between the samples either side
    * (past the last, toward the lap's end), and its hottest pack temperature sampled by then. scylla reads the best lap
-   * the same way for the live lap's Δ best, so the two agree.
+   * the same way for the live lap's Δ best, so the two agree. Null until the profile has loaded.
    */
-  private upTo(lap: TimedLap, pointM: number): Measures {
-    const { stepM, elapsedMs, energyWh, packTempC } = lap.profile;
+  private upTo(ticked: TickedLap, pointM: number): Measures | null {
+    if (ticked.live || !ticked.detail) return null;
+    const { lap } = ticked;
+    const { stepM, elapsedMs, energyWh, packTempC } = ticked.detail.profile;
     const index = Math.min(Math.floor(pointM / stepM), elapsedMs.length - 1);
     const last = index === elapsedMs.length - 1;
     const fromM = index * stepM;

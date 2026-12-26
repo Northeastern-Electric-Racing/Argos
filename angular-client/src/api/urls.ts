@@ -50,6 +50,9 @@ const deleteTrack = (id: number) => `${baseURL}/tracks/delete/${id}`;
 /* Trace */
 const getTrace = (runId: number) => `${baseURL}/trace/${runId}`;
 
+/* Laps */
+const getLap = (runId: number, startMs: number, endMs: number) => `${baseURL}/laps/${runId}/${startMs}/${endMs}`;
+
 /* Authentication */
 const authenticate = () => `${baseURL}/authenticate`;
 
@@ -94,6 +97,8 @@ export const urls = {
   deleteTrack,
 
   getTrace,
+
+  getLap,
 
   authenticate,
 

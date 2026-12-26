@@ -120,8 +120,8 @@ impl LapPath {
         let times_ms: Vec<f64> = (0..)
             .map_while(|step| self.time_at(f64::from(step) * PROFILE_STEP_M))
             .collect();
-        // Rounded to more places than the map shows: a long run's profiles are most of the laps event, and f64's 17
-        // digits, such as 31.299999237060547 for a 31.3 °C f32 reading, would triple its size
+        // Rounded to more places than the map shows, as f64's 17 digits, such as 31.299999237060547 for a 31.3 °C f32
+        // reading, would triple the size
         let sample = |at: &dyn Fn(f64) -> Option<f64>, places: i32| -> Vec<Option<f64>> {
             let scale = 10_f64.powi(places);
             times_ms

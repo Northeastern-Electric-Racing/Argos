@@ -200,7 +200,7 @@ export const pointOnLines = (lines: Fix[][], cursor: Coordinate, toScreen: ToScr
   return nearest && underCursor(nearest.fix, cursor, toScreen) ? nearest.fix : null;
 };
 
-/** The index of the trace's first fix after `timeMs`: a binary search, as an hour's trace holds 36,000 fixes */
+/** The index of the trace's first fix after `timeMs`: a binary search, as the trace holds 6,000 fixes */
 const firstAfter = (trace: Fix[], timeMs: number) => {
   let [low, high] = [0, trace.length];
   while (low < high) {
@@ -212,35 +212,25 @@ const firstAfter = (trace: Fix[], timeMs: number) => {
 };
 
 /**
- * Where the car was at `timeMs`, from a trace in time order: on the straight line between the fixes either side, as far
- * along as the time is. In a GPS gap, where the trace draws no line, or after the newest fix, it's where the car was last
- * seen, with `gps` false. Nothing before the first fix
+ * Where the car was at `timeMs`: on the straight line between the fixes either side, as far along as the time is. Nothing
+ * in a GPS gap, where the trace draws no line, or past the trace's ends
  */
-export const traceAt = (trace: Fix[], timeMs: number): (Coordinate & { gps: boolean }) | null => {
+const traceAt = (trace: Fix[], timeMs: number): Fix[] => {
   const index = firstAfter(trace, timeMs);
   const [before, after] = [trace[index - 1], trace[index]];
-  if (!before) return null;
-  if (before.timeMs === timeMs) return { lat: before.lat, lon: before.lon, gps: true };
-  if (!after || missingGpsBefore(trace, index)) return { lat: before.lat, lon: before.lon, gps: false };
+  if (before?.timeMs === timeMs) return [before];
+  if (!before || !after || missingGpsBefore(trace, index)) return [];
   const along = (timeMs - before.timeMs) / (after.timeMs - before.timeMs);
-  return {
-    lat: before.lat + (after.lat - before.lat) * along,
-    lon: before.lon + (after.lon - before.lon) * along,
-    gps: true
-  };
+  const between = (start: number, end: number) => start + (end - start) * along;
+  return [{ lat: between(before.lat, after.lat), lon: between(before.lon, after.lon), timeMs }];
 };
 
-/**
- * The trace from `fromMs` to `toMs`, its ends where the car was then, as a lap starts and ends between two fixes; an end
- * in a GPS gap is left out
- */
-export const traceBetween = (trace: Fix[], fromMs: number, toMs: number): Fix[] => {
-  const end = (timeMs: number): Fix[] => {
-    const at = traceAt(trace, timeMs);
-    return at?.gps ? [{ lat: at.lat, lon: at.lon, timeMs }] : [];
-  };
-  return [...end(fromMs), ...trace.slice(firstAfter(trace, fromMs), firstAfter(trace, toMs)), ...end(toMs)];
-};
+/** The trace from `fromMs` to `toMs`, its ends where the car was then, as a lap starts and ends between two fixes */
+export const traceBetween = (trace: Fix[], fromMs: number, toMs: number): Fix[] => [
+  ...traceAt(trace, fromMs),
+  ...trace.slice(firstAfter(trace, fromMs), firstAfter(trace, toMs)),
+  ...traceAt(trace, toMs)
+];
 
 /** Whether two sets of lines run through the same points: checked on every fix, so cheaper than comparing their JSON */
 export const sameLines = (left: Fix[][], right: Fix[][]) =>

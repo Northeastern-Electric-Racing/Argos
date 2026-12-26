@@ -1,33 +1,30 @@
 import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
-import { LiveLap, TimedLap } from 'src/utils/types.utils';
+import { LapProfile, LiveLap, TimedLap } from 'src/utils/types.utils';
 import { MapPageService } from '../map-page.service';
-import { lap as completedLap, liveLap, placed, tick } from '../map.testing';
+import { lap as completedLap, json, liveLap, pending, placed, settle, tick } from '../map.testing';
 import CompareComponent from './compare.component';
 
-/**
- * A lap of `distanceM` at a steady pace, using its energy evenly, with its pack warming to `maxPackTempC` at 30% of the
- * way round and cooling after, so the hottest so far and the latest differ
- */
 const lap = (
   startMs: number,
   durationMs: number,
   energyWh: number | null,
   maxPackTempC: number | null,
   distanceM = 640
-): TimedLap => {
+): TimedLap => completedLap(startMs, startMs + durationMs, { energyWh, distanceM, maxPackTempC });
+
+/**
+ * A lap's profile at a steady pace, using its energy evenly, with its pack warming to its hottest at 30% of the way
+ * round and cooling after, so the hottest so far and the latest differ
+ */
+const profileOf = ({ durationMs, energyWh, distanceM, maxPackTempC }: TimedLap): LapProfile => {
   const along = Array.from({ length: Math.floor(distanceM / 10) + 1 }, (_, index) => (index * 10) / distanceM);
-  return completedLap(startMs, startMs + durationMs, {
-    energyWh,
-    distanceM,
-    maxPackTempC,
-    profile: {
-      stepM: 10,
-      elapsedMs: along.map((fraction) => fraction * durationMs),
-      energyWh: along.map((fraction) => (energyWh === null ? null : fraction * energyWh)),
-      packTempC: along.map((fraction) => (maxPackTempC === null ? null : maxPackTempC - 3 * Math.abs(fraction - 0.3)))
-    }
-  });
+  return {
+    stepM: 10,
+    elapsedMs: along.map((fraction) => fraction * durationMs),
+    energyWh: along.map((fraction) => (energyWh === null ? null : fraction * energyWh)),
+    packTempC: along.map((fraction) => (maxPackTempC === null ? null : maxPackTempC - 3 * Math.abs(fraction - 0.3)))
+  };
 };
 
 const lap1 = lap(1_000_000, 40_150, 174.0, 33.1);
@@ -42,9 +39,12 @@ const live: LiveLap = {
   maxPackTempC: 35.6
 };
 
-/** Compare on track 7, run 1, with `completed` laps, `ticked` ticked and `driving` live */
-const setup = (ticked: number[], driving: LiveLap = live, completed = [lap1, lap2, lap3]) => {
-  vi.spyOn(window, 'fetch').mockImplementation(() => new Promise(() => undefined));
+/** Compare on track 7, run 1, with `completed` laps, `ticked` ticked and `driving` live, the ticked laps `loaded` or not */
+const setup = async (ticked: number[], driving: LiveLap = live, completed = [lap1, lap2, lap3], loaded = true) => {
+  vi.spyOn(window, 'fetch').mockImplementation((url) => {
+    const lap = completed.find(({ startMs, endMs }) => String(url).endsWith(`/laps/1/${startMs}/${endMs}`));
+    return lap && loaded ? Promise.resolve(json({ path: [], profile: profileOf(lap) })) : pending;
+  });
   TestBed.configureTestingModule({ providers: [MapPageService] });
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);
@@ -54,6 +54,8 @@ const setup = (ticked: number[], driving: LiveLap = live, completed = [lap1, lap
   page.selectedTrackId.set(7);
   tick(page, ticked);
   const fixture = TestBed.createComponent(CompareComponent);
+  fixture.detectChanges();
+  await settle();
   fixture.detectChanges();
   const rows = () =>
     ([...fixture.nativeElement.querySelectorAll('tr')] as HTMLTableRowElement[]).map((row) =>
@@ -74,20 +76,20 @@ const blank = (header: string) => [
 ];
 
 describe('CompareComponent', () => {
-  it('asks for two laps while none is ticked, with its five rows named and their values blank', () => {
-    expect(setup([]).rows()).toEqual(blank('Tick two laps to compare.'));
+  it('asks for two laps while none is ticked, with its five rows named and their values blank', async () => {
+    expect((await setup([])).rows()).toEqual(blank('Tick two laps to compare.'));
   });
 
-  it('asks for one more lap while one is ticked', () => {
-    expect(setup([lap2.startMs]).rows()).toEqual(blank('Tick a lap to compare.'));
+  it('asks for one more lap while one is ticked', async () => {
+    expect((await setup([lap2.startMs])).rows()).toEqual(blank('Tick a lap to compare.'));
   });
 
-  it("leaves out a tick on a lap this run doesn't have", () => {
-    expect(setup([lap2.startMs, 5]).rows()).toEqual(blank('Tick a lap to compare.'));
+  it("leaves out a tick on a lap this run doesn't have", async () => {
+    expect((await setup([lap2.startMs, 5])).rows()).toEqual(blank('Tick a lap to compare.'));
   });
 
-  it('compares two completed laps whole, the newer first, then the older and the newer less the older', () => {
-    const { rows } = setup([lap1.startMs, lap2.startMs]);
+  it('compares two completed laps whole, the newer first, then the older and the newer less the older', async () => {
+    const { rows } = await setup([lap1.startMs, lap2.startMs]);
 
     expect(rows()).toEqual([
       ['Whole lap', 'Lap 2', 'Lap 1', 'Δ 2 − 1'],
@@ -99,15 +101,15 @@ describe('CompareComponent', () => {
     ]);
   });
 
-  it('marks the newer lap with a solid swatch and the older with a dashed one, as the map draws them', () => {
-    const { cell } = setup([lap1.startMs, lap2.startMs]);
+  it('marks the newer lap with a solid swatch and the older with a dashed one, as the map draws them', async () => {
+    const { cell } = await setup([lap1.startMs, lap2.startMs]);
 
     expect(cell(0, 1).querySelector('[data-swatch]')?.getAttribute('data-swatch')).toBe('focus');
     expect(cell(0, 2).querySelector('[data-swatch]')?.getAttribute('data-swatch')).toBe('ghost');
   });
 
-  it('shows a gap in a lap\'s energy as "—", explained on hover, in Energy and the rows from it', () => {
-    const { rows, cell } = setup([lap2.startMs, lap3.startMs]);
+  it('shows a gap in a lap\'s energy as "—", explained on hover, in Energy and the rows from it', async () => {
+    const { rows, cell } = await setup([lap2.startMs, lap3.startMs]);
 
     expect(rows().slice(2, 5)).toEqual([
       ['Energy', '—', '172.4 Wh', '—'],
@@ -118,8 +120,8 @@ describe('CompareComponent', () => {
     expect(cell(2, 2).title).toBe('');
   });
 
-  it('compares the live lap so far with a past lap up to the same distance from the start line', () => {
-    const { rows } = setup([lap2.startMs, live.startMs]);
+  it('compares the live lap so far with a past lap up to the same distance from the start line', async () => {
+    const { rows } = await setup([lap2.startMs, live.startMs]);
 
     // lap 2 at 384 m: 60% of its time and energy, and its hottest so far 30% round
     expect(rows()).toEqual([
@@ -137,22 +139,37 @@ describe('CompareComponent', () => {
     [15, '00:01.50'],
     [42.5, '00:04.25'],
     [45, '00:04.50']
-  ])('reads a past lap at %s m between its samples, and past the last toward its end', (distanceM, time) => {
+  ])('reads a past lap at %s m between its samples, and past the last toward its end', async (distanceM, time) => {
     const short = lap(1_000_000, 4500, 4.5, 30, 45);
-    const { rows } = setup([short.startMs, short.endMs], { ...live, startMs: short.endMs, distanceM }, [short]);
+    const { rows } = await setup([short.startMs, short.endMs], { ...live, startMs: short.endMs, distanceM }, [short]);
 
     expect(rows()[1][2]).toBe(time);
   });
 
-  it('reads the past lap whole once the live lap has gone further', () => {
-    const { rows } = setup([lap2.startMs, live.startMs], { ...live, distanceM: 650, lastFixMs: live.startMs + 41_000 });
+  it('compares the live lap to no part of a past lap until that has loaded', async () => {
+    const { rows, cell } = await setup([lap2.startMs, live.startMs], live, [lap1, lap2, lap3], false);
+
+    expect(rows().slice(0, 3)).toEqual([
+      ['To 0.38 km · 60%', 'Lap 4 (live)', 'Lap 2', 'Δ 4 − 2'],
+      ['Time', '00:24.79', '—', '—'],
+      ['Energy', '104.9 Wh', '—', '—']
+    ]);
+    expect([2, 3].map((column) => cell(2, column).title)).toEqual(Array(2).fill("The past lap hasn't loaded yet."));
+  });
+
+  it('reads the past lap whole once the live lap has gone further', async () => {
+    const { rows } = await setup([lap2.startMs, live.startMs], {
+      ...live,
+      distanceM: 650,
+      lastFixMs: live.startMs + 41_000
+    });
 
     expect(rows()[0][0]).toBe('To 0.65 km · 100%');
     expect(rows()[1]).toEqual(['Time', '00:41.00', '00:39.68', '+00:01.32']);
   });
 
-  it("shows no Wh/km or Avg power on the live lap's first update, without calling it a gap in the data", () => {
-    const { rows, cell } = setup([lap2.startMs, live.startMs], {
+  it("shows no Wh/km or Avg power on the live lap's first update, without calling it a gap in the data", async () => {
+    const { rows, cell } = await setup([lap2.startMs, live.startMs], {
       ...live,
       lastFixMs: live.startMs,
       energyWh: 0,
@@ -167,8 +184,8 @@ describe('CompareComponent', () => {
     expect([3, 4].flatMap((row) => [1, 2, 3].map((column) => cell(row, column).title))).toEqual(Array(6).fill(''));
   });
 
-  it('compares nothing to the past lap once the live lap is untimed, as its distance across the GPS gap is a guess', () => {
-    const { rows, cell } = setup([lap2.startMs, live.startMs], { ...live, deltaBestMs: null, untimed: true });
+  it('compares nothing to the past lap once the live lap is untimed, as its distance across the GPS gap is a guess', async () => {
+    const { rows, cell } = await setup([lap2.startMs, live.startMs], { ...live, deltaBestMs: null, untimed: true });
 
     expect(rows()[1]).toEqual(['Time', '00:24.79', '—', '—']);
     expect(
@@ -185,21 +202,21 @@ describe('CompareComponent', () => {
     afterEach(() => vi.useRealTimers());
 
     /** Compare with `ticked` ticked, once GPS has been gone for longer than it may be */
-    const stale = (ticked: number[]) => {
-      const view = setup(ticked);
+    const stale = async (ticked: number[]) => {
+      const view = await setup(ticked);
       vi.advanceTimersByTime(2250);
       view.fixture.detectChanges();
       return view;
     };
 
-    it('marks the live column and the Δ stale, to gray them, as both stop with the car', () => {
-      const { cell } = stale([lap2.startMs, live.startMs]);
+    it('marks the live column and the Δ stale, to gray them, as both stop with the car', async () => {
+      const { cell } = await stale([lap2.startMs, live.startMs]);
 
       expect([1, 2, 3].map((column) => cell(1, column).hasAttribute('data-stale'))).toEqual([true, false, true]);
     });
 
-    it("doesn't mark two completed laps", () => {
-      const { cell } = stale([lap1.startMs, lap2.startMs]);
+    it("doesn't mark two completed laps", async () => {
+      const { cell } = await stale([lap1.startMs, lap2.startMs]);
 
       expect([1, 2, 3].map((column) => cell(1, column).hasAttribute('data-stale'))).toEqual([false, false, false]);
     });

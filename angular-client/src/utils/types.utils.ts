@@ -90,9 +90,15 @@ export type TimedLap = {
   // Along the lap's GPS fixes, from crossing to crossing.
   distanceM: number;
   maxPackTempC: number | null;
-  profile: LapProfile;
   // The newest BMS state of charge at or before the lap's end, no older than 5 s.
   socEndPct: number | null;
+};
+
+/** What's drawn and compared of a completed lap, loaded once it's ticked */
+export type LapDetail = {
+  // Its GPS fixes, with the one either side, as a lap starts and ends between two
+  path: Fix[];
+  profile: LapProfile;
 };
 
 /** The lap being driven on a track: from its start crossing to the newest GPS fix */

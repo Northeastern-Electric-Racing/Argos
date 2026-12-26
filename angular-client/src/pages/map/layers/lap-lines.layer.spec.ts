@@ -3,8 +3,8 @@ import { Map as MapLibreMap, Marker } from 'maplibre-gl';
 import Storage from 'src/services/storage.service';
 import { LINES } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate } from 'src/utils/types.utils';
-import { fix, json, lap, liveLap, pending, placed, settle, tick } from '../map.testing';
+import { Coordinate, Fix } from 'src/utils/types.utils';
+import { fix, json, lap, lapDetail, liveLap, pending, placed, settle, tick } from '../map.testing';
 import { MapPageService } from '../map-page.service';
 import { LAP_LINES_REDRAW_MS, lapLinesOverlay } from './lap-lines.layer';
 import { traceOverlay } from './trace.layer';
@@ -17,14 +17,17 @@ const live = liveLap(7_500, 10_000);
 
 /**
  * What the trace and lap lines draw on track 7, run 1: a fix a second for 10 s, laps 1 and 2 completed in it, lap 3
- * being driven and `ticked` ticked. The map (a real one needs WebGL) puts 100,000 px to a degree, so the fixes are 10 px
+ * being driven and `ticked` ticked. scylla answers with the fixes from second `traceFrom` on for the trace, and with
+ * `paths` for the ticked laps, by their start. The map (a real one needs WebGL) puts 100,000 px to a degree, so the fixes are 10 px
  * apart; MapLibre's markers go into `container`, standing in for its canvas container.
  */
-const setup = async (ticked: number[]) => {
-  const stored = Array.from({ length: 11 }, (_, second) => fix(second));
-  vi.spyOn(window, 'fetch').mockImplementation((url) =>
-    String(url).endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending
-  );
+const setup = async (ticked: number[], traceFrom = 0, paths: Record<number, Fix[]> = {}) => {
+  const stored = Array.from({ length: 11 }, (_, second) => fix(second)).slice(traceFrom);
+  vi.spyOn(window, 'fetch').mockImplementation((url) => {
+    if (String(url).endsWith('/trace/1')) return Promise.resolve(json(stored));
+    const path = paths[Number(String(url).split('/').at(-2))];
+    return path ? Promise.resolve(json(lapDetail(path))) : pending;
+  });
   TestBed.configureTestingModule({ providers: [MapPageService] });
   const storage = TestBed.inject(Storage);
   storage.setCurrentRunId(1);
@@ -139,6 +142,18 @@ describe('lap lines', () => {
       focus: [[at(4.5), at(5), at(6), at(7), at(7.5)]],
       ghost: [[at(1.5), at(2), at(3), at(4), at(4.5)]]
     });
+  });
+
+  it('draws a lap from before the trace along its own path', async () => {
+    const { lines } = await setup([lap1.startMs], 5, { [lap1.startMs]: [1, 2, 3, 4, 5].map(fix) });
+
+    expect(lines().focus).toEqual([[at(1.5), at(2), at(3), at(4), at(4.5)]]);
+  });
+
+  it("draws nothing of a lap the trace has only the end of until its path loads, so it doesn't look whole", async () => {
+    const { lines } = await setup([lap1.startMs], 3);
+
+    expect(lines().focus).toEqual([]);
   });
 
   it('draws the live lap up to the latest fix', async () => {

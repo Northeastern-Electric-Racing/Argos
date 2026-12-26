@@ -2,6 +2,7 @@ import {
   DestroyRef,
   Injectable,
   InjectionToken,
+  Signal,
   computed,
   effect,
   inject,
@@ -11,7 +12,23 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, distinctUntilChanged, filter, first, from, fromEvent, interval, map, merge, switchMap, tap } from 'rxjs';
+import {
+  EMPTY,
+  combineLatest,
+  defaultIfEmpty,
+  distinctUntilChanged,
+  filter,
+  first,
+  from,
+  fromEvent,
+  interval,
+  map,
+  merge,
+  startWith,
+  switchMap,
+  tap
+} from 'rxjs';
+import { getLap } from 'src/api/lap.api';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
@@ -31,7 +48,7 @@ import {
   traceBetween
 } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate, Fix, LiveLap, RunLaps, TimedLap, TimingLine, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, LapDetail, LiveLap, RunLaps, TimedLap, TimingLine, Track } from 'src/utils/types.utils';
 import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
 import { loadView, saveView } from './saved-view';
 
@@ -60,7 +77,7 @@ const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
 const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
-const NOT_SENT_COMPLETED = { socEndPct: null, profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [] } };
+const NOT_SENT_COMPLETED = { socEndPct: null };
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -78,8 +95,14 @@ type Tickable = {
 };
 /** The laps table's order, by a column title; the directions are aria-sort's */
 type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
-/** A ticked lap, numbered as the Laps table numbers it: a completed lap, or the lap being driven so far */
-export type TickedLap = { number: number } & ({ live: false; lap: TimedLap } | { live: true; lap: LiveLap });
+/**
+ * A ticked lap, numbered as the Laps table numbers it: a completed lap, with its detail once that has loaded, or the lap
+ * being driven so far
+ */
+export type TickedLap = { number: number } & (
+  | { live: false; lap: TimedLap; detail: LapDetail | null }
+  | { live: true; lap: LiveLap }
+);
 /** Whether it's the live lap with a GPS gap: its distance is then a guess, so it matches no point on another lap */
 export const untimed = (ticked: TickedLap) => ticked.live && ticked.lap.untimed;
 
@@ -103,7 +126,8 @@ const LEFT = new InjectionToken<{
  * Compare follow it. MapComponent provides it, so each map page has its own.
  *
  * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
- * out from them is compared with the last, so an unchanged copy redraws nothing.
+ * out from them is compared with the last, so an unchanged copy redraws nothing. A completed lap's path and samples are
+ * most of its size, so they're loaded only once it's ticked.
  *
  * The page's terms: a fix is one GPS reading, and the trace is the run's fixes of the last 10 minutes, in order. The live
  * lap is the one being driven; a lap the GPS dropped out in is untimed. A lap's Δ best is its time less the best lap's.
@@ -141,6 +165,8 @@ export class MapPageService {
   private liveLaps = toSignal(this.storage.getLiveLaps().pipe(map((runLaps) => runLaps && this.showLive(runLaps))), {
     requireSync: true
   });
+  // The completed laps as scylla last sent them, a new copy only when it does
+  private sentLaps = toSignal(this.storage.getLiveLaps().pipe(map((runLaps) => runLaps?.laps)));
   // scylla's laps on the current run, once it has sent them
   private runLaps = computed(() => {
     const runLaps = this.liveLaps();
@@ -224,25 +250,40 @@ export class MapPageService {
   sidebarPx = computed(() => Math.min(this.askedPx(), this.maxSidebarPx()));
   /** Whether the laps table is wider than the sidebar, so it scrolls sideways */
   tableScrolls = computed(() => widthFor(this.shownColumns()) > this.sidebarPx());
+  /**
+   * The ticked completed laps' details, by their start and end. They load as the ticks change, and again each time scylla
+   * sends the laps, as a late energy reading may have changed only a lap's samples. The last ones stay until then.
+   */
+  private details: Signal<{ startMs: number; endMs: number; detail: LapDetail | null }[]> = toSignal(
+    toObservable(
+      computed(() => ({
+        runId: this.runId(),
+        laps: this.laps().filter((lap) => this.ticked().includes(lap.startMs)),
+        sent: this.sentLaps()
+      }))
+    ).pipe(
+      switchMap(({ runId, laps }) =>
+        runId === undefined ? EMPTY : combineLatest(laps.map((lap) => this.loadDetail(runId, lap))).pipe(defaultIfEmpty([]))
+      )
+    ),
+    { initialValue: [] }
+  );
   /** The ticked laps, newest first: the focus, then the ghost. The live lap keeps its start, so its tick, as it ends */
   tickedLaps = computed((): TickedLap[] => {
     const [laps, live, ticked] = [this.laps(), this.live(), this.ticked()];
     return [
       ...(live && ticked.includes(live.startMs) ? [{ number: laps.length + 1, live: true as const, lap: live }] : []),
       ...laps
-        .map((lap, index) => ({ number: index + 1, live: false as const, lap }))
+        .map((lap, index) => ({ number: index + 1, live: false as const, lap, detail: this.asked(lap)?.detail ?? null }))
         .filter(({ lap }) => ticked.includes(lap.startMs))
         .reverse()
     ];
   });
   /**
-   * The ticked laps' lines, in tickedLaps' order, cut from the trace between their crossings, the live lap's up to the
-   * latest fix. While a lap is ticked they stand in for the trace, on the map and under the cursor.
+   * The ticked laps' lines, in tickedLaps' order, cut between their crossings, the live lap's up to the latest fix. While
+   * a lap is ticked they stand in for the trace, on the map and under the cursor.
    */
-  tickedLines = computed(
-    () => this.tickedLaps().map(({ live, lap }) => traceBetween(this.trace(), lap.startMs, live ? Infinity : lap.endMs)),
-    { equal: sameLines }
-  );
+  tickedLines = computed(() => this.tickedLaps().map((ticked) => this.lineOf(ticked)), { equal: sameLines });
   private saving = false;
   /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
   placing = linkedSignal<number | undefined, LineSpec | null>({
@@ -531,6 +572,34 @@ export class MapPageService {
     );
   }
 
+  // The last copy, if any, until this one is in, and still if it fails: Wi-Fi dropping doesn't take a lap off the map
+  private loadDetail(runId: number, lap: TimedLap) {
+    const { startMs, endMs } = lap;
+    const asked = this.asked(lap);
+    const last = asked?.detail ?? null;
+    // Only the first failure shows, not one each time scylla sends the laps: an older one does every second, and has no
+    // details to load
+    const summary = asked ? null : 'Lap Unavailable';
+    return from(this.request<LapDetail>(summary, () => getLap(runId, startMs, endMs))).pipe(
+      map((detail) => detail ?? last),
+      startWith(last),
+      map((detail) => ({ startMs, endMs, detail }))
+    );
+  }
+
+  private asked({ startMs, endMs }: TimedLap) {
+    return this.details().find((asked) => asked.startMs === startMs && asked.endMs === endMs);
+  }
+
+  private lineOf(ticked: TickedLap): Fix[] {
+    if (ticked.live) return traceBetween(this.trace(), ticked.lap.startMs, Infinity);
+    const { startMs, endMs } = ticked.lap;
+    if (ticked.detail) return traceBetween(ticked.detail.path, startMs, endMs);
+    // Until its path loads, a recent lap is in the trace. One only partly in it waits, as the part would look like all.
+    const trace = this.trace();
+    return trace.length > 0 && trace[0].timeMs <= startMs ? traceBetween(trace, startMs, endMs) : [];
+  }
+
   // One write at a time: a click, drag or edit made while one saves is dropped.
   private async write<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
     if (this.saving) return null;
@@ -540,14 +609,17 @@ export class MapPageService {
     return result;
   }
 
-  private async request<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
+  // Null if it failed, with a toast unless `summary` is null
+  private async request<T>(summary: string | null, send: () => Promise<Response>): Promise<T | null> {
+    let detail = 'Network error';
     try {
       const response = await send();
       if (response.ok) return await response.json();
-      this.toastService.add({ severity: 'error', summary, detail: await response.text() });
+      detail = await response.text();
     } catch {
-      this.toastService.add({ severity: 'error', summary, detail: 'Network error' });
+      // Never reached scylla, or lost on the way back
     }
+    if (summary) this.toastService.add({ severity: 'error', summary, detail });
     return null;
   }
 

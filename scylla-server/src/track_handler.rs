@@ -57,7 +57,7 @@ const MAX_TIME_JUMP_MS: f64 = 60_000.0;
 #[derive(Clone, Default)]
 pub struct TracksChanged(pub Arc<Notify>);
 
-/// The live run, kept by the track handler and read by the trace route
+/// The live run, kept by the track handler and read by the trace and lap routes
 #[derive(Clone, Default)]
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
@@ -75,12 +75,23 @@ pub struct MeteredLap {
     /// The hottest pack temperature read during the lap, if any was
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
-    /// The lap at each distance along it, for Compare
+    /// The lap at each distance along it, for the live lap's Δ best. Most of a lap's size, so the client gets it only in
+    /// a ticked lap's [`LapDetail`]
+    #[serde(skip)]
     pub profile: LapProfile,
     /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
     /// browser only has the readings since it opened
     #[serde(rename = "socEndPct")]
     pub soc_end_pct: Option<f64>,
+}
+
+/// What the map draws and compares a completed lap by, as sent to the client when the lap is ticked
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LapDetail {
+    /// The lap's GPS fixes, with the one either side of it, as it starts and ends between two
+    pub path: Vec<GpsFix>,
+    /// The lap at each distance along it, for Compare
+    pub profile: LapProfile,
 }
 
 /// The lap being driven on one track, as sent to the client: from its start crossing to the run's newest fix
@@ -219,6 +230,24 @@ impl LiveRun {
         let from_ms = newest.time_ms - MAX_LAP_MS;
         let first = self.fixes.partition_point(|fix| fix.time_ms < from_ms);
         self.fixes[first..].to_vec()
+    }
+
+    /// The lap of `run_id` from `start_ms` to `end_ms` in detail, or none if it isn't the live run. It's measured again
+    /// on each call, as its energy can still arrive after it ends
+    #[must_use]
+    pub fn lap_detail(&self, run_id: i32, start_ms: f64, end_ms: f64) -> Option<LapDetail> {
+        // the times come from a URL, so they can be the wrong way round, too far apart for a lap, or not numbers
+        let is_lap = start_ms < end_ms && end_ms - start_ms <= MAX_LAP_MS;
+        if run_id != self.run_id || !is_lap {
+            return None;
+        }
+        let first = self.fixes.partition_point(|fix| fix.time_ms <= start_ms);
+        let end = self.fixes.partition_point(|fix| fix.time_ms < end_ms);
+        Some(LapDetail {
+            path: self.fixes[first.saturating_sub(1)..self.fixes.len().min(end + 1)].to_vec(),
+            profile: LapPath::new(&self.fixes, start_ms, end_ms)
+                .profile(&self.energy, &self.pack_temp),
+        })
     }
 
     /// The run's laps as of `latest_ms`, the time of the last datapoint received on any topic. Every lap is measured
@@ -494,9 +523,9 @@ async fn save_laps(argos_pool: ArgosPoolHandle, laps: Vec<NewLap>) {
     }
 }
 
-/// Sends every client the tracks and the laps. The completed laps of a long run are large enough to fill the pit's Wi-Fi
-/// and hold back the GPS fixes, so a client that has the latest gets just the laps being driven. `last_sent` is the laps
-/// as last sent, and `had_by` the clients that have its completed ones
+/// Sends every client the tracks and the laps. The completed laps of a long run are too large to send over the pit's
+/// Wi-Fi every second, 37 KB at 150 laps, so a client that has the latest gets just the laps being driven. `last_sent` is
+/// the laps as last sent, and `had_by` the clients that have its completed ones
 async fn send(
     io: &SocketIo,
     tracks: &[PublicTrack],

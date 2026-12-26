@@ -2,8 +2,8 @@ use std::collections::BTreeMap;
 
 use scylla_server::{
     lap_profile::LapProfile,
-    lap_timing::{GeoPoint, Lap, LineKind, TimingLine},
-    track_handler::{LiveLap, MeteredLap, RunLaps},
+    lap_timing::{GeoPoint, GpsFix, Lap, LineKind, TimingLine},
+    track_handler::{LapDetail, LiveLap, MeteredLap, RunLaps},
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -97,25 +97,46 @@ fn the_tracks_and_laps_messages_are_camel_case() {
             "laps": { "7": [
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5,
-                    "profile": {
-                        "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null]
-                    },
-                    "socEndPct": 59.5
+                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5, "socEndPct": 59.5
                 },
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null,
-                    "profile": {
-                        "stepM": 10.0, "elapsedMs": [0], "energyWh": [null], "packTempC": [null]
-                    },
-                    "socEndPct": null
+                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null, "socEndPct": null
                 }
             ] },
             "live": { "7": {
                 "startMs": 1_712_345_751_005.5, "lastFixMs": 1_712_345_760_000.0, "energyWh": -2.5,
                 "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5, "untimed": false
             } }
+        })
+    );
+}
+
+#[test]
+fn a_laps_detail_is_camel_case() {
+    let detail = LapDetail {
+        path: vec![GpsFix {
+            point: GeoPoint {
+                lat: 42.1,
+                lon: -84.2,
+            },
+            time_ms: 1_712_345_678_901.25,
+        }],
+        profile: LapProfile {
+            step_m: 10.0,
+            elapsed_ms: vec![0, 900],
+            energy_wh: vec![Some(0.0), None],
+            pack_temp_c: vec![Some(35.5), None],
+        },
+    };
+
+    assert_eq!(
+        serde_json::to_value(&detail).unwrap(),
+        json!({
+            "path": [{ "lat": 42.1, "lon": -84.2, "timeMs": 1_712_345_678_901.25 }],
+            "profile": {
+                "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null]
+            }
         })
     );
 }

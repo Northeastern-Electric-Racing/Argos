@@ -7,7 +7,6 @@ import {
   linesGeoJson,
   pointGeoJson,
   toFix,
-  traceAt,
   traceBetween,
   traceGeoJson
 } from './map.utils';
@@ -277,42 +276,6 @@ describe('pointOnLines', () => {
     const gap = [...fixes, { ...at(40), timeMs: 5100 }];
 
     expect(pointOnLines([gap], at(25, 3), toScreen)).toBeNull();
-  });
-});
-
-describe('traceAt', () => {
-  const trace = [
-    { lat: 42, lon: -84, timeMs: 1000 },
-    { lat: 42.002, lon: -84.004, timeMs: 3000 },
-    { lat: 42.003, lon: -84.004, timeMs: 4000 }
-  ];
-
-  it('places a time between two fixes on the straight line between them, as far along as the time is', () => {
-    const at = traceAt(trace, 1500);
-
-    expect(at?.lat).toBeCloseTo(42.0005, 9);
-    expect(at?.lon).toBeCloseTo(-84.001, 9);
-  });
-
-  it("places a fix's own time on the fix", () => {
-    expect(traceAt(trace, 3000)).toEqual({ lat: 42.002, lon: -84.004, gps: true });
-    expect(traceAt(trace, 1000)).toEqual({ lat: 42, lon: -84, gps: true });
-  });
-
-  // A straight line across a dropout could put the car off the track, as across the infield
-  it('places a time inside missing GPS where the car was last seen, and says so', () => {
-    const dropout = [...trace, { lat: 42.01, lon: -84.01, timeMs: 14000 }, { lat: 42.011, lon: -84.01, timeMs: 15000 }];
-
-    expect(traceAt(dropout, 10000)).toEqual({ lat: 42.003, lon: -84.004, gps: false });
-  });
-
-  it('places a time after the newest fix there too', () => {
-    expect(traceAt(trace, 4001)).toEqual({ lat: 42.003, lon: -84.004, gps: false });
-  });
-
-  it('places nothing before the first fix, nor without fixes', () => {
-    expect(traceAt(trace, 999)).toBeNull();
-    expect(traceAt([], 1000)).toBeNull();
   });
 });
 
