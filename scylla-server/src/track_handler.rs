@@ -79,12 +79,13 @@ pub struct MeteredLap {
     /// The hottest pack temperature read during the lap, if any was
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
-    /// The lap at each distance along it, for the live lap's Δ best. Most of a lap's size, so the client gets it only in
-    /// a ticked lap's [`LapDetail`]
+    /// The lap at each distance along it, for the live lap's Δ best and [`LapRanges`]. Most of a lap's size, so the
+    /// client gets it only in a ticked lap's [`LapDetail`]
     #[serde(skip)]
     pub profile: LapProfile,
-    /// Where the car was as each braking began, oldest first
-    #[serde(rename = "brakingPoints")]
+    /// Where the car was as each braking began, oldest first. Also sent in [`LapDetail`], and kept here so that one from a late
+    /// reading counts as a change to the laps
+    #[serde(skip)]
     pub braking_points: Vec<GpsFix>,
     /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
     /// browser only has the readings since it opened
@@ -99,6 +100,8 @@ pub struct LapDetail {
     pub path: Vec<GpsFix>,
     /// The lap at each distance along it, for Compare, Color by and the hover readout
     pub profile: LapProfile,
+    #[serde(rename = "brakingPoints")]
+    pub braking_points: Vec<GpsFix>,
 }
 
 /// The lap being driven on one track, as sent to the client: from its start crossing to the run's newest fix
@@ -303,6 +306,7 @@ impl LiveRun {
                 &self.pack_temp,
                 &self.speed,
             ),
+            braking_points: self.braking.points(&self.fixes, start_ms, end_ms),
         })
     }
 

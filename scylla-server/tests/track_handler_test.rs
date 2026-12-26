@@ -856,17 +856,19 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
-fn a_laps_detail_is_its_profile_and_its_fixes_with_the_one_either_side() {
+fn a_laps_detail_is_its_profile_its_braking_points_and_its_fixes_with_the_one_either_side() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    brake_at_1_5_and_5_5_s(&mut live_run, 3);
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8]);
 
-    let detail = live_run.lap_detail(3, 3000.0, 5000.0).unwrap();
+    let detail = live_run.lap_detail(3, 5000.0, 7000.0).unwrap();
 
-    assert_eq!(detail.path, [fix(2), fix(4), fix(6)]);
+    assert_eq!(detail.path, [fix(4), fix(6), fix(8)]);
+    assert_eq!(detail.braking_points, [braking_point(5500.0)]);
     assert_eq!(
         detail.profile,
-        live_run.run_laps(8000.0).laps[&7][1].profile
+        live_run.run_laps(8000.0).laps[&7][2].profile
     );
 }
 

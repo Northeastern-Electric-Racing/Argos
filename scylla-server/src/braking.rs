@@ -1,6 +1,6 @@
 //! Braking points: where the driver started braking, drawn as ▼ on the map page's lap lines. The track handler feeds
-//! [`BrakeOnsets`] the front brake pressure at the full rate the car sends it, which the browser never gets, and each
-//! lap sent to the client carries the points where braking began in it, placed on the run's GPS fixes.
+//! [`BrakeOnsets`] the front brake pressure at the full rate the car sends it, which the browser never gets. The points
+//! where braking began in a lap, placed on the run's GPS fixes, go out with the live lap and with a past lap's detail.
 
 use crate::{
     lap_energy::MAX_GAP_MS,

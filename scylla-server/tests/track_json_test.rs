@@ -52,13 +52,7 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                         speed_kmh: vec![Some(58), None],
                         hv_power_kw: vec![Some(-12), None],
                     },
-                    braking_points: vec![GpsFix {
-                        point: GeoPoint {
-                            lat: 42.2,
-                            lon: -84.3,
-                        },
-                        time_ms: 1_712_345_700_000.5,
-                    }],
+                    braking_points: Vec::new(),
                     soc_end_pct: Some(59.5),
                 },
                 MeteredLap {
@@ -125,15 +119,11 @@ fn the_tracks_and_laps_messages_are_camel_case() {
             "laps": { "7": [
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5,
-                    "brakingPoints": [{ "lat": 42.2, "lon": -84.3, "timeMs": 1_712_345_700_000.5 }],
-                    "socEndPct": 59.5
+                    "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5, "socEndPct": 59.5
                 },
                 {
                     "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
-                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null,
-                    "brakingPoints": [],
-                    "socEndPct": null
+                    "energyWh": null, "distanceM": 0.0, "maxPackTempC": null, "socEndPct": null
                 }
             ] },
             "ranges": { "7": { "speedKmh": [0, 58], "hvPowerKw": null } },
@@ -167,6 +157,13 @@ fn a_laps_detail_is_camel_case() {
             speed_kmh: vec![Some(58), None],
             hv_power_kw: vec![Some(-12), None],
         },
+        braking_points: vec![GpsFix {
+            point: GeoPoint {
+                lat: 42.2,
+                lon: -84.3,
+            },
+            time_ms: 1_712_345_700_000.5,
+        }],
     };
 
     assert_eq!(
@@ -176,7 +173,8 @@ fn a_laps_detail_is_camel_case() {
             "profile": {
                 "stepM": 10.0, "elapsedMs": [0, 900], "energyWh": [0.0, null], "packTempC": [35.5, null],
                 "speedKmh": [58, null], "hvPowerKw": [-12, null]
-            }
+            },
+            "brakingPoints": [{ "lat": 42.2, "lon": -84.3, "timeMs": 1_712_345_700_000.5 }]
         })
     );
 }
