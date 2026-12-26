@@ -530,6 +530,19 @@ describe('MapComponent map', () => {
     ]);
   });
 
+  // The trace is then all where the car stands
+  it('frames a car parked for longer than the trace goes back with the course around it', async () => {
+    const parked = [fix(42, 1000), fix(42.00001, 2000)];
+    const { storage, fixture, map } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(parked)) : pending));
+    const fitBounds = vi.fn();
+    map.onMapLoaded(fakeMap({ fitBounds }));
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    await settle();
+
+    expect(fitBounds).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ maxZoom: 17 }));
+  });
+
   it("frames the trace again as the car leaves the map, half a zoom level out at least, so a first lap doesn't move the map with every fix", () => {
     const view = selected([track(7)]);
     const fitBounds = vi.fn();

@@ -12,9 +12,9 @@ import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 
 const FIT_PADDING = 60;
-const MAX_FIT_ZOOM = 19;
-// The same for a track's lines alone, a few meters long: far enough out that the roads around show where they are
-const LINES_FIT_ZOOM = 17;
+// As close as the map frames a car that has stood still, or a track's lines, a few meters long: about 450 m across, so
+// that the course around shows where they are
+const MAX_FIT_ZOOM = 17;
 // How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
 // move it every second or two
 const REFIT_ZOOM_STEP = 0.5;
@@ -289,7 +289,7 @@ export class MapPageService {
   // The trace or, before the car drives, where the selected track's lines are
   private frame() {
     const [trace, track] = [this.trace(), this.selectedTrack()];
-    if (trace.length === 0 && track) this.fit(linePoints(track), LINES_FIT_ZOOM);
+    if (trace.length === 0 && track) this.fit(linePoints(track));
     else this.fit(trace);
   }
 
