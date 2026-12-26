@@ -370,7 +370,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     put(track_controller::edit_track_line),
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
-                // zipped, as a day's fixes are over 10 MB, sent again each time a laptop's Wi-Fi drops
+                // zipped, as 10 minutes of fixes are nearly half a MB, sent again each time a laptop's Wi-Fi drops
                 .route(
                     "/trace/{runId}",
                     get(trace_controller::get_trace).layer(CompressionLayer::new()),

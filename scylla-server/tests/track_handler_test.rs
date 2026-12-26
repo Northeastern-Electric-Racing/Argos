@@ -339,11 +339,12 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
-fn a_long_runs_trace_keeps_every_fix() {
+fn a_long_runs_trace_is_its_last_10_minutes() {
     let mut live_run = LiveRun::default();
-    push_seconds(&mut live_run, 3, &(0..20_001).collect::<Vec<_>>());
+    push_seconds(&mut live_run, 3, &(0..=20_000).collect::<Vec<_>>());
 
-    assert_eq!(live_run.trace(3).len(), 20_001);
+    let last_10_minutes: Vec<_> = (19_400..=20_000).map(fix).collect();
+    assert_eq!(live_run.trace(3), last_10_minutes);
 }
 
 fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {

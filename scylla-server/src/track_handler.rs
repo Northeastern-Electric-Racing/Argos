@@ -10,7 +10,9 @@ use crate::{
     ArgosPoolHandle, ClientData,
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine, is_dropout},
+    lap_timing::{
+        GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine, is_dropout,
+    },
     models::NewLap,
     services::{lap_service, track_service},
     transformers::track_transformer::PublicTrack,
@@ -125,14 +127,17 @@ impl LiveRun {
         self.retime();
     }
 
-    /// The fixes of `run_id` so far, or none if it isn't the live run. Every one, however long the run: the map draws
-    /// the car's path from them, so leaving any out would cut the corners
+    /// The fixes of `run_id` in the [`MAX_LAP_MS`] up to its newest, or none if it isn't the live run. That far back, they
+    /// hold the whole of any lap being driven, and the reply stays small however long the run. Every one, as the map draws
+    /// the car's path from them, and leaving any out would cut the corners
     #[must_use]
     pub fn trace(&self, run_id: i32) -> Vec<GpsFix> {
-        if run_id != self.run_id {
+        let Some(newest) = self.fixes.last().filter(|_| run_id == self.run_id) else {
             return Vec::new();
-        }
-        self.fixes.clone()
+        };
+        let from_ms = newest.time_ms - MAX_LAP_MS;
+        let first = self.fixes.partition_point(|fix| fix.time_ms < from_ms);
+        self.fixes[first..].to_vec()
     }
 
     /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends

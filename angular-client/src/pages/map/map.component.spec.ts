@@ -263,16 +263,15 @@ describe('MapComponent live trace and laps', () => {
     expect(page.trace().map(({ timeMs }) => timeMs)).toEqual([0, 100, 200, 300, 400, 600, 700, 800, 900]);
   });
 
-  // Leaving any out would draw the laps with their corners cut
-  it('keeps every fix, however long the run', async () => {
-    const stored = Array.from({ length: 20_000 }, (_, index) => fix(42, index));
+  it('keeps the last 10 minutes of fixes, however long the run', async () => {
+    const stored = Array.from({ length: 601 }, (_, second) => fix(42, second * 1000));
     const { storage, fixture, page } = setup((url) => (url.endsWith('/trace/1') ? Promise.resolve(json(stored)) : pending));
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    storage.addValue(topics.gpsLocation(), liveFix(42, 20_000));
+    storage.addValue(topics.gpsLocation(), liveFix(42, 601_000));
 
-    expect(page.trace().length).toBe(20_001);
+    expect(page.trace()).toEqual([...stored.slice(1), fix(42, 601_000)]);
   });
 
   it("keeps the selected track's laps as they were when scylla resends them unchanged with another track's", () => {

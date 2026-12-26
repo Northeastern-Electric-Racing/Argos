@@ -23,6 +23,8 @@ const REFIT_ZOOM_STEP = 0.5;
 const RECENT_TRACE_M = 1_500;
 // Fixes come 10 times a second, so any further apart than this have some missing between them
 const MISSED_FIXES_MS = 250;
+// scylla times no longer lap, and sends the trace this far back, so it always holds the whole of the lap being driven
+const MAX_LAP_MS = 10 * 60_000;
 
 export type Cursor = { point: Coordinate; fix: Fix | null };
 type ContextMenu = { point: Coordinate; x: number; y: number };
@@ -38,8 +40,8 @@ export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) 
  * scylla resends the tracks and laps every second. What's worked out from them is compared with the last, so an
  * unchanged copy redraws nothing.
  *
- * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. A lap's Δ best is its time
- * less the best lap's.
+ * The page's terms: a fix is one GPS reading, and the trace is the run's fixes of the last 10 minutes, in order. A lap's
+ * Δ best is its time less the best lap's.
  */
 @Injectable()
 export class MapPageService {
@@ -227,7 +229,7 @@ export class MapPageService {
         lastReceived = point;
         const last = this.trace().at(-1);
         if (jumped || (last && !continues(last, point))) return;
-        this.traceFixes.update((trace) => [...trace, point]);
+        this.traceFixes.update((trace) => [...trace.filter((fix) => fix.timeMs >= point.timeMs - MAX_LAP_MS), point]);
         const map = this.map();
         if (this.trace().length === 1) this.fit(this.trace());
         else if (map && this.followCar && !map.getBounds().contains(point))

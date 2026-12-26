@@ -8,8 +8,9 @@ pub const METRES_PER_DEGREE: f64 = 6_371_000.0 * std::f64::consts::PI / 180.0;
 
 /// Shorter laps are dropped, as GPS noise while the car sits on a start line crosses it repeatedly
 const MIN_LAP_MS: f64 = 2_000.0;
-/// Longer laps are dropped, as they span a stop, such as a break, rather than a lap
-const MAX_LAP_MS: f64 = 5.0 * 60_000.0;
+/// Longer laps are dropped, as they span a stop, such as a break, rather than a lap. A few real ones run past 5 minutes,
+/// as with a car that limps back
+pub const MAX_LAP_MS: f64 = 10.0 * 60_000.0;
 /// A crossing ends a lap only once the car has been this far from the start line since the lap began, as GPS wander
 /// while the car sits on the line crosses it every few seconds
 const LEAVE_START_M: f64 = 5.0;

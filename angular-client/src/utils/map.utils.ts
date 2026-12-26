@@ -130,8 +130,8 @@ export const continues = (last: Fix, fix: Fix) =>
 // car's GPS wanders, which would soon add up to kilometers
 const MIN_MOVE_M = 5;
 
-// How many fixes are drawn of where the car stands, 10 seconds of them: the rest only wander around it, and hours of
-// them, as in the pits, would slow down every redraw
+// How many fixes are drawn of where the car stands, 10 seconds of them: the rest only wander around it, and would slow
+// down every redraw while it's parked
 const STANDING_FIXES = 100;
 
 /** The end of the trace: the last `metres` the car drove, and the first fixes of where it has stood since */
