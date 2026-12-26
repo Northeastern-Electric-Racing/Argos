@@ -10,8 +10,8 @@ use scylla_server::{
         GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
     },
     track_handler::{
-        LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, SPEED_TOPIC, TracksChanged,
-        track_handler,
+        LapRanges, LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, SOC_TOPIC, SPEED_TOPIC,
+        TracksChanged, track_handler,
     },
     transformers::track_transformer::PublicTrack,
 };
@@ -404,6 +404,33 @@ fn each_lap_and_the_lap_being_driven_have_their_speed_in_km_h_and_power_along_th
     let live = &live_run.run_laps(6000.0).live[&7];
     assert_eq!(live.profile.speed_kmh, [Some(65), Some(80)]);
     assert_eq!(live.profile.hv_power_kw, [Some(29); 2]);
+}
+
+#[test]
+fn a_tracks_ranges_are_the_lowest_and_highest_samples_of_its_completed_laps() {
+    let mut live_run = LiveRun::default();
+    let far = track(8, Some(start_line(LINE_LON + 1.0)));
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON))), far]);
+    // the last is in the lap being driven, which the client has the samples of
+    for (time_ms, mph) in [
+        (0.0, 10.0),
+        (1000.0, 10.0),
+        (2000.0, 20.0),
+        (3000.0, 30.0),
+        (4000.0, 30.0),
+        (5000.0, 30.0),
+        (5500.0, 90.0),
+    ] {
+        live_run.push_speed(3, time_ms, mph);
+    }
+    push_power(&mut live_run, 3, 0, 6000);
+
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
+
+    let ranges = live_run.run_laps(6000.0).ranges;
+    assert_eq!(ranges[&7].speed_kmh, Some((16, 48)));
+    assert_eq!(ranges[&7].hv_power_kw, Some((29, 29)));
+    assert_eq!(ranges[&8], LapRanges::default());
 }
 
 #[test]

@@ -137,8 +137,33 @@ pub struct RunLaps {
     pub run_id: i32,
     /// By track id
     pub laps: BTreeMap<i32, Vec<MeteredLap>>,
+    /// By track id
+    pub ranges: BTreeMap<i32, LapRanges>,
     /// By track id: the lap being driven
     pub live: BTreeMap<i32, LiveLap>,
+}
+
+/// The lowest and highest of every sample in a track's completed laps, or none without any. Color by's scale covers all
+/// of the laps, and the client has only the ticked ones' profiles
+#[derive(Serialize, Debug, Default, PartialEq)]
+pub struct LapRanges {
+    #[serde(rename = "speedKmh")]
+    pub speed_kmh: Option<(i32, i32)>,
+    #[serde(rename = "hvPowerKw")]
+    pub hv_power_kw: Option<(i32, i32)>,
+}
+
+impl LapRanges {
+    fn new(laps: &[MeteredLap]) -> Self {
+        let range = |series: fn(&LapProfile) -> &Vec<Option<i32>>| {
+            let values = laps.iter().flat_map(|lap| series(&lap.profile)).flatten();
+            Some((*values.clone().min()?, *values.max()?))
+        };
+        LapRanges {
+            speed_kmh: range(|profile| &profile.speed_kmh),
+            hv_power_kw: range(|profile| &profile.hv_power_kw),
+        }
+    }
 }
 
 /// The current run's GPS fixes and the laps they time on each track with a start line, with the readings each lap is
@@ -288,6 +313,7 @@ impl LiveRun {
         let mut run_laps = RunLaps {
             run_id: self.run_id,
             laps: BTreeMap::new(),
+            ranges: BTreeMap::new(),
             live: BTreeMap::new(),
         };
         for (&track_id, timer) in &self.timers {
@@ -295,6 +321,7 @@ impl LiveRun {
             if let Some(live) = self.live_lap(timer, &laps, latest_ms) {
                 run_laps.live.insert(track_id, live);
             }
+            run_laps.ranges.insert(track_id, LapRanges::new(&laps));
             run_laps.laps.insert(track_id, laps);
         }
         run_laps

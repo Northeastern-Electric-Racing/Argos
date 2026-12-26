@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use scylla_server::{
     lap_profile::LapProfile,
     lap_timing::{GeoPoint, GpsFix, Lap, LineKind, TimingLine},
-    track_handler::{LapDetail, LiveLap, MeteredLap, RunLaps},
+    track_handler::{LapDetail, LapRanges, LiveLap, MeteredLap, RunLaps},
     transformers::track_transformer::PublicTrack,
 };
 use serde_json::json;
@@ -79,6 +79,13 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                 },
             ],
         )]),
+        ranges: BTreeMap::from([(
+            7,
+            LapRanges {
+                speed_kmh: Some((0, 58)),
+                hv_power_kw: None,
+            },
+        )]),
         live: BTreeMap::from([(
             7,
             LiveLap {
@@ -129,6 +136,7 @@ fn the_tracks_and_laps_messages_are_camel_case() {
                     "socEndPct": null
                 }
             ] },
+            "ranges": { "7": { "speedKmh": [0, 58], "hvPowerKw": null } },
             "live": { "7": {
                 "startMs": 1_712_345_751_005.5, "lastFixMs": 1_712_345_760_000.0, "energyWh": -2.5,
                 "distanceM": 120.25, "deltaBestMs": -180.5, "maxPackTempC": 35.5, "untimed": false, "brakingPoints": [],
