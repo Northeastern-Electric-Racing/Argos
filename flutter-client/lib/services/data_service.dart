@@ -23,10 +23,7 @@ Future<List<PublicData>> getDataWithRunId(
   final http.Response response = await http.get(
     Uri.parse('$conn/data/${Uri.encodeComponent(topic)}/$runId'),
   );
-  final Iterable<dynamic> json = jsonDecode(response.body);
-  return List<PublicData>.from(
-    json.map((dynamic item) => PublicData.fromJson(item)),
-  );
+  return _parseRunDataPoints(response.body);
 }
 
 @riverpod
@@ -41,15 +38,22 @@ Future<Map<String, List<PublicData>>> getMultiDataWithRunId(
     final http.Response response = await http.get(
       Uri.parse('$conn/data/${Uri.encodeComponent(topic.name)}/$runId'),
     );
-    final Iterable<dynamic> json = jsonDecode(response.body);
-    data[topic.name] = List<PublicData>.from(
-      json.map((dynamic item) => PublicData.fromJson(item)),
-    );
+    data[topic.name] = _parseRunDataPoints(response.body);
   }
   return data;
 }
 
-/// A run, as given from Scylla
+/// Parse the points out of a run data response, which wraps them as
+/// `{"downsampling": {...}, "points": [...]}`
+List<PublicData> _parseRunDataPoints(String body) {
+  final Map<String, dynamic> json = jsonDecode(body) as Map<String, dynamic>;
+  final Iterable<dynamic> points = json['points'] as Iterable<dynamic>;
+  return List<PublicData>.from(
+    points.map((dynamic item) => PublicData.fromJson(item)),
+  );
+}
+
+/// A data point, as given from Scylla
 @freezed
 abstract class PublicData with _$PublicData {
   const factory PublicData({required List<double> values, required int time}) =
