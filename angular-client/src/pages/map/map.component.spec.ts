@@ -246,8 +246,9 @@ describe('MapComponent live trace and laps', () => {
     [1400, 1500].forEach((timeMs) => send(42.00001, timeMs));
     expect(page.trace()).toEqual([fix(42, 1000), fix(42.00001, 1500)]);
 
-    [2000, 3000, 3600].forEach((timeMs) => send(42.003, timeMs));
-    expect(page.trace().at(-1)).toEqual(fix(42.003, 3600));
+    // 43 m away, so by 3 s the car could have driven there
+    [2000, 3000, 3600].forEach((timeMs) => send(42.0004, timeMs));
+    expect(page.trace()).toEqual([fix(42, 1000), fix(42.00001, 1500), fix(42.0004, 3600)]);
   });
 
   it('skips only the fix a small GPS shift shows in, though a fast car stays out of reach of where it was', () => {

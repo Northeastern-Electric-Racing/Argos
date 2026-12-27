@@ -16,7 +16,7 @@ pub const MAX_LAP_MS: f64 = 10.0 * 60_000.0;
 const LEAVE_START_M: f64 = 5.0;
 /// A dropout while driving, this long and this far between fixes, leaves the car's path unknown, so a lap through it
 /// could be missing a crossing or have one in the wrong place and is left untimed
-const DROPOUT_MS: f64 = 2_000.0;
+pub const DROPOUT_MS: f64 = 2_000.0;
 const DROPOUT_M: f64 = 10.0;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]

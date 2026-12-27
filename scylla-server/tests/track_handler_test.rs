@@ -300,6 +300,26 @@ fn a_jump_past_the_speed_limit_and_gps_jitter_is_dropped_and_times_no_lap() {
 }
 
 #[test]
+fn a_jump_across_the_line_that_lasts_over_a_second_is_dropped_whole_and_times_no_lap() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    // a lap opens at 1 s, and the car stops 20 m past the line; from 10 s its GPS is 40 m back for 1.5 s, by the end of
+    // which the car could have driven there
+    let fixes: Vec<GpsFix> = (0..=150_i32)
+        .map(|i| {
+            let jump_m = if (100..115).contains(&i) { 40.0 } else { 0.0 };
+            east_of_line(f64::from(i.min(30)) - 10.0 - jump_m, f64::from(i) * 100.0)
+        })
+        .collect();
+    for &fix in &fixes {
+        live_run.push(3, fix);
+    }
+
+    assert_eq!(laps_on(&live_run, 7), []);
+    assert_eq!(live_run.trace(3), [&fixes[..100], &fixes[116..]].concat());
+}
+
+#[test]
 fn a_fix_with_its_clock_far_ahead_doesnt_hold_back_the_fixes_after_it() {
     let mut live_run = LiveRun::default();
     live_run.push(3, fix(0));

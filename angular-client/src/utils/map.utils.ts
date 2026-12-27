@@ -101,8 +101,8 @@ const distanceMetres = (point: Coordinate, origin: Coordinate) =>
 // Faster than the car goes, and how far a stopped car's GPS wanders between fixes
 const MAX_SPEED_M_PER_S = 40;
 const GPS_JITTER_M = 2;
-// A fix this far out of the car's reach from the trace's last is in a GPS jump. A smaller shift stays out of a fast car's
-// reach for as long, and skipping it would cost seconds of fixes to spare a few meters
+// A shift this far out of the car's reach from the trace's last fix is a GPS jump. A smaller one can last as long, and
+// skipping it whole would cost seconds of fixes to spare a few meters
 const JUMP_M = 10;
 // A fix this far ahead of the one before it has a bad clock, and would hold back every fix after it
 const MAX_TIME_JUMP_MS = 60_000;
@@ -118,13 +118,16 @@ const outOfReachM = (from: Fix, to: Fix) =>
 export const plausible = (previous: Fix, fix: Fix) =>
   fix.timeMs - previous.timeMs <= MAX_TIME_JUMP_MS && outOfReachM(previous, fix) <= GPS_JITTER_M;
 
+/** Whether `fix` is a GPS jump away from the trace, whose last fix is `last` */
+export const isJump = (last: Fix, fix: Fix) => outOfReachM(last, fix) > JUMP_M;
+
 /**
- * Whether the trace, whose last fix is `last`, goes on to `fix`: a newer one that isn't a GPS jump away. In a jump that
- * lasts, each fix can follow the one before it but not the car's last place. Past MISSING_GPS_MS the car may really be
- * there, so the trace goes on, with a gap.
+ * Whether the trace, whose last fix is `last`, goes on to `fix`: a newer one that isn't in a GPS jump. In a jump that
+ * lasts, `inJump`, each fix can follow the one before it. Past MISSING_GPS_MS the car may really be there, so the trace
+ * goes on, with a gap.
  */
-export const continues = (last: Fix, fix: Fix) =>
-  fix.timeMs > last.timeMs && (outOfReachM(last, fix) <= JUMP_M || fix.timeMs - last.timeMs > MISSING_GPS_MS);
+export const continues = (last: Fix, fix: Fix, inJump: boolean) =>
+  fix.timeMs > last.timeMs && (!(inJump || isJump(last, fix)) || fix.timeMs - last.timeMs > MISSING_GPS_MS);
 
 // A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
 // car's GPS wanders, which would soon add up to kilometers

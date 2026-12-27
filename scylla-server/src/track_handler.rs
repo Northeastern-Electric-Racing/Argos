@@ -11,7 +11,7 @@ use crate::{
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
     lap_timing::{
-        GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine, is_dropout,
+        DROPOUT_MS, GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine,
     },
     models::NewLap,
     services::{lap_service, track_service},
@@ -28,8 +28,8 @@ const MAX_SPEED_M_PER_S: f64 = 40.0;
 /// GPS jitter between fixes, under 1.7 m 95% of the time while the car is stopped, so a fix this far past the speed
 /// limit isn't taken for a jump
 const GPS_JITTER_M: f64 = 2.0;
-/// A fix this far out of the car's reach from the last one kept is in a GPS jump. A smaller shift stays out of a fast
-/// car's reach for as long, and dropping it would cost seconds of fixes to spare a few meters
+/// A shift this far out of the car's reach from the last fix kept is a GPS jump. A smaller one can last as long, and
+/// dropping it whole would cost seconds of fixes to spare a few meters
 const JUMP_M: f64 = 10.0;
 /// A fix this far ahead of the one before it has a bad clock, and kept, it would hold back every fix after it
 const MAX_TIME_JUMP_MS: f64 = 60_000.0;
@@ -68,6 +68,8 @@ pub struct LiveRun {
     run_id: i32,
     fixes: Vec<GpsFix>,
     last_received: Option<GpsFix>,
+    /// Whether that one is in a GPS jump
+    in_jump: bool,
     energy: EnergyMeter,
     lines: Vec<(i32, TimingLine, Option<TimingLine>)>,
     timers: BTreeMap<i32, LapTimer>,
@@ -75,26 +77,32 @@ pub struct LiveRun {
 
 impl LiveRun {
     /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
-    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped, as is one a jump
-    /// away from the last kept: each fix of a jump that lasts can follow the one before it. After a dropout's time the
-    /// jump is kept, as the car may really be there, and the lap is left untimed as for a dropout
+    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped, as is every fix of
+    /// a GPS jump that lasts, though each can follow the one before it. After a dropout's time the jump is kept, as the car
+    /// may really be there, and the lap is left untimed as for a dropout
     pub fn push(&mut self, run_id: i32, fix: GpsFix) {
         self.follow(run_id);
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
             return;
         }
+        let last = self.fixes.last().copied();
         if self
             .last_received
             .replace(fix)
             .is_some_and(|previous| !plausible(previous, fix))
         {
+            // Judged as the jump begins, as a second later the car could have driven there
+            self.in_jump = last.is_some_and(|last| is_jump(last, fix));
             return;
         }
-        if self.fixes.last().is_some_and(|&last| {
-            fix.time_ms <= last.time_ms || (is_jump(last, fix) && !is_dropout(last, fix))
+        if last.is_some_and(|last| {
+            fix.time_ms <= last.time_ms
+                || ((self.in_jump || is_jump(last, fix))
+                    && fix.time_ms - last.time_ms <= DROPOUT_MS)
         }) {
             return;
         }
+        self.in_jump = false;
         self.fixes.push(fix);
         for timer in self.timers.values_mut() {
             timer.push(fix);

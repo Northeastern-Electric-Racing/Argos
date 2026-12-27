@@ -7,7 +7,7 @@ import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
-import { LineSpec, continues, fixAt, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
+import { LineSpec, continues, fixAt, isJump, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 
@@ -219,6 +219,7 @@ export class MapPageService {
 
   private liveTrace() {
     let lastReceived: Fix | undefined;
+    let inJump = false;
     return this.storage.get(topics.gpsLocation()).pipe(
       tap((value) => {
         const point = toFix(value);
@@ -228,7 +229,10 @@ export class MapPageService {
         const jumped = lastReceived && !plausible(lastReceived, point);
         lastReceived = point;
         const last = this.trace().at(-1);
-        if (jumped || (last && !continues(last, point))) return;
+        // Judged as the jump begins, as a second later the car could have driven there
+        if (jumped) inJump = !!last && isJump(last, point);
+        if (jumped || (last && !continues(last, point, inJump))) return;
+        inJump = false;
         this.traceFixes.update((trace) => [...trace.filter((fix) => fix.timeMs >= point.timeMs - MAX_LAP_MS), point]);
         const map = this.map();
         if (this.trace().length === 1) this.fit(this.trace());
