@@ -88,7 +88,7 @@ describe('AppNavBarComponent on a phone', () => {
     await TestBed.inject(Router).navigateByUrl('/graph');
     await open();
     const buttons = [...drawer()!.querySelectorAll<HTMLButtonElement>('sidebar-chip button')];
-    expect(buttons.map((b) => b.textContent?.trim())).toContain('Lap Timer');
+    expect(buttons.map((b) => b.textContent?.trim())).toContain('Rules');
     expect(buttons.filter((b) => b.getAttribute('aria-current') === 'page').map((b) => b.textContent?.trim())).toEqual([
       'Graph'
     ]);

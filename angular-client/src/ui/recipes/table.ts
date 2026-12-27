@@ -3,7 +3,7 @@ import { cx, tw } from './tw';
 /*
  * The data-table and checkbox recipes, for CDK tables (`<table cdk-table>`, `*cdkHeaderRowDef="cols; sticky: true"`
  * for a sticky header, `[trackBy]`, `*cdkNoDataRow` for the empty row) and plain tables alike: the rules
- * table, the upload preview, and the lap timer, BMS chip faults, faults and notification log tables.
+ * table, the upload preview, and the BMS chip faults, faults and notification log tables.
  *
  *   wrapper   the scroll box, positioned (sr-only labels in its cells are absolute, and would otherwise escape it
  *             and widen the page); add the height cap (max-h-*) for a sticky header to stick inside: a CDK table's
@@ -16,8 +16,6 @@ import { cx, tw } from './tw';
  *             fg-label labels on an opaque surface-2, so it can stick too) or accent (814's rules table: white
  *             semibold labels on accent-strong, 4.98:1, with no grey edge under it; pair it with the on-accent
  *             checkbox)
- *   light th  the lap timer's header: no fill, 12px semibold uppercase fg-muted labels on the card (#909's
- *             lap tables); not sticky, since rows would show through it
  *   row       striped and/or hover (tint and pointer for clickable rows, or 'tint' alone for rows that only
  *             highlight: 814's faint log hover, on the cells so it stacks over the stripe); selected from
  *             data-selected="true", focus from a solid inset ring
@@ -36,8 +34,7 @@ const tableSizeClasses: Record<TableSize, string> = {
   sm: tw('w-full border-collapse text-ctrl-sm text-fg')
 };
 
-export const TABLE_ALIGNS = ['left', 'right'] as const;
-export type TableAlign = (typeof TABLE_ALIGNS)[number];
+export type TableAlign = 'left' | 'right';
 
 export const TABLE_HEADER_TONES = ['fill', 'caps', 'accent'] as const;
 export type TableHeaderTone = (typeof TABLE_HEADER_TONES)[number];
@@ -57,9 +54,6 @@ const headerPaddingClasses: Record<TableDensity, string> = {
 /** The phone density's smaller header text, on every tone but caps, which keeps its 12px. */
 const phoneHeaderText = tw('max-md:text-ctrl-sm');
 const headerAlignClasses: Record<TableAlign, string> = { left: tw('text-left'), right: tw('text-right') };
-const lightHeaderCellBase = tw(
-  'border-b border-solid border-border px-3 py-2 text-xs font-semibold tracking-[0.04em] text-fg-muted uppercase'
-);
 /** A plain table's sticky header cell; its opaque fill (either tone) covers the rows scrolling under it. */
 const stickyHeaderCell = tw('sticky top-0 z-1');
 
@@ -96,11 +90,6 @@ export function headerCellClass(
     headerAlignClasses[align],
     sticky && stickyHeaderCell
   );
-}
-
-/** The light header cell (no fill, small uppercase muted labels), aligned like its column. */
-export function lightHeaderCellClass({ align = 'left' }: { align?: TableAlign } = {}): string {
-  return cx(lightHeaderCellBase, headerAlignClasses[align]);
 }
 
 export function cellClass(density: TableDensity = 'md'): string {

@@ -54,9 +54,5 @@ export const routes: Routes = [
   {
     path: 'notification-log',
     loadComponent: () => import('src/pages/notification-log-page/notification-log-page.component')
-  },
-  {
-    path: 'lap-timer',
-    loadComponent: () => import('src/pages/lap-timer-page/lap-timer-page.component')
   }
 ];

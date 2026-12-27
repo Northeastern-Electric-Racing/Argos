@@ -16,7 +16,6 @@ const commandsRoute = () => `/commands`;
 const rulesRoute = () => `/rules`;
 const efusesRoute = () => `/efuses`;
 const notificationLogRoute = () => `/notification-log`;
-const lapTimerRoute = () => `/lap-timer`;
 
 export const appRoutes = {
   graphRoute,
@@ -30,6 +29,5 @@ export const appRoutes = {
   commandsRoute,
   rulesRoute,
   efusesRoute,
-  notificationLogRoute,
-  lapTimerRoute
+  notificationLogRoute
 };
