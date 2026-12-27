@@ -1,4 +1,4 @@
-import { fixed } from 'src/utils/lap-timer.types';
+import { fixed } from 'src/utils/lap.utils';
 
 /**
  * The measures of a lap that Compare and the laps table both show, worked out and written one way so a lap reads the

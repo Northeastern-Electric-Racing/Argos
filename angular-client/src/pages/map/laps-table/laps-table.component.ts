@@ -6,7 +6,7 @@ import { UiIconComponent } from 'src/ui/icon/icon.component';
 import { cellButtonClass } from 'src/ui/recipes/cell-button';
 import { checkboxClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
-import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
+import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap.utils';
 import { topics } from 'src/utils/topic.utils';
 import { TimedLap } from 'src/utils/types.utils';
 import { ColumnDragDirective } from '../column-drag.directive';
