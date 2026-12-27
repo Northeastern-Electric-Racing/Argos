@@ -101,7 +101,6 @@ export const cpuTemp = () => `TPU/OnBoard/CpuTemp`;
 export const ramUsage = () => `TPU/OnBoard/MemAvailable`;
 export const wifiRSSI = () => `TPU/HaLow/RSSI`;
 export const mcs = () => `TPU/HaLow/ApMCS`;
-export const gpsLocation = () => `TPU/GPS/Location`;
 
 // BMS Status / Pack
 export const packTemp = () => `BMS/Status/Temp_Average`;
@@ -213,7 +212,6 @@ export const topics = {
   ramUsage,
   wifiRSSI,
   mcs,
-  gpsLocation,
   packTemp,
   stateOfCharge,
   current,

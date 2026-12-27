@@ -115,6 +115,82 @@ pub static STATIC_RATE_LIMIT_VALUE: std::sync::atomic::AtomicU16 =
 pub static SOCKET_DISCARD_PERCENT: std::sync::atomic::AtomicU8 =
     std::sync::atomic::AtomicU8::new(0);
 
+/// One datapoint's value, from the protobuf's `oneof data` and stored in the `float_value` or `int_value` column.
+///
+/// Serializes as a plain JSON number, so ints reach the client exactly (an `f32` holds integers only up to 2^24).
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(untagged)]
+pub enum DataValue {
+    Float(f32),
+    Int(i32),
+}
+
+impl DataValue {
+    /// The value as an `f64`, which holds every `f32` and `i32` exactly
+    #[must_use]
+    pub fn as_f64(self) -> f64 {
+        match self {
+            DataValue::Float(f) => f64::from(f),
+            DataValue::Int(i) => f64::from(i),
+        }
+    }
+
+    /// The value as an `f32`, for code that only does float math on it; large ints lose precision
+    #[must_use]
+    pub fn as_f32(self) -> f32 {
+        match self {
+            DataValue::Float(f) => f,
+            DataValue::Int(i) => i as f32,
+        }
+    }
+
+    /// The `(float_value, int_value)` columns, exactly one of which is set
+    #[must_use]
+    pub fn into_columns(self) -> (Option<f32>, Option<i32>) {
+        match self {
+            DataValue::Float(f) => (Some(f), None),
+            DataValue::Int(i) => (None, Some(i)),
+        }
+    }
+
+    /// The inverse of [`DataValue::into_columns`]; `None` if neither column is set
+    #[must_use]
+    pub fn from_columns(float_value: Option<f32>, int_value: Option<i32>) -> Option<Self> {
+        float_value
+            .map(DataValue::Float)
+            .or(int_value.map(DataValue::Int))
+    }
+}
+
+impl From<proto::serverdata::server_data::Data> for DataValue {
+    fn from(data: proto::serverdata::server_data::Data) -> Self {
+        use proto::serverdata::server_data::Data;
+        match data {
+            Data::ValF(f) => DataValue::Float(f),
+            Data::ValI(i) => DataValue::Int(i),
+        }
+    }
+}
+
+impl From<proto::playback_data::playback_data::Data> for DataValue {
+    fn from(data: proto::playback_data::playback_data::Data) -> Self {
+        use proto::playback_data::playback_data::Data;
+        match data {
+            Data::ValF(f) => DataValue::Float(f),
+            Data::ValI(i) => DataValue::Int(i),
+        }
+    }
+}
+
+/// Serializes one value as a one-element array, the `values` shape the client reads today.
+/// Drop this once the client reads a single typed value.
+pub fn serialize_as_values<S: serde::Serializer>(
+    value: &DataValue,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_seq(std::iter::once(value))
+}
+
 /// Represents the client data
 /// This has the dual purposes of
 /// * - representing the packet sent over the socket for live data
@@ -126,7 +202,9 @@ pub struct ClientData {
     pub run_id: i32,
     pub name: String,
     pub unit: String,
-    pub values: Vec<f32>,
+    /// Sent to the client as `values: [value]`
+    #[serde(rename = "values", serialize_with = "serialize_as_values")]
+    pub value: DataValue,
     /// Client expects time in milliseconds, so serialize as such
     #[serde(with = "ts_milliseconds")]
     pub timestamp: chrono::DateTime<chrono::Utc>,
@@ -137,11 +215,13 @@ pub struct ClientData {
 /// it is essential this conversion does no re-allocate
 impl From<ClientData> for models::DataInsert {
     fn from(val: ClientData) -> Self {
+        let (float_value, int_value) = val.value.into_columns();
         models::DataInsert {
-            values: val.values,
             dataTypeName: val.name,
             time: val.timestamp.timestamp_micros(),
             runId: val.run_id,
+            float_value,
+            int_value,
         }
     }
 }

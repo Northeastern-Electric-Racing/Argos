@@ -1,5 +1,5 @@
 use crate::{
-    ClientData, Database,
+    ClientData, DataValue, Database,
     controllers::data_controller::Timing,
     models::{Data, DataInsert},
     schema::data::dsl::{data, dataTypeName, runId, time},
@@ -112,31 +112,39 @@ pub async fn get_mean_downsampled_data_by_run_id(
         let sum_time: i128 = chunk.iter().map(|d| i128::from(d.time)).sum();
         let mean_time: i64 = (sum_time / chunk.len() as i128) as i64;
 
-        let min_values_len = chunk.iter().map(|d| d.values.len()).min().unwrap_or(0);
-        let mut sum_values: Vec<f32> = vec![0.0; min_values_len];
-        for d in chunk {
-            for (i, &v) in d.values.iter().take(min_values_len).enumerate() {
-                if let Some(value) = v {
-                    sum_values[i] += value;
-                } else {
-                    warn!("Encountered None value while downsampling data!");
-                }
-            }
-        }
-        let mean_values: Vec<Option<f32>> = sum_values
-            .iter()
-            .map(|&sum| Some(sum / chunk.len() as f32))
-            .collect();
+        let Some(mean) = mean_value(chunk) else {
+            warn!("Encountered a chunk with no values while downsampling data!");
+            continue;
+        };
+        let (float_value, int_value) = mean.into_columns();
 
         out.push(Data {
             runId: run_id,
             dataTypeName: type_name.clone(),
             time: mean_time,
-            values: mean_values,
+            float_value,
+            int_value,
         });
     }
 
     Ok(out)
+}
+
+/// The mean of a chunk's values, or `None` if it has none.
+/// An all-int chunk gives a rounded int, so int data types stay ints when downsampled;
+/// any float in the chunk makes the mean a float.
+fn mean_value(chunk: &[Data]) -> Option<DataValue> {
+    let values: Vec<DataValue> = chunk.iter().filter_map(Data::value).collect();
+    if values.is_empty() {
+        return None;
+    }
+    let mean = values.iter().map(|v| v.as_f64()).sum::<f64>() / values.len() as f64;
+    if values.iter().all(|v| matches!(v, DataValue::Int(_))) {
+        // the mean of i32s is within i32's range
+        Some(DataValue::Int(mean.round() as i32))
+    } else {
+        Some(DataValue::Float(mean as f32))
+    }
 }
 
 /// Calculate the total number of data points for a run and data type

@@ -8,7 +8,7 @@ use std::{sync::Arc, time::Duration};
 use support::socketio_client::TestSocket;
 
 use scylla_server::{
-    ClientData,
+    ClientData, DataValue,
     argos_inserter::ArgosInserter,
     rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, ClientId, Rule, RuleId, RuleManager, Topic},
     socket_handler::socket_handler_with_metadata,
@@ -28,7 +28,7 @@ fn grace_rule(id: &str, topic: &str) -> Rule {
         RuleId(id.to_owned()),
         Topic(topic.to_owned()),
         Duration::from_secs(0),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     )
 }
 
@@ -37,7 +37,7 @@ fn matching_datapoint(topic: &str) -> ClientData {
         run_id: -1,
         name: topic.to_owned(),
         unit: String::new(),
-        values: vec![42.0],
+        value: DataValue::Float(42.0),
         timestamp: chrono::Utc::now(),
     }
 }
@@ -135,7 +135,7 @@ async fn rule_firing_for_disconnected_client_keeps_its_subscriptions() {
                 RuleId("grace-rule".to_owned()),
                 Topic(TOPIC.to_owned()),
                 Duration::from_secs(0),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ),
         )
         .await
@@ -158,7 +158,7 @@ async fn rule_firing_for_disconnected_client_keeps_its_subscriptions() {
             run_id: -1,
             name: TOPIC.to_owned(),
             unit: String::new(),
-            values: vec![42.0],
+            value: DataValue::Float(42.0),
             timestamp: chrono::Utc::now(),
         })
         .unwrap();
@@ -182,7 +182,7 @@ async fn client_away_past_grace_period_loses_its_subscriptions() {
                 RuleId("grace-rule".to_owned()),
                 Topic(TOPIC.to_owned()),
                 Duration::from_secs(0),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ),
         )
         .await

@@ -35,11 +35,9 @@ import {
   linesGeoJson,
   pointGeoJson,
   setOverlay,
-  toFix,
   traceGeoJson
 } from 'src/utils/map.utils';
 import { lapTable } from 'src/utils/lap-timer.types';
-import { topics } from 'src/utils/topic.utils';
 import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 
@@ -49,9 +47,6 @@ const MAX_FIT_ZOOM = 19;
 const TRACE_REDRAW_MS = 1_000;
 // As scylla caps the stored trace; past it, every other fix is kept.
 const MAX_TRACE_FIXES = 10_000;
-// As scylla drops a fix this far ahead of the one before it: its clock is wrong, and drawn, it would hold back every fix
-// after it.
-const MAX_TIME_JUMP_MS = 60_000;
 
 // No scale: MapLibre positions markers with transform, which scale would multiply, moving the marker off the cursor.
 const LINE_END_CLASS = tw('size-3 rounded-full hover:ring-3 hover:ring-fg/40 data-dragging:ring-4 data-dragging:ring-fg');
@@ -238,21 +233,16 @@ export default class MapComponent {
   }
 
   private liveTrace() {
-    let lastReceivedMs: number | undefined;
     // Each time the trace passes the cap, only every other new fix stays too, so it stays evenly spaced as scylla's
     // is; the newest is drawn until the next replaces it.
     let every = 1;
     let tail = 0;
-    return this.storage.get(topics.gpsLocation()).pipe(
-      tap((value) => {
-        const point = toFix(value);
-        // MapLibre throws on a fix off the globe or not a number, which would end this stream, and the stored history may
-        // already hold one; (0, 0) is where a receiver without a fix reports.
-        if (!(Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180) || (point.lat === 0 && point.lon === 0)) return;
-        const jumped = lastReceivedMs !== undefined && point.timeMs - lastReceivedMs > MAX_TIME_JUMP_MS;
-        lastReceivedMs = point.timeMs;
+    // Scylla sends only the fixes its trace keeps, so bad fixes are already dropped; a fix no newer than the trace's
+    // last is one the stored history already holds.
+    return this.storage.getLiveFixes().pipe(
+      tap((point) => {
         const last = this.trace().at(-1);
-        if (jumped || (last && point.timeMs <= last.timeMs)) return;
+        if (last && point.timeMs <= last.timeMs) return;
         const trace = this.traceFixes();
         const longer = [...(tail++ % every === 0 ? trace : trace.slice(0, -1)), point];
         if (longer.length > MAX_TRACE_FIXES) [every, tail] = [every * 2, 0];

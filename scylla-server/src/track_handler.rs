@@ -9,7 +9,7 @@ use tracing::{debug, info, trace, warn};
 use crate::{
     ArgosPoolHandle, ClientData,
     error::ScyllaError,
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine},
+    lap_timing::{GeoPoint, GpsFix, GpsFixPairer, Lap, LapTimer, TimingLine},
     models::NewLap,
     services::{lap_service, track_service},
     transformers::track_transformer::PublicTrack,
@@ -17,6 +17,7 @@ use crate::{
 
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
+const GPS_FIX_SOCKET_KEY: &str = "gps_fix";
 
 /// The browser draws every trace fix and searches them on each mouse move
 const MAX_TRACE_FIXES: usize = 10_000;
@@ -58,9 +59,10 @@ pub struct LiveRun {
 }
 
 impl LiveRun {
-    /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
-    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped
-    pub fn push(&mut self, run_id: i32, fix: GpsFix) {
+    /// Times a fix of `run_id`, starting over when a new run begins, and returns whether it was kept. A fix off the
+    /// globe, at (0, 0) where a receiver without a fix reports, implausible after the fix before it, or no newer than
+    /// the last is dropped
+    pub fn push(&mut self, run_id: i32, fix: GpsFix) -> bool {
         if run_id != self.run_id {
             self.run_id = run_id;
             self.fixes.clear();
@@ -68,26 +70,27 @@ impl LiveRun {
             self.retime();
         }
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
-            return;
+            return false;
         }
         if self
             .last_received
             .replace(fix)
             .is_some_and(|previous| !plausible(previous, fix))
         {
-            return;
+            return false;
         }
         if self
             .fixes
             .last()
             .is_some_and(|last| fix.time_ms <= last.time_ms)
         {
-            return;
+            return false;
         }
         self.fixes.push(fix);
         for timer in self.timers.values_mut() {
             timer.push(fix);
         }
+        true
     }
 
     /// Times the run's fixes again on the lines of `tracks`
@@ -141,8 +144,8 @@ fn plausible(previous: GpsFix, fix: GpsFix) -> bool {
             <= MAX_SPEED_M_PER_S * elapsed_ms.max(0.0) / 1000.0 + GPS_JITTER_M
 }
 
-/// Times the current run's laps on every track as GPS fixes arrive, and sends every client the tracks and those laps
-/// each second and whenever the tracks change
+/// Times the current run's laps on every track as GPS fixes arrive, sends every client each fix it keeps, and sends
+/// every client the tracks and those laps each second and whenever the tracks change
 pub async fn track_handler(
     cancel_token: CancellationToken,
     mut data_channel: broadcast::Receiver<ClientData>,
@@ -154,6 +157,7 @@ pub async fn track_handler(
     info!(task = "track_handler", "starting");
     let mut tracks: Vec<PublicTrack> = Vec::new();
     let mut tracks_current = false;
+    let mut gps_fixes = GpsFixPairer::default();
     let mut send_interval = tokio::time::interval(Duration::from_secs(1));
     loop {
         tokio::select! {
@@ -171,13 +175,17 @@ pub async fn track_handler(
             res = data_channel.recv() => {
                 match res {
                     Ok(data) => {
-                        if data.name == GPS_LOCATION_TOPIC && let [lat, lon, ..] = data.values[..] {
+                        // a fix arrives as a latitude and a longitude datapoint, paired back up here
+                        if let Some(fix) = gps_fixes.push(&data.name, data.value, data.timestamp.timestamp_micros()) {
                             let mut live_run = live_run.lock().await;
                             // a new run clears the last one's laps, so they're saved first, off this loop
                             if data.run_id != live_run.run_laps().run_id {
                                 tokio::spawn(save_laps(argos_pool.clone(), lap_rows(&live_run.run_laps())));
                             }
-                            live_run.push(data.run_id, GpsFix::new(lat, lon, data.timestamp.timestamp_micros()));
+                            // only the fixes the trace keeps go to the client, so its live trace matches `/trace`
+                            if live_run.push(data.run_id, fix) {
+                                emit(&io, GPS_FIX_SOCKET_KEY, &fix).await;
+                            }
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {

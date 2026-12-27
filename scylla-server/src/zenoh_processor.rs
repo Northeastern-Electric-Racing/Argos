@@ -18,8 +18,8 @@ use tracing::{Level, debug, error, info, instrument, trace, warn};
 use zenoh::{Wait, bytes::ZBytes, qos::CongestionControl, sample::Sample};
 
 use crate::{
-    RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable, proto::serverdata,
-    services::run_service,
+    DataValue, RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable,
+    proto::serverdata, services::run_service,
 };
 
 use super::ClientData;
@@ -335,8 +335,13 @@ fn decode_data_msg(
     }
 
     // look at data after topic as if we dont have a topic the protobuf is useless anyways
-    let Ok(data) = serverdata::ServerData::parse_from_bytes(payload) else {
+    let Ok(mut data) = serverdata::ServerData::parse_from_bytes(payload) else {
         warn!("Could not parse message payload:{:?}", topic);
+        return (false, None);
+    };
+
+    let Some(value) = data.data.take().map(DataValue::from) else {
+        warn!("Message has no value, discarding: {}", topic);
         return (false, None);
     };
 
@@ -385,7 +390,7 @@ fn decode_data_msg(
             run_id: -1,
             name: topic_clean.to_owned(),
             unit: data.unit,
-            values: data.values,
+            value,
             timestamp: unix_clean,
         }),
     )
@@ -408,10 +413,14 @@ mod tests {
         DateTime::from_timestamp_micros(1_748_736_000_000_000).unwrap();
 
     fn payload(time_us: u64) -> Vec<u8> {
+        payload_with(time_us, Some(serverdata::server_data::Data::ValF(21.5)))
+    }
+
+    fn payload_with(time_us: u64, data: Option<serverdata::server_data::Data>) -> Vec<u8> {
         serverdata::ServerData {
             unit: "C".to_owned(),
             time_us,
-            values: vec![21.5, 22.0],
+            data,
             ..Default::default()
         }
         .write_to_bytes()
@@ -436,11 +445,41 @@ mod tests {
         assert_eq!(data.run_id, -1);
         assert_eq!(data.name, NAME);
         assert_eq!(data.unit, "C");
-        assert_eq!(data.values, vec![21.5, 22.0]);
+        assert_eq!(data.value, DataValue::Float(21.5));
         assert_eq!(
             data.timestamp.timestamp_micros(),
             GOOD_TIME_US.cast_signed()
         );
+    }
+
+    #[test]
+    fn decodes_an_int_as_an_int() {
+        let payload = payload_with(
+            GOOD_TIME_US,
+            Some(serverdata::server_data::Data::ValI(119_207)),
+        );
+
+        let (save, data) = decode(&payload, SYSTEM_TIME);
+
+        assert!(save);
+        assert_eq!(data.expect("datapoint").value, DataValue::Int(119_207));
+    }
+
+    #[test]
+    fn a_message_without_a_value_is_skipped() {
+        let result = decode(&payload_with(GOOD_TIME_US, None), SYSTEM_TIME);
+
+        assert!(matches!(result, (false, None)));
+    }
+
+    #[test]
+    fn a_zero_is_a_value() {
+        // proto3 sends a oneof's zero, unlike a plain field's
+        let payload = payload_with(GOOD_TIME_US, Some(serverdata::server_data::Data::ValI(0)));
+
+        let (_, data) = decode(&payload, SYSTEM_TIME);
+
+        assert_eq!(data.expect("datapoint").value, DataValue::Int(0));
     }
 
     #[test]

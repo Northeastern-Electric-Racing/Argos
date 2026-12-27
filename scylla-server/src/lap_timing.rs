@@ -1,7 +1,11 @@
 use serde::{Deserialize, Serialize};
 
-/// The Zenoh key GPS fixes are published on, and so the DataType they're stored as: `[lat, lon, ..]` in degrees
-pub const GPS_LOCATION_TOPIC: &str = "TPU/GPS/Location";
+use crate::DataValue;
+
+/// The data type GPS latitude is stored as, in degrees (published on `NER_DATA/` + this)
+pub const GPS_LATITUDE_TOPIC: &str = "TPU/GPS/Latitude";
+/// The data type GPS longitude is stored as, in degrees (published on `NER_DATA/` + this)
+pub const GPS_LONGITUDE_TOPIC: &str = "TPU/GPS/Longitude";
 
 /// Metres along a meridian per degree of latitude, on a spherical Earth of radius 6371 km
 pub const METRES_PER_DEGREE: f64 = 6_371_000.0 * std::f64::consts::PI / 180.0;
@@ -63,6 +67,39 @@ impl GpsFix {
                 lon: f64::from(lon),
             },
             time_ms: time_us as f64 / 1000.0,
+        }
+    }
+}
+
+/// Pairs GPS latitude and longitude datapoints back into fixes.
+///
+/// The TPU publishes each fix as a latitude and a longitude with the same timestamp, in either order.
+/// Only the latest of each is kept, so a fix missing a half (e.g. one dropped by the rate limit) is skipped
+/// rather than paired with another fix's half.
+#[derive(Default, Debug)]
+pub struct GpsFixPairer {
+    /// The latest unpaired latitude: (time in microseconds, degrees)
+    lat: Option<(i64, f32)>,
+    /// The latest unpaired longitude: (time in microseconds, degrees)
+    lon: Option<(i64, f32)>,
+}
+
+impl GpsFixPairer {
+    /// Takes any datapoint, returning a fix once both its halves have arrived
+    pub fn push(&mut self, data_type: &str, value: DataValue, time_us: i64) -> Option<GpsFix> {
+        let half = Some((time_us, value.as_f32()));
+        match data_type {
+            GPS_LATITUDE_TOPIC => self.lat = half,
+            GPS_LONGITUDE_TOPIC => self.lon = half,
+            _ => return None,
+        }
+        match (self.lat, self.lon) {
+            (Some((lat_time_us, lat)), Some((lon_time_us, lon))) if lat_time_us == lon_time_us => {
+                self.lat = None;
+                self.lon = None;
+                Some(GpsFix::new(lat, lon, time_us))
+            }
+            _ => None,
         }
     }
 }

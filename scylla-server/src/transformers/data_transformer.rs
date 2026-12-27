@@ -2,14 +2,15 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use crate::ClientData;
+use crate::{ClientData, DataValue};
 
 /// The struct defining the data format sent to the client
 #[derive(Serialize, Debug)]
 pub struct PublicData {
     #[serde(rename = "time")]
     pub time_ms: i64,
-    pub values: Vec<f32>,
+    /// The datapoint's one value, as the array the client reads (empty for a row with no value)
+    pub values: Vec<DataValue>,
     // downsampling info - always present
     pub downsampling_info: DownsamplingInfo,
 }
@@ -63,7 +64,7 @@ impl Eq for PublicData {}
 impl From<crate::models::Data> for PublicData {
     fn from(value: crate::models::Data) -> Self {
         PublicData {
-            values: value.values.into_iter().flatten().collect(),
+            values: value.value().into_iter().collect(),
             time_ms: chrono::DateTime::from_timestamp_micros(value.time)
                 .unwrap()
                 .timestamp_millis(),
@@ -77,7 +78,7 @@ impl From<ClientData> for PublicData {
     fn from(value: ClientData) -> Self {
         PublicData {
             time_ms: value.timestamp.timestamp_millis(),
-            values: value.values,
+            values: vec![value.value],
             downsampling_info: DownsamplingInfo::default(), // Default: no downsampling
         }
     }

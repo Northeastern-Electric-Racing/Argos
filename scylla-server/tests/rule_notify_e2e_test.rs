@@ -12,8 +12,9 @@ use axum::{
     http::{Request, StatusCode},
 };
 use scylla_server::{
-    ClientData, argos_inserter::ArgosInserter, controllers::rule_controller::rule_router,
-    rule_structs::RuleManager, socket_handler::socket_handler_with_metadata,
+    ClientData, DataValue, argos_inserter::ArgosInserter,
+    controllers::rule_controller::rule_router, rule_structs::RuleManager,
+    socket_handler::socket_handler_with_metadata,
 };
 use serde_json::json;
 use socketioxide::SocketIo;
@@ -32,7 +33,7 @@ fn datapoint(value: f32) -> ClientData {
         run_id: -1,
         name: TOPIC.to_owned(),
         unit: String::new(),
-        values: vec![value],
+        value: DataValue::Float(value),
         timestamp: chrono::Utc::now(),
     }
 }
@@ -118,7 +119,7 @@ async fn rule_added_over_rest_notifies_its_socket_client() {
     let status = server
         .add_rule(
             CLIENT_ID,
-            json!({ "id": RULE_ID, "topic": TOPIC, "debounce_time": 0, "expr": "a > 10" }),
+            json!({ "id": RULE_ID, "topic": TOPIC, "debounce_time": 0, "expr": "value > 10" }),
         )
         .await;
     assert!(status.is_success(), "add rule failed: {status}");

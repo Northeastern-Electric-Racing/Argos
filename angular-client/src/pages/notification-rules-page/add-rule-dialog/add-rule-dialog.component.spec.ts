@@ -60,7 +60,7 @@ describe('AddRuleDialogComponent', () => {
     const { controls } = fixture.componentInstance.form;
     controls.id.setValue('high-voltage');
     controls.topic.setValue('BMS/Pack/Voltage');
-    controls.expr.setValue('a > 5');
+    controls.expr.setValue('value > 5');
     input('rule-description').value = ' Pack overvoltage ';
     input('rule-description').dispatchEvent(new Event('input'));
     fixture.nativeElement.querySelector('button[type="submit"]').click();
@@ -69,7 +69,7 @@ describe('AddRuleDialogComponent', () => {
     expect(close).toHaveBeenCalledWith({
       id: 'high-voltage',
       topic: 'BMS/Pack/Voltage',
-      expr: 'a > 5',
+      expr: 'value > 5',
       debounce_time: 60,
       description: 'Pack overvoltage'
     });

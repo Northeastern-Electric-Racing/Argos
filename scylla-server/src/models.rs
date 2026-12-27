@@ -2,7 +2,10 @@ use chrono::{DateTime, Utc};
 use diesel::prelude::*;
 use serde::Serialize;
 
-use crate::lap_timing::{GeoPoint, TimingLine};
+use crate::{
+    DataValue,
+    lap_timing::{GeoPoint, TimingLine},
+};
 
 /// Use this struct when querying data
 #[derive(Debug, Identifiable, Insertable, Selectable, Serialize, AsChangeset, Queryable)]
@@ -11,27 +14,35 @@ use crate::lap_timing::{GeoPoint, TimingLine};
 #[diesel(check_for_backend(diesel::pg::Pg))]
 #[diesel(primary_key(dataTypeName, time))]
 pub struct Data {
-    pub values: Vec<Option<f32>>,
     pub time: i64,
     pub dataTypeName: String,
     pub runId: i32,
+    /// Set for float datapoints; exactly one of `float_value` and `int_value` is set
+    pub float_value: Option<f32>,
+    /// Set for int datapoints; exactly one of `float_value` and `int_value` is set
+    pub int_value: Option<i32>,
 }
 
-/// Use this struct when inserting data.
-///
-/// This struct is required because Diesel must infer Arrays as Array<Nullable<T>>,
-/// and to query such types our signature for values must be Vec<Option<f32>>,
-/// but the overhead of mapping Vec<f32> to Vec<Option<f32>> is non-negligible.
+impl Data {
+    /// The datapoint's value; `None` only if the row breaks the table's one-value check
+    #[must_use]
+    pub fn value(&self) -> Option<DataValue> {
+        DataValue::from_columns(self.float_value, self.int_value)
+    }
+}
+
+/// Use this struct when inserting data
 #[derive(Insertable)]
 #[diesel(table_name = crate::schema::data)]
 #[diesel(belongs_to(DataType, foreign_key = dataTypeName))]
 #[diesel(check_for_backend(diesel::pg::Pg))]
 #[diesel(primary_key(dataTypeName, time))]
 pub struct DataInsert {
-    pub values: Vec<f32>,
     pub dataTypeName: String,
     pub time: i64,
     pub runId: i32,
+    pub float_value: Option<f32>,
+    pub int_value: Option<i32>,
 }
 
 #[derive(Queryable, Debug, Identifiable, Insertable, Selectable, Serialize, AsChangeset)]

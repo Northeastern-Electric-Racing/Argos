@@ -80,7 +80,7 @@ Write its `up.sql` and `down.sql`, then `diesel migration run --config-file dies
 
 #### Mock GPS:
 
-With the `scylla-dev` stack up, `cargo run --bin gps_mock` publishes mock fixes to the local Zenoh router (via `./zenoh.json5`) on `TPU/GPS/Location` every 100 ms, driving laps of a loop, so the map and lap timing work without the car. It is a dev tool: the Docker image ships only `scylla-server`.
+With the `scylla-dev` stack up, `cargo run --bin gps_mock` publishes mock fixes to the local Zenoh router (via `./zenoh.json5`) every 100 ms, as the TPU does: a `NER_DATA/TPU/GPS/Latitude` and a `NER_DATA/TPU/GPS/Longitude` message with the same timestamp, which Scylla pairs back into one fix, driving laps of a loop, so the map and lap timing work without the car. It is a dev tool: the Docker image ships only `scylla-server`.
 
 <!-- #### Test it yourself!
 

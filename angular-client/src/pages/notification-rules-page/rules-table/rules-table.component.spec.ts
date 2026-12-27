@@ -9,7 +9,7 @@ import { RulesTableComponent } from './rules-table.component';
 const rule = (id: string, is_subscribed: boolean): ClientRule => ({
   id,
   topic: 'BMS/Pack/Voltage',
-  expr: 'a > 1',
+  expr: 'value > 1',
   debounce_time: 5,
   description: null,
   uploaded_by: null,
@@ -226,8 +226,8 @@ describe('RulesTableComponent', () => {
 
   it('filters on expression, topic and id from the search term', async () => {
     fixture.componentInstance.rules.set([
-      { ...rule('volts', false), topic: 'BMS/Pack/Voltage', expr: 'a > 400' },
-      { ...rule('temp', false), topic: 'BMS/Status/Temp_Average', expr: 'a > 60' }
+      { ...rule('volts', false), topic: 'BMS/Pack/Voltage', expr: 'value > 400' },
+      { ...rule('temp', false), topic: 'BMS/Status/Temp_Average', expr: 'value > 60' }
     ]);
     const ids = () => fixture.componentInstance.filteredRules().map((r) => r.id);
     for (const [term, expected] of [

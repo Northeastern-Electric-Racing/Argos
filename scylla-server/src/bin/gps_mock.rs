@@ -7,8 +7,8 @@ use std::{
 use clap::Parser;
 use protobuf::Message;
 use scylla_server::{
-    lap_timing::{GPS_LOCATION_TOPIC, METRES_PER_DEGREE},
-    proto::serverdata::ServerData,
+    lap_timing::{GPS_LATITUDE_TOPIC, GPS_LONGITUDE_TOPIC, METRES_PER_DEGREE},
+    proto::serverdata::{ServerData, server_data::Data},
 };
 
 const COURSE_ORIGIN_LAT: f64 = 42.3398;
@@ -17,7 +17,7 @@ const LOOP_LENGTH_M: f64 = 300.0;
 const SPEED_M_PER_S: f64 = 15.0;
 const PUBLISH_PERIOD: Duration = Duration::from_millis(100);
 
-/// Publishes mock `TPU/GPS/Location` fixes driving laps of a circular loop
+/// Publishes mock GPS latitude and longitude fixes driving laps of a circular loop
 #[derive(Parser, Debug)]
 struct GpsMockArgs {
     /// Zenoh conf file
@@ -32,16 +32,21 @@ fn course_position_m(distance_m: f64) -> (f64, f64) {
     (radius_m * angle.sin(), radius_m * (1.0 - angle.cos()))
 }
 
-fn location(east_m: f64, north_m: f64, time_us: u64) -> ServerData {
+/// The latitude and longitude messages for one fix, as (topic, message), sharing a timestamp like the TPU's
+fn location(east_m: f64, north_m: f64, time_us: u64) -> [(String, ServerData); 2] {
     let lat = COURSE_ORIGIN_LAT + north_m / METRES_PER_DEGREE;
     let lon =
         COURSE_ORIGIN_LON + east_m / (METRES_PER_DEGREE * COURSE_ORIGIN_LAT.to_radians().cos());
-    ServerData {
+    let degrees = |value: f64| ServerData {
         unit: "coordinate".to_owned(),
-        values: vec![lat as f32, lon as f32],
+        data: Some(Data::ValF(value as f32)),
         time_us,
         ..ServerData::default()
-    }
+    };
+    [
+        (format!("NER_DATA/{GPS_LATITUDE_TOPIC}"), degrees(lat)),
+        (format!("NER_DATA/{GPS_LONGITUDE_TOPIC}"), degrees(lon)),
+    ]
 }
 
 #[tokio::main]
@@ -61,11 +66,11 @@ async fn main() {
             .duration_since(UNIX_EPOCH)
             .expect("Time went backwards")
             .as_micros() as u64;
-        let payload = location(east_m, north_m, time_us)
-            .write_to_bytes()
-            .expect("ServerData always encodes");
-        if let Err(error) = session.put(GPS_LOCATION_TOPIC, payload).await {
-            eprintln!("Could not publish GPS fix: {error}");
+        for (topic, message) in location(east_m, north_m, time_us) {
+            let payload = message.write_to_bytes().expect("ServerData always encodes");
+            if let Err(error) = session.put(&topic, payload).await {
+                eprintln!("Could not publish GPS fix: {error}");
+            }
         }
     }
 }

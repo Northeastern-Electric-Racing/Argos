@@ -2,8 +2,11 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use scylla_server::{
-    ArgosPoolHandle, ClientData, PoolHandle,
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, METRES_PER_DEGREE, TimingLine},
+    ArgosPoolHandle, ClientData, DataValue, PoolHandle,
+    lap_timing::{
+        GPS_LATITUDE_TOPIC, GPS_LONGITUDE_TOPIC, GeoPoint, GpsFix, Lap, METRES_PER_DEGREE,
+        TimingLine,
+    },
     track_handler::{LiveRun, LiveRunHandle, RunLaps, TracksChanged, track_handler},
     transformers::track_transformer::PublicTrack,
 };
@@ -237,6 +240,17 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
+fn a_push_says_whether_the_trace_kept_the_fix() {
+    let mut live_run = LiveRun::default();
+
+    assert!(live_run.push(3, fix(2)));
+    // no newer than the last
+    assert!(!live_run.push(3, fix(0)));
+    assert!(!live_run.push(3, fix_at(GeoPoint { lat: 0.0, lon: 0.0 }, 3000.0)));
+    assert!(live_run.push(3, fix(4)));
+}
+
+#[test]
 fn a_long_runs_trace_keeps_every_nth_fix() {
     let mut live_run = LiveRun::default();
     push_seconds(&mut live_run, 3, &(0..20_001).collect::<Vec<_>>());
@@ -265,14 +279,15 @@ async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
     ));
     // the handler loads the tracks as it starts, so this data arrives while that load is under way
     tokio::time::sleep(Duration::from_millis(100)).await;
-    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", vec![400.0]), 5_000);
-    for (name, values) in other_data.chain([(GPS_LOCATION_TOPIC, vec![42.5, -71.25])]) {
+    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", 400.0), 5_000);
+    let fix = [(GPS_LATITUDE_TOPIC, 42.5), (GPS_LONGITUDE_TOPIC, -71.25)];
+    for (name, value) in other_data.chain(fix) {
         data_send
             .send(ClientData {
                 run_id: 3,
                 name: name.to_owned(),
                 unit: String::new(),
-                values,
+                value: DataValue::Float(value),
                 timestamp: chrono::DateTime::from_timestamp_millis(1_000).unwrap(),
             })
             .unwrap();

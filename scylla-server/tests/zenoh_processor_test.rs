@@ -3,8 +3,8 @@ use std::{sync::atomic::Ordering, time::Duration};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use protobuf::Message;
 use scylla_server::{
-    ClientData, PoolHandle, RUN_ID,
-    proto::serverdata::ServerData,
+    ClientData, DataValue, PoolHandle, RUN_ID,
+    proto::serverdata::{ServerData, server_data::Data},
     zenoh_processor::{ZenohProcessor, run_zenoh_task},
 };
 use tokio::sync::{broadcast, mpsc};
@@ -114,7 +114,7 @@ async fn the_zenoh_processor_forwards_data_once_its_router_comes_up() {
     .expect("could not open the router, maybe its port was taken");
     let payload = ServerData {
         unit: "V".to_owned(),
-        values: vec![12.5],
+        data: Some(Data::ValF(12.5)),
         ..Default::default()
     }
     .write_to_bytes()
@@ -138,7 +138,7 @@ async fn the_zenoh_processor_forwards_data_once_its_router_comes_up() {
     .expect("never forwarded the router's data");
     assert_eq!(received.name, "BMS/Pack/Voltage");
     assert_eq!(received.run_id, 7);
-    assert_eq!(received.values, [12.5]);
+    assert_eq!(received.value, DataValue::Float(12.5));
     assert!(session_open.is_open(), "session not marked open");
 
     token.cancel();

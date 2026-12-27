@@ -1,6 +1,5 @@
 import { GeoJSONSource, LayerSpecification, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import Theme from 'src/services/theme.service';
-import { DataValue } from './socket.utils';
 import { Coordinate, Fix, Track } from './types.utils';
 
 export const LINES = [
@@ -12,12 +11,6 @@ export type LineSpec = (typeof LINES)[number];
 const toLngLat = (point: Coordinate): [number, number] => [point.lon, point.lat];
 
 export const fromLngLat = ({ lng, lat }: { lng: number; lat: number }): Coordinate => ({ lat, lon: lng });
-
-export const toFix = (point: DataValue): Fix => ({
-  lat: parseFloat(point.values[0]),
-  lon: parseFloat(point.values[1]),
-  timeMs: Number(point.time)
-});
 
 // Don't draw a straight line across missing GPS, e.g. a dropout. A long Run's stored trace comes back as every nth fix,
 // so a gap only counts as missing GPS if it is well over its neighbours.

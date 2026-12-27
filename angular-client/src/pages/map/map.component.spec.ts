@@ -1,11 +1,10 @@
 import { Component, output } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
-import { LngLatBounds, Map as MapLibreMap } from 'maplibre-gl';
+import { Map as MapLibreMap } from 'maplibre-gl';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
 import { LINES } from 'src/utils/map.utils';
-import { topics } from 'src/utils/topic.utils';
 import { Fix, TimedLap, Track } from 'src/utils/types.utils';
 import MapCanvasComponent from './map-canvas/map-canvas.component';
 import MapComponent from './map.component';
@@ -13,7 +12,6 @@ import MapComponent from './map.component';
 const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
 const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
-const liveFix = (lat: number, timeMs: number) => ({ values: [String(lat), '-84'], time: String(timeMs), unit: 'deg' });
 const laps: TimedLap[] = [{ startMs: 0, endMs: 72500, durationMs: 72500 }];
 const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
 const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
@@ -54,7 +52,7 @@ describe('MapComponent live trace and laps', () => {
     map.selectedTrackId.set(7);
     storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
     fixture.detectChanges();
-    storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+    storage.addLiveFix(fix(42, 1000));
 
     expect(map.trace()).toEqual([fix(42, 1000)]);
     expect(map.lapTable()?.best).toBe('01:12.50');
@@ -73,9 +71,7 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    [liveFix(42.2, 3000), liveFix(43, 2500), liveFix(44, 3000)].forEach((value) =>
-      storage.addValue(topics.gpsLocation(), value)
-    );
+    [fix(42.2, 3000), fix(43, 2500), fix(44, 3000)].forEach(storage.addLiveFix);
 
     expect(map.trace()).toEqual([fix(42, 1000), fix(42.1, 2000), fix(42.2, 3000)]);
   });
@@ -104,8 +100,8 @@ describe('MapComponent live trace and laps', () => {
     );
     storage.setCurrentRunId(1);
     fixture.detectChanges();
-    storage.addValue(topics.gpsLocation(), liveFix(42.1, 2000));
-    storage.addValue(topics.gpsLocation(), liveFix(42.3, 3000));
+    storage.addLiveFix(fix(42.1, 2000));
+    storage.addLiveFix(fix(42.3, 3000));
     finishTrace(json([fix(42, 1000), fix(42.2, 2000)]));
     await settle();
 
@@ -118,43 +114,10 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+    storage.addLiveFix(fix(42, 1000));
 
     expect(toast).toHaveBeenCalledExactlyOnceWith({ severity: 'error', summary: 'GPS History Unavailable', detail: 'Down' });
     expect(map.trace()).toEqual([fix(42, 1000)]);
-  });
-
-  it.each([
-    ['a malformed', ['', '']],
-    ['an off-the-globe', ['91', '-84']],
-    ['a (0, 0)', ['0', '0']]
-  ])('skips %s live fix and keeps drawing the ones after it', (_, values) => {
-    const { storage, fixture, map } = setup();
-    map.onMapLoaded({
-      getSource: () => undefined,
-      getCanvas: () => ({ style: {} }),
-      on: () => undefined,
-      fitBounds: () => undefined,
-      getBounds: () => new LngLatBounds([-85, 41], [-83, 43])
-    } as unknown as MapLibreMap);
-    storage.setCurrentRunId(1);
-    fixture.detectChanges();
-    storage.addValue(topics.gpsLocation(), { values, time: '500', unit: 'deg' });
-    storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
-
-    expect(map.trace()).toEqual([fix(42, 1000)]);
-  });
-
-  it('skips a live fix far ahead of the one before it and keeps drawing the ones after it', () => {
-    const { storage, fixture, map } = setup();
-    storage.setCurrentRunId(1);
-    fixture.detectChanges();
-    // a clock an hour ahead, then a real minute-long dropout
-    [1000, 3_601_000, 2000, 70_000, 71_000].forEach((timeMs, index) =>
-      storage.addValue(topics.gpsLocation(), liveFix(42 + index / 10, timeMs))
-    );
-
-    expect(map.trace()).toEqual([fix(42, 1000), fix(42.2, 2000), fix(42.4, 71_000)]);
   });
 
   it('keeps every other fix once the trace passes the 10,000 scylla caps it at, and only every other new one after', async () => {
@@ -163,12 +126,12 @@ describe('MapComponent live trace and laps', () => {
     storage.setCurrentRunId(1);
     fixture.detectChanges();
     await settle();
-    storage.addValue(topics.gpsLocation(), liveFix(42.1, 10_000));
+    storage.addLiveFix(fix(42.1, 10_000));
 
     expect(map.trace().length).toBe(5_001);
     expect([map.trace()[0], map.trace().at(-1)]).toEqual([fix(42, 0), fix(42.1, 10_000)]);
 
-    [10_001, 10_002, 10_003].forEach((timeMs) => storage.addValue(topics.gpsLocation(), liveFix(42.1, timeMs)));
+    [10_001, 10_002, 10_003].forEach((timeMs) => storage.addLiveFix(fix(42.1, timeMs)));
 
     // evenly spaced, with the newest fix drawn until the next replaces it
     expect(map.trace().slice(-4)).toEqual([fix(42, 9_998), fix(42.1, 10_000), fix(42.1, 10_002), fix(42.1, 10_003)]);
