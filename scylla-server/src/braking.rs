@@ -26,39 +26,43 @@ const BRAKE_RELEASE_PSI: f64 = BRAKE_ONSET_PSI / 2.0;
 #[derive(Default)]
 pub struct BrakeOnsets {
     braking: bool,
-    /// When the last reading was taken, by the car's clock
-    last_ms: Option<f64>,
+    /// The last reading: when it was taken, by the car's clock, and its psi
+    last: Option<(f64, f64)>,
     /// Oldest first
     onsets_ms: Vec<f64>,
 }
 
 impl BrakeOnsets {
     /// Takes a front brake pressure reading; one that reaches the onset while the driver is off the brake starts
-    /// braking there. A reading that isn't a number, or stamped more than [`MAX_TIME_JUMP_MS`] after the one before it
-    /// (a bad clock), is dropped
+    /// braking, when the pressure passed the onset on a straight line from the reading before it. A reading that isn't a
+    /// number, or stamped more than [`MAX_TIME_JUMP_MS`] after the one before it (a bad clock), is dropped
     pub fn push(&mut self, time_ms: f64, psi: f64) {
         if !psi.is_finite() {
             return;
         }
-        let elapsed_ms = self
-            .last_ms
-            .replace(time_ms)
-            .map(|last_ms| time_ms - last_ms);
-        if elapsed_ms.is_some_and(|elapsed_ms| elapsed_ms > MAX_TIME_JUMP_MS) {
+        let last = self.last.replace((time_ms, psi));
+        if last.is_some_and(|(last_ms, _)| time_ms - last_ms > MAX_TIME_JUMP_MS) {
             return;
         }
         if psi >= BRAKE_ONSET_PSI && !self.braking {
             self.braking = true;
             // After a gap in the readings, or at the first one, the pressure rose through the onset at some unknown
             // time before this one, maybe tens of meters back, so it isn't placed
-            if elapsed_ms.is_none_or(|elapsed_ms| elapsed_ms > MAX_GAP_MS) {
+            let Some((last_ms, last_psi)) =
+                last.filter(|(last_ms, _)| time_ms - last_ms <= MAX_GAP_MS)
+            else {
                 return;
-            }
+            };
+            // The car goes 2 m between readings at 72 km/h, so this one's own time would be up to that late. It's all
+            // there is after a reading with a bad clock
+            let onset_ms = if last_ms < time_ms && last_psi < BRAKE_ONSET_PSI {
+                last_ms + (BRAKE_ONSET_PSI - last_psi) / (psi - last_psi) * (time_ms - last_ms)
+            } else {
+                time_ms
+            };
             // in time order, not arrival order, so a reading stamped ahead can't hide the onsets after it
-            let index = self
-                .onsets_ms
-                .partition_point(|&onset_ms| onset_ms < time_ms);
-            self.onsets_ms.insert(index, time_ms);
+            let index = self.onsets_ms.partition_point(|&at_ms| at_ms < onset_ms);
+            self.onsets_ms.insert(index, onset_ms);
         } else if psi < BRAKE_RELEASE_PSI {
             self.braking = false;
         }

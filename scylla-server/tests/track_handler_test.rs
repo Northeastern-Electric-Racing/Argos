@@ -174,11 +174,11 @@ fn braking_on(live_run: &LiveRun, track_id: i32) -> Vec<Vec<GpsFix>> {
 /// The front brake pressure readings of `run_id` as (ms, psi): braking 1.5 s and 5.5 s in, letting off in between
 fn brake_at_1_5_and_5_5_s(live_run: &mut LiveRun, run_id: i32) {
     for (time_ms, psi) in [
-        (1400.0, 0.0),
-        (1500.0, 400.0),
+        (1450.0, 125.0),
+        (1550.0, 500.0),
         (2000.0, 0.0),
-        (5400.0, 0.0),
-        (5500.0, 400.0),
+        (5450.0, 125.0),
+        (5550.0, 500.0),
     ] {
         live_run.push_brake(run_id, time_ms, psi);
     }
@@ -968,8 +968,8 @@ async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
         (PACK_TEMP_TOPIC, 36.5, 1500),
         (SOC_TOPIC, 0.625, 1500),
         (SPEED_TOPIC, 10.0, 900),
-        (BRAKE_PRESSURE_TOPIC, 0.0, 1400),
-        (BRAKE_PRESSURE_TOPIC, 400.0, 1500),
+        (BRAKE_PRESSURE_TOPIC, 125.0, 1450),
+        (BRAKE_PRESSURE_TOPIC, 500.0, 1550),
     ]
     .map(|(topic, value, time_ms)| client_data(topic, vec![value], time_ms));
     let data = power.chain(others).chain([0, 2, 4].map(gps_data));

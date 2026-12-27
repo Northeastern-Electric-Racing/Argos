@@ -22,7 +22,7 @@ fn fixes(from_ms: i32, to_ms: i32) -> Vec<GpsFix> {
         .collect()
 }
 
-/// The onsets after the front pressure readings of (ms, psi)
+/// The onsets after the front pressure readings of (ms, psi). Going from 125 to 500 psi passes the 312.5 psi onset halfway
 fn onsets(readings: &[(f64, f64)]) -> BrakeOnsets {
     let mut onsets = BrakeOnsets::default();
     for &(time_ms, psi) in readings {
@@ -32,30 +32,30 @@ fn onsets(readings: &[(f64, f64)]) -> BrakeOnsets {
 }
 
 #[test]
-fn braking_starts_where_the_pressure_first_reaches_the_onset_between_the_fixes_around_it() {
+fn braking_starts_where_the_pressure_passed_the_onset_between_the_readings_around_it() {
     let onsets = onsets(&[
         (50.0, 0.0),
-        (150.0, 20.0),
-        (250.0, 400.0),
+        (150.0, 125.0),
+        (250.0, 500.0),
         (350.0, 800.0),
         (450.0, 0.0),
     ]);
 
-    assert_eq!(onsets.points(&fixes(0, 1000), 0.0, 1000.0), [fix_at(250.0)]);
+    assert_eq!(onsets.points(&fixes(0, 1000), 0.0, 1000.0), [fix_at(200.0)]);
 }
 
 #[test]
 fn pressure_wavering_around_the_onset_is_one_braking_point_until_the_driver_lets_off() {
     // above, below, above the 312.5 psi onset without falling below half of it, then off and on again
     let onsets = onsets(&[
-        (50.0, 0.0),
-        (150.0, 320.0),
+        (100.0, 305.0),
+        (200.0, 320.0),
         (250.0, 300.0),
         (350.0, 320.0),
         (450.0, 160.0),
         (550.0, 320.0),
-        (650.0, 10.0),
-        (750.0, 320.0),
+        (700.0, 10.0),
+        (800.0, 615.0),
     ]);
 
     assert_eq!(
@@ -67,11 +67,11 @@ fn pressure_wavering_around_the_onset_is_one_braking_point_until_the_driver_lets
 #[test]
 fn a_laps_braking_points_are_those_from_its_start_up_to_its_end() {
     let onsets = onsets(&[
-        (150.0, 0.0),
-        (250.0, 400.0),
+        (200.0, 125.0),
+        (300.0, 500.0),
         (350.0, 0.0),
-        (1150.0, 0.0),
-        (1250.0, 400.0),
+        (1200.0, 125.0),
+        (1300.0, 500.0),
     ]);
 
     assert_eq!(onsets.points(&fixes(0, 2000), 0.0, 1250.0), [fix_at(250.0)]);
@@ -84,8 +84,8 @@ fn a_laps_braking_points_are_those_from_its_start_up_to_its_end() {
 #[test]
 fn braking_in_a_gps_dropout_has_no_position() {
     let onsets = onsets(&[
-        (150.0, 0.0),
-        (250.0, 400.0),
+        (200.0, 125.0),
+        (300.0, 500.0),
         (350.0, 0.0),
         (1950.0, 0.0),
         (2050.0, 400.0),
@@ -98,7 +98,7 @@ fn braking_in_a_gps_dropout_has_no_position() {
 
 #[test]
 fn braking_after_the_newest_fix_has_a_position_once_the_fix_after_it_arrives() {
-    let onsets = onsets(&[(950.0, 0.0), (1050.0, 400.0)]);
+    let onsets = onsets(&[(1000.0, 125.0), (1100.0, 500.0)]);
 
     assert_eq!(onsets.points(&fixes(0, 1000), 0.0, 2000.0), []);
     assert_eq!(
@@ -114,8 +114,8 @@ fn braking_after_a_gap_in_the_readings_is_left_out_as_it_began_somewhere_in_the_
         (50.0, 400.0),
         (150.0, 0.0),
         (1150.0, 400.0),
-        (1250.0, 0.0),
-        (1350.0, 400.0),
+        (1300.0, 125.0),
+        (1400.0, 500.0),
     ]);
 
     assert_eq!(
@@ -131,8 +131,8 @@ fn readings_stamped_ahead_dont_hide_the_braking_after_them() {
         (30_150.0, 0.0),
         (30_250.0, 400.0),
         (30_350.0, 0.0),
-        (150.0, 0.0),
-        (250.0, 400.0),
+        (200.0, 125.0),
+        (300.0, 500.0),
     ]);
 
     assert_eq!(onsets.points(&fixes(0, 1000), 0.0, 1000.0), [fix_at(250.0)]);
@@ -153,8 +153,8 @@ fn a_reading_stamped_over_a_minute_after_the_one_before_is_dropped_so_it_cant_br
 #[test]
 fn a_reading_that_isnt_a_number_changes_nothing() {
     let onsets = onsets(&[
-        (50.0, 0.0),
-        (150.0, 400.0),
+        (100.0, 125.0),
+        (200.0, 500.0),
         (250.0, f64::NAN),
         (350.0, 400.0),
     ]);
