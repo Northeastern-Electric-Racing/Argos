@@ -1170,6 +1170,8 @@ async fn test_add_rule_accepts_valid_expressions() -> Result<(), RuleManagerErro
         "value > 10",
         "value > 10 && value < 50",
         "(value - 1) >= 2.5 || value == 0",
+        // int-only functions, for int data types such as bit fields
+        "bitand(value, 1) == 1",
     ]
     .iter()
     .enumerate()
@@ -1178,7 +1180,7 @@ async fn test_add_rule_accepts_valid_expressions() -> Result<(), RuleManagerErro
             .add_rule(client.clone(), rule_with_expr(&format!("rule_{i}"), expr))
             .await?;
     }
-    assert_eq!(rule_manager.get_all_rules().await.len(), 3);
+    assert_eq!(rule_manager.get_all_rules().await.len(), 4);
     Ok(())
 }
 

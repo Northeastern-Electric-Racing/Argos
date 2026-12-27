@@ -267,25 +267,32 @@ impl Rule {
 
     /// Checks that an expression parses, only reads `value`, and evaluates to a boolean,
     /// so a rule that could never fire is rejected when it's added rather than failing on every message.
+    /// A topic's type isn't known here, so it passes if it works with either a float or an int `value`,
+    /// which allows int-only functions such as `bitand(value, 1) == 1`.
     pub fn validate_expr(expr: &str) -> Result<(), RuleManagerError> {
         let invalid = |reason: String| RuleManagerError::InvalidExpression(reason);
         let tree = build_operator_tree::<DefaultNumericTypes>(expr)
             .map_err(|err| invalid(format!("Could not parse expression {expr:?}: {err}")))?;
 
-        let mut context = HashMapContext::<DefaultNumericTypes>::new();
-        for identifier in tree.iter_variable_identifiers() {
-            if identifier != VALUE_VARIABLE {
-                return Err(invalid(format!(
-                    "Unknown variable {identifier:?} in {expr:?}; the topic's value is `{VALUE_VARIABLE}`"
-                )));
-            }
-            context
-                .set_value(identifier.to_owned(), evalexpr::Value::from_float(1.0))
-                .map_err(|err| invalid(err.to_string()))?;
+        if let Some(identifier) = tree
+            .iter_variable_identifiers()
+            .find(|identifier| *identifier != VALUE_VARIABLE)
+        {
+            return Err(invalid(format!(
+                "Unknown variable {identifier:?} in {expr:?}; the topic's value is `{VALUE_VARIABLE}`"
+            )));
         }
 
-        tree.eval_boolean_with_context(&context)
-            .map(|_| ())
+        let evaluates_with = |sample: evalexpr::Value<DefaultNumericTypes>| {
+            let mut context = HashMapContext::<DefaultNumericTypes>::new();
+            context.set_value(VALUE_VARIABLE.to_owned(), sample)?;
+            tree.eval_boolean_with_context(&context).map(|_| ())
+        };
+        // report the float error, as most data types are floats
+        evaluates_with(evalexpr::Value::from_float(1.0))
+            .or_else(|float_err| {
+                evaluates_with(evalexpr::Value::from_int(1)).map_err(|_| float_err)
+            })
             .map_err(|err| invalid(format!("Expression {expr:?} must be true or false: {err}")))
     }
 
