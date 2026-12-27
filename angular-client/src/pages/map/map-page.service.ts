@@ -210,9 +210,9 @@ export class MapPageService {
   /**
    * The ticked laps by their start: at most two, in tick order. A new run or track starts with the live lap ticked. As
    * a live lap ticked alone ends, its tick passes to the next; one ticked with a past lap keeps its tick, so the two
-   * compare whole. A tick whose lap is gone, as after the start line moved, is dropped, and with none left the live lap
-   * is ticked again, unless the engineer unticked every lap. Coming back to the page goes on from the ticks it was left
-   * with.
+   * compare whole, or passes it on too if it ends untimed. A tick whose lap is gone, as after the start line moved, is
+   * dropped, and with none left the live lap is ticked again, unless the engineer unticked every lap. Coming back to the
+   * page goes on from the ticks it was left with.
    */
   private ticks = linkedSignal<Tickable, number[]>({
     source: this.tickable,
@@ -223,7 +223,9 @@ export class MapPageService {
       const handOver =
         was.lastLive !== null && now.live !== null && now.live !== was.lastLive && sameJson(ticked, [was.lastLive]);
       if (handOver) return fresh;
-      const kept = ticked.filter((startMs) => startMs === now.live || now.laps.includes(startMs));
+      const kept = ticked.flatMap((startMs) =>
+        startMs === now.live || now.laps.includes(startMs) ? startMs : startMs === was.lastLive ? fresh : []
+      );
       const untickedByHand = ticked.length === 0 && was.lastLive !== null;
       return kept.length === 0 && !untickedByHand ? fresh : kept;
     },

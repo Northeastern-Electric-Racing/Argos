@@ -159,6 +159,15 @@ describe('LapsTableComponent', () => {
       expect(ticked()).toEqual([false, true, false, true]);
     });
 
+    it('hands the tick of a live lap ticked with a past lap to the next live lap when it ends untimed', () => {
+      const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
+      tick(2);
+
+      send([first, second], liveLap(120_000, 121_000));
+
+      expect(ticked()).toEqual([true, false, true]);
+    });
+
     it('keeps nothing ticked through the end of a lap once every lap is unticked', () => {
       const { send, tick, ticked } = setup([first, second], liveLap(79_000, 90_000));
       tick(0);
