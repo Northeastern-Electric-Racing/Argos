@@ -10,6 +10,8 @@ export const routes: Routes = [
   { path: '', redirectTo: appRoutes.graphRoute(), pathMatch: 'full' },
   // The landing page was removed in #847; keep old links and bookmarks working.
   { path: 'landing', redirectTo: appRoutes.graphRoute() },
+  // So was the Lap Timer page, in #1168; the map page shows its laps.
+  { path: 'lap-timer', redirectTo: appRoutes.mapRoute() },
   {
     path: 'map',
     loadComponent: () => import('src/pages/map/map.component')

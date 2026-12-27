@@ -21,6 +21,10 @@ describe('app routes', () => {
     expect(landing?.loadComponent).toBeUndefined();
   });
 
+  it('sends old lap timer links to the map page', () => {
+    expect(routeFor('lap-timer')?.redirectTo).toBe(appRoutes.mapRoute());
+  });
+
   it('no longer builds a landing route', () => {
     expect('landingRoute' in appRoutes).toBe(false);
   });
