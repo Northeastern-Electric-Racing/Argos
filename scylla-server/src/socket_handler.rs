@@ -513,6 +513,11 @@ fn handle_socket_msg(
         return;
     }
 
+    // Only says that some critical fault is active, which the BMS also sends by name
+    if data.name == "BMS/Faults/Critically_Faulted" {
+        return;
+    }
+
     // check to see if this is a fault, and return the fault name and node
     // each bring is the logic to get a node, note the difference in DTI
     let (flt_txt, node) = match fault_regex_bms.captures_iter(&data.name).next() {
@@ -791,6 +796,15 @@ mod tests {
                 false
             )]
         );
+    }
+
+    #[test]
+    fn the_bms_flag_for_any_critical_fault_is_not_a_fault_of_its_own() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.receive("BMS/Faults/Critically_Faulted", 0.0);
+
+        assert_eq!(feed.faults().len(), 1);
     }
 
     #[test]
