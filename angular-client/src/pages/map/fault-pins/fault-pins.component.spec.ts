@@ -292,6 +292,16 @@ describe('FaultPinsComponent popover', () => {
     expect(shown()?.rows).toEqual(['Time 19:00:03.5', 'Lap 3 · 0.5 s in']);
   });
 
+  it('says a fault began in a lap that lost GPS, which has no time', async () => {
+    const { click, storage, pins, send } = lapped();
+    const laps = completed.map((lap) => ({ ...lap, untimed: true }));
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps }, live: {} });
+    send(fault('Critical/Cell_open_wire', 2500));
+    await click(pins()[0]);
+
+    expect(shown()?.rows[1]).toBe('Lap 2 · GPS lost · 0.3 s in');
+  });
+
   it('lists the other faults that began at the same moment, as their pins are under this one', async () => {
     const { click, pins, send } = lapped();
     send(

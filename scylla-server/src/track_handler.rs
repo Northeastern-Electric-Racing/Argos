@@ -438,6 +438,7 @@ impl LiveRun {
 fn best_elapsed_ms(laps: &[MeteredLap], distance_m: f64) -> Option<f64> {
     let best = laps
         .iter()
+        .filter(|lap| !lap.lap.untimed)
         .min_by(|left, right| left.lap.duration_ms.total_cmp(&right.lap.duration_ms))?;
     best.profile
         .elapsed_at(distance_m, best.distance_m, best.lap.duration_ms)
@@ -595,13 +596,14 @@ async fn load_tracks(argos_pool: &ArgosPoolHandle) -> Result<Vec<PublicTrack>, S
     Ok(tracks.into_iter().map(PublicTrack::from).collect())
 }
 
-/// The laps of `live_run` as rows to save
+/// The timed laps of `live_run` as rows to save
 fn lap_rows(live_run: &LiveRun) -> Vec<NewLap> {
     live_run
         .timers
         .iter()
         .flat_map(|(&track_id, timer)| {
-            timer.laps().iter().map(move |lap| NewLap {
+            let timed = timer.laps().iter().filter(|lap| !lap.untimed);
+            timed.map(move |lap| NewLap {
                 runId: live_run.run_id,
                 trackId: track_id,
                 startMs: lap.start_ms,
@@ -628,7 +630,7 @@ async fn save_laps(argos_pool: ArgosPoolHandle, laps: Vec<NewLap>) {
 }
 
 /// Sends every client the tracks and the laps. The completed laps of a long run are too large to send over the pit's
-/// Wi-Fi every second, 37 KB at 150 laps, so a client that has the latest gets just the laps being driven. `last_sent` is
+/// Wi-Fi every second, 40 KB at 150 laps, so a client that has the latest gets just the laps being driven. `last_sent` is
 /// the laps as last sent, and `had_by` the clients that have its completed ones
 async fn send(
     io: &SocketIo,

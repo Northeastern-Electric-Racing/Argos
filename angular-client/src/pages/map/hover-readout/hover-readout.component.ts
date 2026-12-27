@@ -13,7 +13,7 @@ import { tw } from 'src/ui/recipes/tw';
 import { fixed, signed } from 'src/utils/lap.utils';
 import { MEASURES, profileIndexAt, unmeasured, valueAt } from '../color-by';
 import LapLabelComponent from '../lap-label/lap-label.component';
-import { ColorBy, MapPageService, TickedLap, untimed } from '../map-page.service';
+import { ColorBy, MapPageService, TickedLap } from '../map-page.service';
 
 /** A profile's series the readout shows */
 type Field = (typeof MEASURES)['speed' | 'hv']['field'] | 'packTempC';
@@ -64,7 +64,7 @@ export default class HoverReadoutComponent {
     const [focus, ghost] = ticked;
     // An untimed live lap has no same point on the other lap, so only the hovered lap reads, as in Compare
     const at = (lap: TickedLap, field: Field) =>
-      lap.detail && (!untimed(focus) || lap === hovered) ? valueAt(lap.detail.profile[field], index) : null;
+      lap.detail && (!focus.lap.untimed || lap === hovered) ? valueAt(lap.detail.profile[field], index) : null;
     const colorBy = this.page.colorBy();
     return {
       fix,

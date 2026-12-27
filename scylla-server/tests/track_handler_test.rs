@@ -77,6 +77,7 @@ fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> Timed {
         start_ms,
         end_ms,
         duration_ms: end_ms - start_ms,
+        untimed: false,
     };
     (lap, energy_wh)
 }
@@ -747,6 +748,21 @@ fn there_is_no_delta_best_in_the_first_lap() {
     push_seconds(&mut live_run, 3, &[0, 2]);
 
     assert_eq!(live_run.run_laps(2000.0).live[&7].delta_best_ms, None);
+}
+
+#[test]
+fn a_lap_that_lost_gps_stays_in_the_laps_but_is_never_the_best() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    // 3 s without a fix as the car crosses the line at 3.5 s, then a crossing at 5.5 s
+    push_seconds(&mut live_run, 3, &[0, 2, 5, 6]);
+
+    let run_laps = live_run.run_laps(6000.0);
+    let laps: Vec<_> = run_laps.laps[&7].iter().map(|lap| lap.lap).collect();
+    assert_eq!(laps.len(), 2);
+    assert!(laps.iter().all(|lap| lap.untimed));
+    assert!(!run_laps.live[&7].untimed);
+    assert_eq!(run_laps.live[&7].delta_best_ms, None);
 }
 
 #[test]

@@ -50,6 +50,15 @@ fn lap(start_ms: f64, end_ms: f64) -> Lap {
         start_ms,
         end_ms,
         duration_ms: end_ms - start_ms,
+        untimed: false,
+    }
+}
+
+/// As [`lap`], with a GPS dropout in it
+fn untimed_lap(start_ms: f64, end_ms: f64) -> Lap {
+    Lap {
+        untimed: true,
+        ..lap(start_ms, end_ms)
     }
 }
 
@@ -355,12 +364,12 @@ fn a_lap_with_a_gps_dropout_while_driving_is_left_untimed() {
 
     assert_eq!(
         LapTimer::from_fixes(&fixes, start_line(), None).laps(),
-        vec![lap(10_000.0, 15_000.0)]
+        vec![untimed_lap(1000.0, 10_000.0), lap(10_000.0, 15_000.0)]
     );
 }
 
 #[test]
-fn a_crossing_across_a_gps_dropout_times_neither_lap_it_bounds() {
+fn a_crossing_across_a_gps_dropout_leaves_both_laps_it_bounds_untimed() {
     let fixes: Vec<GpsFix> = [
         cross_start(1000.0),
         cross_start(5000.0),
@@ -373,7 +382,12 @@ fn a_crossing_across_a_gps_dropout_times_neither_lap_it_bounds() {
 
     assert_eq!(
         LapTimer::from_fixes(&fixes, start_line(), None).laps(),
-        vec![lap(1000.0, 5000.0), lap(20_000.0, 25_000.0)]
+        vec![
+            lap(1000.0, 5000.0),
+            untimed_lap(5000.0, 10_500.0),
+            untimed_lap(10_500.0, 20_000.0),
+            lap(20_000.0, 25_000.0)
+        ]
     );
 }
 

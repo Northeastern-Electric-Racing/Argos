@@ -97,6 +97,8 @@ pub struct Lap {
     pub end_ms: f64,
     #[serde(rename = "durationMs")]
     pub duration_ms: f64,
+    /// The GPS dropped out in it, so its crossings and its time can be wrong. It's kept so the laps after it count it
+    pub untimed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -265,9 +267,9 @@ impl LapTimer {
                 LineKind::Finish => {
                     if self.left_start
                         && let Some(start_ms) = self.open_lap_start_ms.take()
-                        && !self.dropout_in_lap
                     {
-                        self.laps.extend(lap(start_ms, time_ms));
+                        self.laps
+                            .extend(lap(start_ms, time_ms, self.dropout_in_lap));
                     }
                 }
             }
@@ -293,7 +295,7 @@ impl LapTimer {
     }
 }
 
-fn lap(start_ms: f64, end_ms: f64) -> Option<Lap> {
+fn lap(start_ms: f64, end_ms: f64, untimed: bool) -> Option<Lap> {
     let duration_ms = end_ms - start_ms;
     (MIN_LAP_MS..=MAX_LAP_MS)
         .contains(&duration_ms)
@@ -301,5 +303,6 @@ fn lap(start_ms: f64, end_ms: f64) -> Option<Lap> {
             start_ms,
             end_ms,
             duration_ms,
+            untimed,
         })
 }

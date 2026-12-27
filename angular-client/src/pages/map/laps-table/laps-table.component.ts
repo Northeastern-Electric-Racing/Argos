@@ -11,7 +11,7 @@ import { topics } from 'src/utils/topic.utils';
 import { TimedLap } from 'src/utils/types.utils';
 import { ColumnDragDirective } from '../column-drag.directive';
 import { FAULT_KINDS, FaultTally, lapFaults, tally } from '../lap-faults';
-import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
+import { GAP_TITLE, NO_GPS_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
 import { COLUMNS, END_GAP_PX, LapColumn, OptionalColumn, PINS_PX, isOptional } from '../laps-columns';
 import { MapPageService, sameJson } from '../map-page.service';
 
@@ -32,6 +32,8 @@ type LapRow = {
   delta: string;
   tone: Tone;
   live: boolean;
+  // A completed lap that did has no values, and can't be ticked
+  lostGps: boolean;
   // The other columns' cells, the live lap's so far
   cells: Cells;
 };
@@ -66,6 +68,16 @@ const lapCells = (lap: Measured, faults: FaultTally, noSoc = "No state of charge
       sign: faults.worst && FAULT_KINDS[faults.worst]
     }
   };
+};
+
+const NO_GPS: Cell = { text: '—', title: NO_GPS_TITLE, quiet: true };
+const LOST_GPS_CELLS: Cells = {
+  energy: NO_GPS,
+  whPerKm: NO_GPS,
+  avgKw: NO_GPS,
+  socEnd: NO_GPS,
+  maxPackTemp: NO_GPS,
+  faults: NO_GPS
 };
 
 // What each column sorts by, given a lap, its number and its fault count; null is a "—". Δ best orders as Time does
@@ -156,6 +168,7 @@ export default class LapsTableComponent {
         // A paused gap grays, as the live lap's other values do
         tone: this.page.gpsStale() ? 'plain' : liveTone(live.deltaBestMs),
         live: true,
+        lostGps: false,
         cells
       }
     );
@@ -176,12 +189,16 @@ export default class LapsTableComponent {
         delta: isBest ? formatMs(0) : deltaToBest,
         tone: isBest ? 'good' : 'plain',
         live: false,
-        cells: lapCells(laps[number - 1], faults[number - 1])
+        lostGps: laps[number - 1].untimed,
+        cells: laps[number - 1].untimed ? LOST_GPS_CELLS : lapCells(laps[number - 1], faults[number - 1])
       })
     );
     const sort = this.page.lapSort();
     if (sort) {
-      const key = (row: LapRow) => sortKeys[sort.column](laps[row.number - 1], row.number, faults[row.number - 1].count);
+      const key = (row: LapRow) =>
+        row.lostGps && sort.column !== 'number'
+          ? null
+          : sortKeys[sort.column](laps[row.number - 1], row.number, faults[row.number - 1].count);
       const sign = sort.direction === 'ascending' ? 1 : -1;
       completed.sort((a, b) => {
         const [x, y] = [key(a), key(b)];
@@ -297,6 +314,7 @@ export default class LapsTableComponent {
     label: cx(cell, tw('text-fg-label in-data-stale:text-fg-muted')),
     number: cx(cellBase, pinned.number, tw('text-fg-label')),
     time: cx(cellBase, pinned.time),
+    lostGps: cx(cellBase, pinned.time, tw('text-warn')),
     delta: cx(
       cell,
       tw('text-fg-label in-data-stale:text-fg-muted data-[tone=bad]:text-accent-fg data-[tone=good]:text-battery-high')

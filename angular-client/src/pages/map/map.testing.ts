@@ -23,6 +23,7 @@ export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}
   startMs,
   endMs,
   durationMs: endMs - startMs,
+  untimed: false,
   energyWh: 14.23,
   distanceM: 5,
   maxPackTempC: null,
