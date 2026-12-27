@@ -40,6 +40,9 @@ pub const SOC_TOPIC: &str = "BMS/Pack/SoC";
 /// than an old one. The rate the firmware sends it at is unconfirmed; at one a second, this rides out a few lost
 /// readings
 const SOC_MAX_AGE_MS: f64 = 5_000.0;
+/// A reading can change a lap that ended a little before it: speed, energy and braking are read between the readings either
+/// side of a point, at most 1 s apart. Longer than that, to be safe
+const LAP_SETTLES_MS: f64 = 5_000.0;
 /// The car's speed, which the VCU sends in mph; the map shows km/h
 pub const SPEED_TOPIC: &str = "VCU/CarState/speed";
 const KMH_PER_MPH: f64 = 1.609_344;
@@ -66,7 +69,7 @@ pub struct TracksChanged(pub Arc<Notify>);
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
 /// A completed lap, as sent to the client
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct MeteredLap {
     #[serde(flatten)]
     pub lap: Lap,
@@ -196,6 +199,9 @@ pub struct LiveRun {
     soc: Readings,
     lines: Vec<(i32, TimingLine, Option<TimingLine>)>,
     timers: BTreeMap<i32, LapTimer>,
+    /// By track id: the completed laps as last measured, up to the first one a reading since then can have changed.
+    /// Measuring every lap of a long run each second would hold up the readings
+    measured: BTreeMap<i32, Vec<MeteredLap>>,
 }
 
 impl LiveRun {
@@ -204,7 +210,7 @@ impl LiveRun {
     /// a GPS jump that lasts, though each can follow the one before it. After a dropout's time the jump is kept, as the car
     /// may really be there, and the lap is left untimed as for a dropout
     pub fn push(&mut self, run_id: i32, fix: GpsFix) {
-        self.follow(run_id);
+        self.follow(run_id, fix.time_ms);
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
             return;
         }
@@ -236,37 +242,37 @@ impl LiveRun {
 
     /// Meters a motor controller DC current reading of `run_id`, starting over when a new run begins
     pub fn push_current(&mut self, run_id: i32, time_ms: f64, amps: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.energy.push_current(time_ms, amps);
     }
 
     /// Takes a motor controller DC input voltage reading of `run_id`, starting over when a new run begins
     pub fn push_voltage(&mut self, run_id: i32, time_ms: f64, volts: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.energy.push_voltage(time_ms, volts);
     }
 
     /// Takes a pack temperature reading of `run_id`, starting over when a new run begins
     pub fn push_pack_temp(&mut self, run_id: i32, time_ms: f64, celsius: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.pack_temp.push(time_ms, celsius);
     }
 
     /// Takes a state of charge reading of `run_id` from 0 to 1, as the BMS sends it, starting over when a new run begins
     pub fn push_soc(&mut self, run_id: i32, time_ms: f64, charge: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.soc.push(time_ms, charge * 100.0);
     }
 
     /// Takes a speed reading of `run_id` in mph, as the VCU sends it, starting over when a new run begins
     pub fn push_speed(&mut self, run_id: i32, time_ms: f64, mph: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.speed.push(time_ms, mph * KMH_PER_MPH);
     }
 
     /// Takes a front brake pressure reading of `run_id`, starting over when a new run begins
     pub fn push_brake(&mut self, run_id: i32, time_ms: f64, psi: f64) {
-        self.follow(run_id);
+        self.follow(run_id, time_ms);
         self.braking.push(time_ms, psi);
     }
 
@@ -331,10 +337,9 @@ impl LiveRun {
         })
     }
 
-    /// The run's laps as of `latest_ms`, the time of the last datapoint received on any topic. Every lap is measured
-    /// again on each call, as its energy can still arrive after it ends
+    /// The run's laps as of `latest_ms`, the time of the last datapoint received on any topic
     #[must_use]
-    pub fn run_laps(&self, latest_ms: f64) -> RunLaps {
+    pub fn run_laps(&mut self, latest_ms: f64) -> RunLaps {
         let mut run_laps = RunLaps {
             run_id: self.run_id,
             laps: BTreeMap::new(),
@@ -342,13 +347,16 @@ impl LiveRun {
             live: BTreeMap::new(),
         };
         for (&track_id, timer) in &self.timers {
-            let laps: Vec<MeteredLap> = timer.laps().iter().map(|&lap| self.metered(lap)).collect();
+            let mut laps = self.measured.remove(&track_id).unwrap_or_default();
+            let unmeasured = &timer.laps()[laps.len()..];
+            laps.extend(unmeasured.iter().map(|&lap| self.metered(lap)));
             if let Some(live) = self.live_lap(timer, &laps, latest_ms) {
                 run_laps.live.insert(track_id, live);
             }
             run_laps.ranges.insert(track_id, LapRanges::new(&laps));
             run_laps.laps.insert(track_id, laps);
         }
+        self.measured.clone_from(&run_laps.laps);
         run_laps
     }
 
@@ -395,7 +403,9 @@ impl LiveRun {
         }
     }
 
-    fn follow(&mut self, run_id: i32) {
+    /// Makes way for data of `run_id` from `time_ms`: starts over when a new run begins, and drops the measured laps the
+    /// data can change, from the first that ended after it or not long before. Late data can reach back to older laps
+    fn follow(&mut self, run_id: i32, time_ms: f64) {
         if run_id != self.run_id {
             *self = LiveRun {
                 run_id,
@@ -404,9 +414,15 @@ impl LiveRun {
             };
             self.retime();
         }
+        for laps in self.measured.values_mut() {
+            laps.truncate(
+                laps.partition_point(|measured| measured.lap.end_ms < time_ms - LAP_SETTLES_MS),
+            );
+        }
     }
 
     fn retime(&mut self) {
+        self.measured.clear();
         self.timers = self
             .lines
             .iter()
