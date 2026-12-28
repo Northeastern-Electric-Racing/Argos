@@ -814,6 +814,23 @@ describe('MapComponent map', () => {
     expect(reopen().page.ticked()).toEqual([]);
   });
 
+  it('comes back with the ticks it was left with once the socket is back, if it was down', () => {
+    const { storage, fixture, page } = selected([placed]);
+    storage.setCurrentRunId(1);
+    storage.setLiveLaps({ runId: 1, laps: { 7: [lap(0, 40_000), lap(40_000, 79_000)] }, live: {} });
+    page.toggleTick(0);
+    fixture.detectChanges();
+    fixture.destroy();
+    storage.setCurrentRunId(undefined);
+    const back = TestBed.createComponent(MapComponent).debugElement.injector.get(MapPageService);
+
+    expect(back.ticked()).toEqual([]);
+
+    storage.setCurrentRunId(1);
+
+    expect(back.ticked()).toEqual([0]);
+  });
+
   it("leaves the map where it is as a track is selected once there's a trace", () => {
     const view = selected([track(7), { ...placed, id: 8 }]);
     const fitBounds = loadMap(view);

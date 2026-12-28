@@ -216,7 +216,9 @@ export class MapPageService {
    */
   private ticks = linkedSignal<Tickable, number[]>({
     source: this.tickable,
-    computation: (now, before = this.left.ticks) => {
+    computation: (now, previous) => {
+      // The run isn't known while the socket is down
+      const before = previous?.source.runId === undefined ? this.left.ticks : previous;
       const fresh = now.live === null ? [] : [now.live];
       if (!before || before.source.runId !== now.runId || before.source.trackId !== now.trackId) return fresh;
       const { value: ticked, source: was } = before;
