@@ -27,7 +27,7 @@ const STOPPED_KMH: f64 = 0.5;
 const MIN_MOVE_M: f64 = 5.0;
 
 /// One lap sampled every `step_m` along it: index i is where the car was `i × step_m` from the start line
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct LapProfile {
     #[serde(rename = "stepM")]
     pub step_m: f64,

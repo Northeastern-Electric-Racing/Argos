@@ -82,7 +82,7 @@ fn metered_lap(start_ms: f64, end_ms: f64, energy_wh: Option<f64>) -> Timed {
 }
 
 /// The times and energy of the run's laps on `track_id`
-fn laps_on(live_run: &LiveRun, track_id: i32) -> Vec<Timed> {
+fn laps_on(live_run: &mut LiveRun, track_id: i32) -> Vec<Timed> {
     live_run.run_laps(0.0).laps[&track_id]
         .iter()
         .map(|metered| (metered.lap, metered.energy_wh))
@@ -120,10 +120,10 @@ fn laps_are_timed_on_every_track_with_a_start_line_as_fixes_arrive() {
 
     assert_eq!(live_run.run_laps(0.0).run_id, 3);
     assert_eq!(
-        laps_on(&live_run, 7),
+        laps_on(&mut live_run, 7),
         [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
-    assert_eq!(laps_on(&live_run, 8), []);
+    assert_eq!(laps_on(&mut live_run, 8), []);
     assert!(!live_run.run_laps(0.0).laps.contains_key(&9));
 }
 
@@ -132,23 +132,47 @@ fn each_lap_has_the_energy_used_between_its_crossings_once_the_readings_cover_it
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
-    push_power(&mut live_run, 3, 0, 4000);
+    push_power(&mut live_run, 3, 0, 4875);
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     assert_eq!(
-        laps_on(&live_run, 7),
+        laps_on(&mut live_run, 7),
         [
             metered_lap(1000.0, 3000.0, Some(16.0)),
             metered_lap(3000.0, 5000.0, None)
         ]
     );
 
-    push_power(&mut live_run, 3, 4125, 5000);
+    // the first reading after the lap's end, which the energy up to its end is read from
+    push_power(&mut live_run, 3, 5125, 5125);
 
     assert_eq!(
-        laps_on(&live_run, 7)[1],
+        laps_on(&mut live_run, 7)[1],
         metered_lap(3000.0, 5000.0, Some(16.0))
     );
+}
+
+#[test]
+fn late_readings_correct_a_lap_that_ended_long_ago_and_leave_the_rest() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    // a gap in the second lap, which the late readings fill
+    push_power(&mut live_run, 3, 0, 4000);
+    push_power(&mut live_run, 3, 4625, 20_000);
+    push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8, 20]);
+    let used = Some(16.0);
+    let laps = |second_wh| {
+        [
+            metered_lap(1000.0, 3000.0, used),
+            metered_lap(3000.0, 5000.0, second_wh),
+            metered_lap(5000.0, 7000.0, used),
+        ]
+    };
+    assert_eq!(laps_on(&mut live_run, 7), laps(None));
+
+    push_power(&mut live_run, 3, 4125, 4500);
+
+    assert_eq!(laps_on(&mut live_run, 7), laps(used));
 }
 
 /// Where the car was braking `time_ms` into the run, three quarters of the way from a fix west of the line to the next,
@@ -164,7 +188,7 @@ fn braking_point(time_ms: f64) -> GpsFix {
 }
 
 /// The braking points of the run's laps on `track_id`, lap by lap
-fn braking_on(live_run: &LiveRun, track_id: i32) -> Vec<Vec<GpsFix>> {
+fn braking_on(live_run: &mut LiveRun, track_id: i32) -> Vec<Vec<GpsFix>> {
     live_run.run_laps(0.0).laps[&track_id]
         .iter()
         .map(|metered| metered.braking_points.clone())
@@ -193,7 +217,7 @@ fn each_lap_has_the_braking_points_in_it_and_the_live_lap_those_so_far() {
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6]);
 
     assert_eq!(
-        braking_on(&live_run, 7),
+        braking_on(&mut live_run, 7),
         [vec![braking_point(1500.0)], vec![]]
     );
     assert_eq!(
@@ -210,8 +234,8 @@ fn setting_the_tracks_places_the_braking_so_far_in_the_laps_they_time() {
 
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
-    assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
-    assert_eq!(braking_on(&live_run, 7), [vec![braking_point(1500.0)]]);
+    assert_eq!(laps_on(&mut live_run, 7), [lap(1000.0, 3000.0)]);
+    assert_eq!(braking_on(&mut live_run, 7), [vec![braking_point(1500.0)]]);
 }
 
 #[test]
@@ -225,7 +249,7 @@ fn a_fix_no_newer_than_the_last_is_dropped() {
     push_seconds(&mut live_run, 3, &[6]);
 
     assert_eq!(
-        laps_on(&live_run, 7),
+        laps_on(&mut live_run, 7),
         [lap(1000.0, 3000.0), lap(3000.0, 5000.0)]
     );
 }
@@ -238,7 +262,7 @@ fn setting_the_tracks_times_the_run_so_far() {
 
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
 
-    assert_eq!(laps_on(&live_run, 7), [lap(1000.0, 3000.0)]);
+    assert_eq!(laps_on(&mut live_run, 7), [lap(1000.0, 3000.0)]);
 }
 
 /// Metres from the line to a fix either side of it
@@ -286,7 +310,7 @@ fn a_lap_without_pack_temperature_readings_has_no_max() {
 }
 
 /// The state of charge at the end of each lap the run has on `track_id`
-fn soc_ends_on(live_run: &LiveRun, track_id: i32) -> Vec<Option<f64>> {
+fn soc_ends_on(live_run: &mut LiveRun, track_id: i32) -> Vec<Option<f64>> {
     live_run.run_laps(0.0).laps[&track_id]
         .iter()
         .map(|lap| lap.soc_end_pct)
@@ -310,7 +334,7 @@ fn each_lap_ends_at_the_newest_state_of_charge_read_up_to_5_s_before_its_end() {
 
     // laps end at 3, 5, 7 and 9 s: the reading at an end counts, one after it doesn't, and by 9 s the last is 5.5 s old
     assert_eq!(
-        soc_ends_on(&live_run, 7),
+        soc_ends_on(&mut live_run, 7),
         [Some(81.0), Some(80.5), Some(80.5), None]
     );
 }
@@ -326,7 +350,7 @@ fn a_state_of_charge_read_exactly_5_s_before_a_lap_ends_counts() {
 
         // laps end at 3, 5, 7 and 9 s: the last, 5 s after the reading at 4 s, has it, and not one a moment older
         assert_eq!(
-            soc_ends_on(&live_run, 7),
+            soc_ends_on(&mut live_run, 7),
             [None, Some(70.0), Some(70.0), last_lap]
         );
     }
@@ -344,7 +368,7 @@ fn moving_the_start_line_reads_the_state_of_charge_at_the_retimed_laps_ends() {
     // the lap from 2.5 to 5.5 s, as in the test above
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON + STEP / 2.0)))]);
 
-    assert_eq!(soc_ends_on(&live_run, 7), [Some(79.0)]);
+    assert_eq!(soc_ends_on(&mut live_run, 7), [Some(79.0)]);
 }
 
 #[test]
@@ -352,6 +376,7 @@ fn moving_the_start_line_measures_the_retimed_laps_from_their_new_crossings() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
     push_seconds(&mut live_run, 3, &[0, 2, 4, 6, 8]);
+    assert_eq!(laps_on(&mut live_run, 7).len(), 3);
 
     // a quarter of the way to the fixes east of it, so the run crosses it at 1.5, 2.5, 5.5 and 6.5 s, and only the lap
     // from 2.5 to 5.5 s is long enough to time
@@ -460,7 +485,7 @@ fn a_new_run_starts_its_laps_and_every_reading_over() {
 type LiveTimed = (f64, f64, Option<f64>);
 
 /// The run's live laps as of `latest_ms`, by track
-fn live_laps(live_run: &LiveRun, latest_ms: f64) -> BTreeMap<i32, LiveTimed> {
+fn live_laps(live_run: &mut LiveRun, latest_ms: f64) -> BTreeMap<i32, LiveTimed> {
     live_run
         .run_laps(latest_ms)
         .live
@@ -491,7 +516,7 @@ fn there_is_no_live_lap_before_the_first_start_crossing() {
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
     push_seconds(&mut live_run, 3, &[0]);
 
-    assert_eq!(live_laps(&live_run, 0.0), BTreeMap::new());
+    assert_eq!(live_laps(&mut live_run, 0.0), BTreeMap::new());
 }
 
 #[test]
@@ -509,7 +534,7 @@ fn a_separate_finish_line_ends_the_live_lap_until_the_next_start_crossing() {
         };
         let time_ms = second as f64 * 1000.0;
         live_run.push(3, fix_at(point, time_ms));
-        live_laps(&live_run, time_ms)
+        live_laps(&mut live_run, time_ms)
     };
 
     assert_eq!(live_after(0, -1.0), BTreeMap::new());
@@ -521,10 +546,10 @@ fn a_separate_finish_line_ends_the_live_lap_until_the_next_start_crossing() {
 
 #[test]
 fn the_live_lap_runs_from_the_last_start_crossing_to_the_newest_fix_on_each_track_driven() {
-    let live_run = run_driving_since_5_s();
+    let mut live_run = run_driving_since_5_s();
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5000.0, 6000.0, None)
     );
 }
@@ -537,7 +562,7 @@ fn the_live_laps_energy_so_far_is_net_of_regen_and_none_across_a_gap() {
     push_current(&mut live_run, 3, 5125, 6000, -AMPS);
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5000.0, 6000.0, Some(-7.0))
     );
 
@@ -546,7 +571,7 @@ fn the_live_laps_energy_so_far_is_net_of_regen_and_none_across_a_gap() {
     push_power(&mut live_run, 3, 5625, 6000);
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5000.0, 6000.0, None)
     );
 }
@@ -558,7 +583,7 @@ fn the_live_laps_energy_so_far_ends_at_the_newest_reading_while_the_readings_cat
     push_power(&mut live_run, 3, 0, 5875);
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5000.0, 6000.0, Some(7.0))
     );
 
@@ -567,7 +592,7 @@ fn the_live_laps_energy_so_far_ends_at_the_newest_reading_while_the_readings_cat
     push_power(&mut live_run, 3, 0, 5375);
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5000.0, 6000.0, None)
     );
 }
@@ -580,21 +605,24 @@ fn moving_the_start_line_times_the_live_lap_again() {
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON + STEP / 2.0)))]);
 
     assert_eq!(
-        live_laps(&live_run, 6000.0),
+        live_laps(&mut live_run, 6000.0),
         live_on_7(5500.0, 6000.0, None)
     );
 }
 
 #[test]
 fn a_live_lap_ages_out_once_it_began_longer_than_a_lap_before_the_last_datapoint() {
-    let live_run = run_driving_since_5_s();
+    let mut live_run = run_driving_since_5_s();
 
     // the GPS is off, but the motor controller still reports
     assert_eq!(
-        live_laps(&live_run, 5000.0 + MAX_LAP_MS),
+        live_laps(&mut live_run, 5000.0 + MAX_LAP_MS),
         live_on_7(5000.0, 6000.0, None)
     );
-    assert_eq!(live_laps(&live_run, 5001.0 + MAX_LAP_MS), BTreeMap::new());
+    assert_eq!(
+        live_laps(&mut live_run, 5001.0 + MAX_LAP_MS),
+        BTreeMap::new()
+    );
 }
 
 /// A fix at `point` at `time_ms`
@@ -797,7 +825,7 @@ fn a_jump_across_the_line_that_lasts_over_a_second_is_dropped_whole_and_times_no
         live_run.push(3, fix);
     }
 
-    assert_eq!(laps_on(&live_run, 7), []);
+    assert_eq!(laps_on(&mut live_run, 7), []);
     assert_eq!(live_run.trace(3), [&fixes[..100], &fixes[116..]].concat());
 }
 
