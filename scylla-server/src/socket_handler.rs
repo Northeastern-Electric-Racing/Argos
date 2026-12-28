@@ -21,11 +21,12 @@ use tracing::{debug, info, trace, warn};
 use crate::argos_inserter::ArgosInserter;
 use crate::metadata_structs::{
     DATA_SOCKET_KEY, FAULT_BINS, FAULT_MIN_REG_GAP, FAULT_SOCKET_KEY, FaultData,
-    METADATA_SOCKET_KEY, Node, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData, TotalTimerData,
-    map_dti_flt,
+    METADATA_SOCKET_KEY, Node, PlacedFault, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData,
+    TotalTimerData, map_dti_flt,
 };
 use crate::rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, RULE_SOCKET_KEY, RuleManager};
 use crate::socket_subscriptions::{SubscribesTopics, Subscriptions};
+use crate::track_handler::{LiveRun, LiveRunHandle};
 
 /// How often the delivery loop checks which subscribed clients are without a socket.
 const CLIENT_GRACE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
@@ -120,6 +121,7 @@ pub async fn socket_handler_with_metadata(
     mut data_channel: broadcast::Receiver<ClientData>,
     rules_manager: Arc<RuleManager>,
     argos_inserter: ArgosInserter,
+    LiveRunHandle(live_run): LiveRunHandle,
     io: SocketIo,
 ) {
     info!(task = "socket_handler_with_metadata", "starting");
@@ -228,8 +230,9 @@ pub async fn socket_handler_with_metadata(
             }
             _ = recent_faults_interval.tick() => {
                 expire_quiet_faults(&mut fault_ringbuffer, Instant::now());
+                let faults = place_faults(&fault_ringbuffer, &*live_run.lock().await);
                 send_socket_msg(
-                    &fault_ringbuffer.to_vec(),
+                    &faults,
                     &mut upload_counter,
                         &io,
                         FAULT_SOCKET_KEY,
@@ -451,6 +454,19 @@ fn expire_quiet_faults(fault_ringbuffer: &mut AllocRingBuffer<FaultData>, now: I
     }
 }
 
+fn place_faults<'a>(
+    fault_ringbuffer: &'a AllocRingBuffer<FaultData>,
+    live_run: &LiveRun,
+) -> Vec<PlacedFault<'a>> {
+    fault_ringbuffer
+        .iter()
+        .map(|fault| PlacedFault {
+            fault,
+            place: live_run.place_at(fault.occured_at.timestamp_millis() as f64),
+        })
+        .collect()
+}
+
 /// Handles parsing and creating metadata for a newly received socket message,
 /// `received_at` being when scylla received it.
 fn handle_socket_msg(
@@ -494,6 +510,11 @@ fn handle_socket_msg(
             time.last_value = new_val;
             time.last_change = Utc::now();
         }
+        return;
+    }
+
+    // Only says that some critical fault is active, which the BMS also sends by name
+    if data.name == "BMS/Faults/Critically_Faulted" {
         return;
     }
 
@@ -619,6 +640,10 @@ fn log_broadcast_err(err: &socketioxide::BroadcastError) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        lap_timing::{GeoPoint, GpsFix},
+        track_handler::Place,
+    };
 
     #[test]
     fn client_is_unmapped_only_from_its_current_socket() {
@@ -868,5 +893,37 @@ mod tests {
                 false
             )]
         );
+    }
+
+    #[test]
+    fn the_bms_flag_for_any_critical_fault_is_not_a_fault_of_its_own() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.receive("BMS/Faults/Critically_Faulted", 0.0);
+
+        assert_eq!(feed.faults().len(), 1);
+    }
+
+    #[test]
+    fn a_fault_is_placed_where_it_began_not_where_it_was_last_seen() {
+        let mut feed = FaultFeed::new();
+        feed.receive("BMS/Faults/Critical/Overcurrent", 1.0);
+        feed.receive("BMS/Faults/Critical/Overcurrent", 2.0);
+        let fixes = [0.0, 1.0, 2.0].map(|secs| GpsFix {
+            point: GeoPoint {
+                lat: 42.0 + secs * 1e-5,
+                lon: -71.0,
+            },
+            time_ms: feed.car_time(secs).timestamp_millis() as f64,
+        });
+        let mut live_run = LiveRun::default();
+        for fix in fixes {
+            live_run.push(1, fix);
+        }
+
+        let placed = place_faults(&feed.faults, &live_run);
+
+        let point = fixes[1].point;
+        assert_eq!(placed[0].place, Some(Place { point, gps: true }));
     }
 }

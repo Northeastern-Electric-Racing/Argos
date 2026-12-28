@@ -1,10 +1,10 @@
-import { Fix, LapDetail, LapProfile, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
+import { FaultData, Fix, LapDetail, LapProfile, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
 import { MapPageService } from './map-page.service';
 
 /**
  * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the car's
- * GPS fixes, the laps table's columns, a column's drag, and fetch responses (a JSON body, a failure, one that
+ * GPS fixes, a fault, the laps table's columns, a column's drag, and fetch responses (a JSON body, a failure, one that
  * never comes) for the page's requests to scylla.
  */
 export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
@@ -58,6 +58,19 @@ export const liveFix = (lat: number, timeMs: number) => ({
   values: [String(lat), '-84'],
   time: String(timeMs),
   unit: 'deg'
+});
+/**
+ * A BMS fault that began at `occurredAtMs`, with the car then 0.0001° further north each second from 42° at 1 s, and was
+ * seen for 2.1 s before it expired, unless `more` says otherwise; scylla names the nodes Bms, Dti, Mpu and Charger
+ */
+export const fault = (name: string, occurredAtMs: number, more: Partial<FaultData> = {}): FaultData => ({
+  node: 'Bms',
+  name,
+  occurredAt: new Date(occurredAtMs),
+  lastSeen: new Date(occurredAtMs + 2100),
+  expired: true,
+  place: { lat: 42 + (occurredAtMs - 1000) / 10_000_000, lon: -84, gps: true },
+  ...more
 });
 
 /** Ticks the laps that start at `starts`, in that order, and unticks any others */

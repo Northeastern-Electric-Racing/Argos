@@ -100,10 +100,10 @@ describe('SidebarHandleComponent', () => {
   });
 
   it('fits columns only a few px too wide on a double-click too', () => {
-    const { page, point } = setup(['avgKw', 'maxPackTemp']);
+    const { page, point } = setup(['avgKw', 'faults']);
     point('dblclick', 1240);
 
-    expect(page.sidebarPx()).toBe(widthFor(['avgKw', 'maxPackTemp']));
+    expect(page.sidebarPx()).toBe(widthFor(['avgKw', 'faults']));
     expect(page.tableScrolls()).toBe(false);
   });
 

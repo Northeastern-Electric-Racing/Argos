@@ -293,6 +293,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             siren_receive_socket,
             rules_manager.clone(),
             argos_inserter.clone(),
+            live_run.clone(),
             io,
         );
         task_tracker.spawn(async move {

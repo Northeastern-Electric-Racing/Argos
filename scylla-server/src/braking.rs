@@ -85,8 +85,8 @@ impl BrakeOnsets {
     }
 }
 
-/// Where the car was at `time_ms`, on a straight line between the fixes either side of it
-fn place(fixes: &[GpsFix], time_ms: f64) -> Option<GpsFix> {
+/// Where the car was at `time_ms`, on a straight line between the fixes either side of it; none in a GPS dropout
+pub(crate) fn place(fixes: &[GpsFix], time_ms: f64) -> Option<GpsFix> {
     let next = fixes.partition_point(|fix| fix.time_ms < time_ms);
     let (&before, &after) = (fixes.get(next.checked_sub(1)?)?, fixes.get(next)?);
     (!is_dropout(before, after)).then(|| before.toward(after, time_ms))

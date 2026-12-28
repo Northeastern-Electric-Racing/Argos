@@ -169,6 +169,9 @@ export interface FaultData {
   occurredAt: Date;
   lastSeen: Date;
   expired: boolean;
+  // Where the car was as it began: with `gps` false, in a GPS dropout, where it was last seen. Null from before the run's
+  // first fix; missing from an older scylla, and on a chip fault, which the page reads from its own topic
+  place?: (Coordinate & { gps: boolean }) | null;
 }
 
 export interface FaultNode {

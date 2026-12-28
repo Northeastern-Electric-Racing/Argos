@@ -13,7 +13,7 @@ use tracing::{debug, info, trace, warn};
 
 use crate::{
     ArgosPoolHandle, ClientData,
-    braking::{BRAKE_PRESSURE_TOPIC, BrakeOnsets},
+    braking::{BRAKE_PRESSURE_TOPIC, BrakeOnsets, place},
     error::ScyllaError,
     lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
     lap_profile::{LapPath, LapProfile},
@@ -61,7 +61,7 @@ pub const MAX_TIME_JUMP_MS: f64 = 60_000.0;
 #[derive(Clone, Default)]
 pub struct TracksChanged(pub Arc<Notify>);
 
-/// The live run, kept by the track handler and read by the trace and lap routes
+/// The live run, kept by the track handler and read by the trace and lap routes and the faults' places
 #[derive(Clone, Default)]
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
@@ -167,6 +167,15 @@ impl LapRanges {
             hv_power_kw: range(|profile| &profile.hv_power_kw),
         }
     }
+}
+
+/// Where the car was at some time
+#[derive(Serialize, Debug, PartialEq)]
+pub struct Place {
+    #[serde(flatten)]
+    pub point: GeoPoint,
+    /// False in a GPS dropout, and after the newest fix: `point` is then where the car was last seen
+    pub gps: bool,
 }
 
 /// The current run's GPS fixes and the laps they time on each track with a start line, with the readings each lap is
@@ -307,6 +316,18 @@ impl LiveRun {
                 &self.speed,
             ),
             braking_points: self.braking.points(&self.fixes, start_ms, end_ms),
+        })
+    }
+
+    /// Where the car was at `time_ms` in the live run, or none before its first fix
+    #[must_use]
+    pub fn place_at(&self, time_ms: f64) -> Option<Place> {
+        let placed = place(&self.fixes, time_ms);
+        let seen = self.fixes.partition_point(|fix| fix.time_ms <= time_ms);
+        let fix = placed.or_else(|| self.fixes[..seen].last().copied())?;
+        Some(Place {
+            point: fix.point,
+            gps: placed.is_some(),
         })
     }
 
