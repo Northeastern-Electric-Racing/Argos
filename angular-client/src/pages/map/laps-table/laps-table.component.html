@@ -10,16 +10,21 @@
     </thead>
     <tbody>
       @for (row of rows(); track row.startMs) {
-        <tr>
-          <td [class]="classes.number">{{ row.number }}</td>
-          <td [class]="classes.cell">{{ row.time }}</td>
+        <tr [attr.data-stale]="(row.live && page.gpsStale()) || null">
+          <td [class]="classes.number">
+            {{ row.number }}
+            @if (row.live) {
+              <span role="img" aria-label="live" [class]="classes.liveDot"></span>
+            }
+          </td>
+          <td [class]="classes.time">{{ row.time }}</td>
           @if (row.energy) {
             <td [class]="classes.cell">{{ row.energy }}</td>
           } @else {
             <td [class]="classes.label" [title]="gapTitle">—</td>
           }
-          <td [class]="row.isBest ? classes.best : classes.label">
-            @if (row.isBest) {
+          <td [class]="classes.delta" [attr.data-tone]="row.tone">
+            @if (row.tone === 'good' && !row.live) {
               <span class="sr-only">Best lap</span>
             }
             {{ row.delta }}

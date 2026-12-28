@@ -80,7 +80,18 @@ export type TimedLap = {
   energyWh: number | null;
 };
 
-export type RunLaps = { runId: number; laps: Record<number, TimedLap[]> };
+/** The lap being driven on a track: from its start crossing to the newest GPS fix */
+export type LiveLap = {
+  startMs: number;
+  lastFixMs: number;
+  // So far, as a completed lap's
+  energyWh: number | null;
+  // The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
+  // null in the first lap or once the lap is untimed.
+  deltaBestMs: number | null;
+};
+
+export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };
 
 export type GraphData = {
   x: number;

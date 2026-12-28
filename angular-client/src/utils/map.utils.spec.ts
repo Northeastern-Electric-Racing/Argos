@@ -81,6 +81,10 @@ describe('pointGeoJson', () => {
     });
   });
 
+  it('gives the point the properties its layer draws it by', () => {
+    expect(pointGeoJson({ lat: 2, lon: 20 }, { stale: true }).features[0].properties).toEqual({ stale: true });
+  });
+
   it('draws nothing without a point', () => {
     expect(pointGeoJson(null)).toEqual({ type: 'FeatureCollection', features: [] });
   });
