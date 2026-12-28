@@ -30,6 +30,7 @@ describe('CarCommandComponent', () => {
   const el = () => fixture.nativeElement as HTMLElement;
   const button = (label: string, root: ParentNode = document) =>
     Array.from(root.querySelectorAll('button')).find((b) => b.textContent?.trim() === label) as HTMLButtonElement;
+  const heading = () => el().querySelector<HTMLElement>('h1');
   const calls = (part: string) => fetchMock.mock.calls.filter(([url]) => String(url).includes(part));
 
   const authenticate = async (password: string) => {
@@ -70,13 +71,13 @@ describe('CarCommandComponent', () => {
     expect(error?.textContent).toContain('Incorrect password');
   });
 
-  it('shows the commands after authenticating and moves focus into them, not to the body', async () => {
+  it('shows the commands after authenticating and moves focus to the Car Commands heading', async () => {
     await authenticate('secret');
 
     expect(el().querySelector('input[type=password]')).toBeNull();
     expect(el().textContent).toContain('Launch');
-    expect(document.activeElement).not.toBe(document.body);
-    expect(el().contains(document.activeElement)).toBe(true);
+    expect(heading()?.textContent?.trim()).toBe('Car Commands');
+    expect(document.activeElement).toBe(heading());
   });
 
   it('shows no ring on the moved focus after a mouse Authenticate, even after a failed keyboard try', async () => {

@@ -4,7 +4,7 @@ use scylla_server::{
     error::ScyllaError,
     models::Data,
     services::{data_service, data_type_service, run_service},
-    transformers::data_transformer::{DownsamplingInfo, PublicData},
+    transformers::data_transformer::PublicData,
 };
 
 const TEST_KEYWORD: &str = "test";
@@ -59,7 +59,6 @@ async fn test_data_add() -> Result<(), diesel::result::Error> {
         PublicData {
             time_ms: 1,
             values: vec![0f32],
-            downsampling_info: DownsamplingInfo::default(),
         }
     );
 

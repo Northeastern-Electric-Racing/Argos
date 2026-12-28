@@ -1,6 +1,7 @@
 use ::serde::Serialize;
-use chrono::{DateTime, TimeDelta, Utc, serde::ts_milliseconds};
+use chrono::{DateTime, Utc, serde::ts_milliseconds};
 use rustc_hash::FxHashMap;
+use std::time::{Duration, Instant};
 
 pub const DATA_SOCKET_KEY: &str = "data";
 
@@ -51,11 +52,16 @@ pub struct FaultData {
     /// when the fault was last seen
     #[serde(with = "ts_milliseconds")]
     pub last_seen: DateTime<Utc>,
-    /// whether another fault of the same node and name as occured after this fault
+    /// whether the fault has stopped recurring, i.e. went unseen for more than [`FAULT_MIN_REG_GAP`]
     pub expired: bool,
+    /// when scylla last received the fault, on scylla's own clock; expiry is measured from this
+    /// rather than `last_seen`, which is the car's clock
+    #[serde(skip)]
+    pub last_received: Instant,
 }
 pub const FAULT_SOCKET_KEY: &str = "faults";
-pub const FAULT_MIN_REG_GAP: TimeDelta = TimeDelta::seconds(8);
+/// how long a Fault can go unseen before it expires
+pub const FAULT_MIN_REG_GAP: Duration = Duration::from_secs(8);
 
 pub const FAULT_BINS: &[&str] = &["DTI/Fault/FaultCode"];
 #[must_use]

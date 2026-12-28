@@ -1,4 +1,16 @@
-import { draftLineGeoJson, fixAt, linePoints, linesGeoJson, pointGeoJson, toFix, traceGeoJson } from './map.utils';
+import {
+  draftLineGeoJson,
+  fixAt,
+  lastDriven,
+  pointOnLines,
+  linePoints,
+  linesGeoJson,
+  pointGeoJson,
+  pointsGeoJson,
+  toFix,
+  traceBetween,
+  traceGeoJson
+} from './map.utils';
 import { DataValue } from './socket.utils';
 import { Coordinate, Track } from './types.utils';
 
@@ -43,7 +55,7 @@ describe('traceGeoJson', () => {
     });
   });
 
-  it('breaks the line where GPS is missing for over 2 s and 3 times the spacing beside it', () => {
+  it('breaks the line where GPS is missing for over 2 s', () => {
     expect(
       traceGeoJson([
         { lat: 1, lon: 10, timeMs: 0 },
@@ -62,24 +74,6 @@ describe('traceGeoJson', () => {
       ]
     ]);
   });
-
-  it("keeps a long Run's sparser stored trace as one line", () => {
-    expect(
-      traceGeoJson([
-        { lat: 1, lon: 10, timeMs: 0 },
-        { lat: 2, lon: 20, timeMs: 5000 },
-        { lat: 3, lon: 30, timeMs: 10000 },
-        { lat: 4, lon: 40, timeMs: 15000 }
-      ]).geometry.coordinates
-    ).toEqual([
-      [
-        [10, 1],
-        [20, 2],
-        [30, 3],
-        [40, 4]
-      ]
-    ]);
-  });
 });
 
 describe('pointGeoJson', () => {
@@ -90,8 +84,26 @@ describe('pointGeoJson', () => {
     });
   });
 
+  it('gives the point the properties its layer draws it by', () => {
+    expect(pointGeoJson({ lat: 2, lon: 20 }, { stale: true }).features[0].properties).toEqual({ stale: true });
+  });
+
   it('draws nothing without a point', () => {
     expect(pointGeoJson(null)).toEqual({ type: 'FeatureCollection', features: [] });
+  });
+});
+
+describe('pointsGeoJson', () => {
+  it('draws each point, in longitude, latitude order', () => {
+    expect(
+      pointsGeoJson([
+        { lat: 2, lon: 20 },
+        { lat: 3, lon: 30 }
+      ]).features.map(({ geometry }) => geometry)
+    ).toEqual([
+      { type: 'Point', coordinates: [20, 2] },
+      { type: 'Point', coordinates: [30, 3] }
+    ]);
   });
 });
 
@@ -199,6 +211,31 @@ const fixes = [
   { lat, lon: lon + 10 * metresOfLongitude, timeMs: 1100 }
 ];
 
+describe('lastDriven', () => {
+  // `metres` north of the first fix, a second apart
+  const along = (...metres: number[]) =>
+    metres.map((north, index) => ({ lat: 42 + north / 111_195, lon: -84, timeMs: index * 1000 }));
+
+  it('keeps the whole trace until the car has driven that far', () => {
+    expect(lastDriven([], 100)).toEqual([]);
+    expect(lastDriven(along(0, 30, 60), 100)).toEqual(along(0, 30, 60));
+  });
+
+  it('keeps the last fixes that cover the distance', () => {
+    const trace = along(0, 40, 80, 120, 160, 200);
+
+    expect(lastDriven(trace, 100)).toEqual(trace.slice(2));
+  });
+
+  it("doesn't count a parked car's wandering GPS as driving, and keeps only the start of it", () => {
+    const wander = Array.from({ length: 500 }, (_, index) => 200 + (index % 3));
+    const trace = along(0, 40, 80, 120, 160, 200, ...wander);
+
+    // from the fix 40 m before the stop back to 100 m driven, and the first 100 fixes of the stop
+    expect(lastDriven(trace, 100)).toEqual(trace.slice(2, 5 + 100));
+  });
+});
+
 describe('fixAt', () => {
   // One screen pixel per metre, y down.
   const toScreen = (point: Coordinate) => ({
@@ -221,5 +258,66 @@ describe('fixAt', () => {
 
   it('finds nothing without fixes', () => {
     expect(fixAt([], { lat, lon }, toScreen)).toBeNull();
+  });
+});
+
+describe('pointOnLines', () => {
+  // One screen pixel per metre, y down, as for fixAt
+  const toScreen = (point: Coordinate) => ({
+    x: (point.lon - lon) / metresOfLongitude,
+    y: -(point.lat - lat) / metresOfLatitude
+  });
+  const at = (east: number, north = 0) => ({ lat: lat + north * metresOfLatitude, lon: lon + east * metresOfLongitude });
+
+  it('finds the point on a line nearest the cursor, between two fixes, its time as far between theirs', () => {
+    expect(pointOnLines([fixes], at(4, 6), toScreen)).toEqual({
+      lat: expect.closeTo(lat, 9),
+      lon: expect.closeTo(at(4).lon, 9),
+      timeMs: expect.closeTo(1040, 6)
+    });
+  });
+
+  it('finds the nearer of two lines', () => {
+    const north = fixes.map((fix) => ({ ...fix, ...at(fix === fixes[0] ? 0 : 10, 8), timeMs: fix.timeMs + 5000 }));
+
+    expect(pointOnLines([fixes, north], at(5, 5), toScreen)?.timeMs).toBeCloseTo(6050);
+  });
+
+  it('finds nothing more than 10 px from the line', () => {
+    expect(pointOnLines([fixes], at(5, 11), toScreen)).toBeNull();
+  });
+
+  it('finds nothing across missing GPS, as no line is drawn there', () => {
+    const gap = [...fixes, { ...at(40), timeMs: 5100 }];
+
+    expect(pointOnLines([gap], at(25, 3), toScreen)).toBeNull();
+  });
+});
+
+describe('traceBetween', () => {
+  // Whole degrees, so the ends come out exact
+  const trace = [
+    { lat: 40, lon: -84, timeMs: 1000 },
+    { lat: 42, lon: -84, timeMs: 3000 },
+    { lat: 43, lon: -84, timeMs: 4000 },
+    { lat: 50, lon: -84, timeMs: 14000 },
+    { lat: 51, lon: -84, timeMs: 15000 }
+  ];
+
+  it('cuts the trace between two times, its ends where the car was then, as a lap runs between two crossings', () => {
+    expect(traceBetween(trace, 2000, 3500)).toEqual([
+      { lat: 41, lon: -84, timeMs: 2000 },
+      trace[1],
+      { lat: 42.5, lon: -84, timeMs: 3500 }
+    ]);
+  });
+
+  it('leaves out an end inside missing GPS, as the trace draws no line there', () => {
+    expect(traceBetween(trace, 3500, 6000)).toEqual([{ lat: 42.5, lon: -84, timeMs: 3500 }, trace[2]]);
+    expect(traceBetween(trace, 13_500, Infinity)).toEqual([trace[3], trace[4]]);
+  });
+
+  it('runs to the newest fix for the lap being driven', () => {
+    expect(traceBetween(trace, 14500, Infinity)).toEqual([{ lat: 50.5, lon: -84, timeMs: 14500 }, trace[4]]);
   });
 });

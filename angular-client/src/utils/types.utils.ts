@@ -72,13 +72,69 @@ export type Track = {
   finishLine: TimingLine | null;
 };
 
+/** One lap sampled every `stepM` along it, as scylla measures it: index i is i × stepM from the start line */
+export type LapProfile = {
+  stepM: number;
+  elapsedMs: number[];
+  // Used since the lap's start, less regen; null from a gap in the motor controller's data on.
+  energyWh: (number | null)[];
+  packTempC: (number | null)[];
+  // The speed there, and the newest HV power, which is negative under regen.
+  speedKmh: (number | null)[];
+  hvPowerKw: (number | null)[];
+};
+
 export type TimedLap = {
   startMs: number;
   endMs: number;
   durationMs: number;
+  // Through the motor controller, less regen; null while its data has a gap in the lap or doesn't yet cover it.
+  energyWh: number | null;
+  // Along the lap's GPS fixes, from crossing to crossing.
+  distanceM: number;
+  maxPackTempC: number | null;
+  // The newest BMS state of charge at or before the lap's end, no older than 5 s.
+  socEndPct: number | null;
 };
 
-export type RunLaps = { runId: number; laps: Record<number, TimedLap[]> };
+/** What's drawn and compared of a completed lap, loaded once it's ticked */
+export type LapDetail = {
+  // Its GPS fixes, with the one either side, as a lap starts and ends between two
+  path: Fix[];
+  profile: LapProfile;
+  // Where the car was as each braking began, by the front brake pressure; oldest first.
+  brakingPoints: Fix[];
+};
+
+/** The lap being driven on a track: from its start crossing to the newest GPS fix */
+export type LiveLap = {
+  startMs: number;
+  lastFixMs: number;
+  // So far, as a completed lap's
+  energyWh: number | null;
+  distanceM: number;
+  // The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
+  // null in the first lap or once the lap is untimed.
+  deltaBestMs: number | null;
+  maxPackTempC: number | null;
+  // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
+  untimed: boolean;
+  // So far, as a completed lap's
+  brakingPoints: Fix[];
+  profile: LapProfile;
+};
+
+/** The lowest and highest of every sample in a track's completed laps, or null without any */
+export type LapRanges = { speedKmh: [number, number] | null; hvPowerKw: [number, number] | null };
+
+/** Each by track id */
+export type RunLaps = {
+  runId: number;
+  laps: Record<number, TimedLap[]>;
+  // Missing from an older scylla
+  ranges?: Record<number, LapRanges>;
+  live: Record<number, LiveLap>;
+};
 
 export type GraphData = {
   x: number;

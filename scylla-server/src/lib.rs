@@ -10,8 +10,12 @@ use diesel_async::pooled_connection::{AsyncDieselConnectionManager, PoolError};
 use crate::error::ScyllaError;
 
 pub mod argos_database;
+pub mod braking;
 pub mod controllers;
 pub mod error;
+pub mod lap_energy;
+pub mod lap_profile;
+pub mod lap_readings;
 pub mod lap_timing;
 pub mod services;
 

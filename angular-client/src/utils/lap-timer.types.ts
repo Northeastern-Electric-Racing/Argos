@@ -60,27 +60,35 @@ export const formatMs = (ms: number): string => {
 
 export const formatDeltaMs = (deltaMs: number | null): string => {
   if (deltaMs === null || deltaMs === undefined || isNaN(deltaMs)) return '—';
-  if (deltaMs === 0) return `±${formatMs(0)}`;
+  // formatMs reads to the hundredth, so a difference under 10 ms would read as a signed zero
+  if (Math.abs(deltaMs) < 10) return `±${formatMs(0)}`;
   const sign = deltaMs > 0 ? '+' : '-';
   return `${sign}${formatMs(Math.abs(deltaMs))}`;
 };
 
-type LapRow = { number: number; time: string; deltaToBest: string; isBest: boolean };
+/** A number to `digits` places. One that rounds to zero has no minus sign: `|| 0` turns -0 into 0 */
+export const fixed = (value: number, digits: number) =>
+  (Math.round(value * 10 ** digits) / 10 ** digits || 0).toFixed(digits);
 
-export const lapTable = (laps: TimedLap[]): { best: string; rows: LapRow[] } | null => {
-  if (laps.length === 0) return null;
+// Negative where regen gave back more than the lap used
+export const formatWh = (wh: number) => `${fixed(wh, 1)} Wh`;
+
+/** A difference signed as formatDeltaMs signs one: + or -, or ± where it rounds to zero */
+export const signed = (digits: number, unit: string) => (delta: number) => {
+  const size = fixed(Math.abs(delta), digits);
+  return `${Number(size) === 0 ? '±' : delta > 0 ? '+' : '-'}${size}${unit}`;
+};
+
+export const lapTable = (laps: TimedLap[]) => {
   const bestMs = Math.min(...laps.map((lap) => lap.durationMs));
-  return {
-    best: formatMs(bestMs),
-    rows: laps
-      .map((lap, index) => ({
-        number: index + 1,
-        time: formatMs(lap.durationMs),
-        deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
-        isBest: lap.durationMs === bestMs
-      }))
-      .reverse()
-  };
+  return laps
+    .map((lap, index) => ({
+      number: index + 1,
+      time: formatMs(lap.durationMs),
+      deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
+      isBest: lap.durationMs === bestMs
+    }))
+    .reverse();
 };
 
 export const defaultSessionName = (startEpochMs: number, runId: number | null): string => {

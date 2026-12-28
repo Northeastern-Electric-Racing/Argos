@@ -5,8 +5,10 @@ use axum::{
 use serde::Deserialize;
 
 use crate::{
-    PoolHandle, error::ScyllaError, services::data_service,
-    transformers::data_transformer::PublicData,
+    PoolHandle,
+    error::ScyllaError,
+    services::data_service,
+    transformers::data_transformer::{DownsamplingInfo, PublicData, PublicRunData},
 };
 
 #[derive(Deserialize)]
@@ -16,54 +18,39 @@ pub struct Timing {
     pub before: i64,
 }
 
-/// Get all of the data points of a certain data type name and run ID
-/// Now with automatic downsampling for large datasets
+/// Get all of the data points of a certain data type name and run ID,
+/// automatically downsampled for large datasets
 pub async fn get_data_by_run_id(
     State(pool): State<PoolHandle>,
     Path((data_type_name, run_id)): Path<(String, i32)>,
-) -> Result<Json<Vec<PublicData>>, ScyllaError> {
+) -> Result<Json<PublicRunData>, ScyllaError> {
     let mut db = pool.get().await?;
 
-    let (total_count, data_by_time) = data_service::get_data_by_run_id_with_auto_downsampling(
-        &mut db,
-        data_type_name.clone(),
-        run_id,
-    )
-    .await?;
+    let (total_count, data_by_time) =
+        data_service::get_data_by_run_id_with_auto_downsampling(&mut db, data_type_name, run_id)
+            .await?;
 
-    // Get the total count for metadata
-    let returned_count = data_by_time.len() as u32;
+    let mut points: Vec<PublicData> = data_by_time.into_iter().map(PublicData::from).collect();
+    points.sort();
 
-    // Transform data
-    let mut transformed_data: Vec<PublicData> = data_by_time
-        .into_iter()
-        .map(|d| {
-            let mut public_data = PublicData::from(d);
+    let original_count = u32::try_from(total_count).unwrap_or(u32::MAX);
+    let returned_count = u32::try_from(points.len()).unwrap_or(u32::MAX);
+    let is_downsampled = returned_count < original_count;
+    let downsampling = DownsamplingInfo {
+        is_downsampled,
+        sampling_rate: if is_downsampled {
+            data_service::calculate_auto_sampling_rate(total_count)
+        } else {
+            1
+        },
+        original_count,
+        returned_count,
+    };
 
-            // Update downsampling info
-            public_data.downsampling_info = if returned_count < total_count as u32 {
-                crate::transformers::data_transformer::DownsamplingInfo {
-                    is_downsampled: true,
-                    sampling_rate: data_service::calculate_auto_sampling_rate(total_count),
-                    original_count: Some(total_count as u32),
-                    returned_count: Some(returned_count),
-                }
-            } else {
-                crate::transformers::data_transformer::DownsamplingInfo {
-                    is_downsampled: false,
-                    sampling_rate: 1,
-                    original_count: Some(total_count as u32),
-                    returned_count: Some(returned_count),
-                }
-            };
-
-            public_data
-        })
-        .collect();
-
-    transformed_data.sort();
-
-    Ok(Json::from(transformed_data))
+    Ok(Json(PublicRunData {
+        downsampling,
+        points,
+    }))
 }
 
 pub async fn get_data_by_timing(

@@ -1,6 +1,9 @@
 import { TestBed } from '@angular/core/testing';
 import { ManagerOptions, SocketOptions } from 'socket.io-client';
+import { lap, liveLap } from 'src/pages/map/map.testing';
 import { EnvService } from './env.service';
+import { FaultService } from './fault.service';
+import { NotificationLogService } from './notification-log.service';
 import SocketService, { SOCKET_IO } from './socket.service';
 import Storage, { TOPIC_SWEEP_MS } from './storage.service';
 
@@ -22,15 +25,20 @@ class FakeSocket {
     return this;
   }
 
+  /** The server sent an event. */
+  receive(event: string, ...args: unknown[]): void {
+    this.handlers.get(event)?.forEach((handler) => handler(...args));
+  }
+
   /** The server accepted a connection, first or reconnect. */
   connect(): void {
     this.connected = true;
-    this.handlers.get('connect')?.forEach((handler) => handler());
+    this.receive('connect');
   }
 
   disconnect(): void {
     this.connected = false;
-    this.handlers.get('disconnect')?.forEach((handler) => handler('transport close'));
+    this.receive('disconnect', 'transport close');
   }
 
   /** The set_subscriptions payloads. */
@@ -51,7 +59,7 @@ const endTask = () => Promise.resolve();
 /** Runs the next sweep, which removes the topics nothing reads any more. */
 const sweep = () => vi.advanceTimersByTime(TOPIC_SWEEP_MS);
 
-describe('SocketService (topic subscriptions)', () => {
+describe('SocketService', () => {
   let socket: FakeSocket;
   let storage: Storage;
 
@@ -149,5 +157,14 @@ describe('SocketService (topic subscriptions)', () => {
     expect(socket.subscriptions()).toEqual([[]]);
     socket.connect();
     expect(socket.subscriptions()).toEqual([[], ['A/B']]);
+  });
+
+  it('keeps the completed laps while only the laps being driven are sent', () => {
+    const services = [TestBed.inject(FaultService), TestBed.inject(NotificationLogService)] as const;
+    TestBed.inject(SocketService).receiveData(storage, ...services);
+    socket.receive('laps', { runId: 1, laps: { 7: [lap(0, 72_500)] }, live: {} });
+    const live = { 7: liveLap(72_500, 73_000) };
+    socket.receive('live_laps', { runId: 1, live });
+    expect(storage.getLiveLaps().value).toEqual({ runId: 1, laps: { 7: [lap(0, 72_500)] }, live });
   });
 });

@@ -24,7 +24,6 @@ import {
   toggleUpload
 } from 'src/api/car-command.api';
 import { getAllDatatypes } from 'src/api/datatype.api';
-import { updateVideos } from 'src/api/video.api';
 import APIService from 'src/services/api.service';
 import { DataType, ScyllaSettings } from 'src/utils/types.utils';
 import { groupCarCommands } from 'src/utils/topic.utils';
@@ -33,12 +32,12 @@ import { FormsModule } from '@angular/forms';
 import { ButtonComponent } from '../../components/argos-button/argos-button.component';
 import LoadingPageComponent from 'src/components/loading-page/loading-page.component';
 import ErrorPageComponent from 'src/components/error-page/error-page.component';
-import TypographyComponent from 'src/components/typography/typography.component';
 import { InfoBackgroundComponent } from 'src/components/info-background/info-background.component';
 import SettingToggleComponent from './setting-toggle/setting-toggle.component';
 import SettingInputComponent from './setting-input/setting-input.component';
 import CommandCardComponent from './command-card/command-card.component';
 import { UiFieldErrorDirective, UiInputDirective, UiLabelDirective } from 'src/ui/field/field.directive';
+import { typographyClass } from 'src/ui/recipes/typography';
 
 @Component({
   selector: 'car-command',
@@ -49,7 +48,6 @@ import { UiFieldErrorDirective, UiInputDirective, UiLabelDirective } from 'src/u
     ButtonComponent,
     LoadingPageComponent,
     ErrorPageComponent,
-    TypographyComponent,
     InfoBackgroundComponent,
     SettingToggleComponent,
     SettingInputComponent,
@@ -65,7 +63,9 @@ export default class CarCommandComponent implements OnInit {
   private confirmationService = inject(ConfirmService);
   private destroyRef = inject(DestroyRef);
   private focusAfterRender = injectFocusAfterRender();
-  private commandsHeader = viewChild<ElementRef<HTMLElement>>('commandsHeader');
+  private heading = viewChild<ElementRef<HTMLElement>>('heading');
+
+  protected readonly headingClass = typographyClass('large-header', 'focus-visible:focus-ring');
 
   private dataTypesResponse = this.serverService.query<DataType[]>(getAllDatatypes);
   private allDataTypes = toSignal(this.dataTypesResponse.data, { initialValue: [] as DataType[] });
@@ -142,30 +142,19 @@ export default class CarCommandComponent implements OnInit {
     authenticationQueryResponse.data.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
       if (data) {
         this.isAuthenticated.set(true);
-        this.focusCommands();
+        this.focusHeading();
       }
     });
   };
 
   /**
-   * The password form leaves with the Authenticate button; focus goes to the commands' first control, not <body>,
-   * with a ring only after a keyboard Authenticate.
+   * The password form leaves with the Authenticate button; focus goes to the Car Commands heading that replaces
+   * it, not <body> (even with no commands to show) and not straight into a command's value field, with a ring
+   * only after a keyboard Authenticate.
    */
-  private focusCommands() {
-    this.focusAfterRender(() => this.commandsHeader()?.nativeElement.querySelector('button'));
+  private focusHeading() {
+    this.focusAfterRender(() => this.heading()?.nativeElement);
   }
-
-  onUpdateVideosPressed = () => {
-    const updateVideoQueryResponse = this.serverService.query(() => updateVideos(), { invalidates: ['videos'] });
-    this.toastService.add({
-      severity: 'success',
-      summary: 'Update Videos',
-      detail: 'A request was made for scylla to update its videos, this may take a minute, please refresh in a moment'
-    });
-    updateVideoQueryResponse.error.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((error) => {
-      if (error) this.toastService.add({ severity: 'error', summary: 'Error', detail: error.message });
-    });
-  };
 
   confirmSaveSettings = () => {
     this.confirmationService.confirm({

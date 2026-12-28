@@ -260,17 +260,17 @@ fn gps_wander_while_parked_on_a_start_only_line_restarts_the_lap_until_the_car_d
 }
 
 #[test]
-fn start_line_only_drops_a_lap_spanning_a_stop() {
+fn start_line_only_drops_a_lap_over_10_minutes_as_one_spanning_a_stop() {
     let fixes: Vec<GpsFix> = [
         cross_start(1000.0),
-        cross_start(400_000.0),
-        cross_start(420_000.0),
+        cross_start(601_000.0),
+        cross_start(1_202_000.0),
     ]
     .concat();
 
     assert_eq!(
         LapTimer::from_fixes(&fixes, start_line(), None).laps(),
-        vec![lap(400_000.0, 420_000.0)]
+        vec![lap(1000.0, 601_000.0)]
     );
 }
 

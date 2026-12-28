@@ -34,9 +34,9 @@
       </info-background>
     </div>
   } @else {
-    <div #commandsHeader class="mb-5 flex items-center justify-between">
-      <typography variant="large-header" content="Car Commands" />
-      <argos-button label="Update Videos" [onClick]="onUpdateVideosPressed" />
+    <div class="mb-5 flex">
+      <!-- Takes focus after Authenticate, so it never drops to the body. -->
+      <h1 #heading tabindex="-1" [class]="headingClass">Car Commands</h1>
     </div>
 
     <div class="grid grid-cols-[repeat(auto-fill,minmax(300px,1fr))] gap-4">

@@ -22,18 +22,15 @@ use scylla_server::{
     controllers::{
         self, OutputDirectory, VideoSuffix,
         car_command_controller::{self},
-        data_type_controller, file_insertion_controller,
-        rule_controller::{
-            add_rule, delete_rule, edit_rule, get_all_rules, get_all_rules_with_client_info,
-            get_client_subscribed_rules, subscribe_rules, unsubscribe_rules,
-        },
+        data_type_controller, file_insertion_controller, lap_controller,
+        rule_controller::rule_router,
         run_controller, scylla_config_controller, trace_controller, track_controller,
         video_streamer_controller::{self},
     },
     rule_structs::RuleManager,
     socket_handler::{socket_handler, socket_handler_with_metadata},
     track_handler::{LiveRunHandle, TracksChanged, track_handler},
-    zenoh_processor::ZenohProcessor,
+    zenoh_processor::{ZenohProcessor, run_zenoh_task},
 };
 use scylla_server::{ClientData, argos_inserter::ArgosInserter, db_handler};
 use socketioxide::{SocketIo, extract::SocketRef};
@@ -44,6 +41,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower::ServiceBuilder;
 use tower_http::{
+    compression::CompressionLayer,
     cors::{Any, CorsLayer},
     trace::TraceLayer,
 };
@@ -321,15 +319,20 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         warn!(task = "batching_loop", "task ended: {:?}", res);
     });
 
-    let recv = ZenohProcessor::new(
+    // spawn the zenoh processor, which connects in the background so the API is up while it waits for a router
+    let zenoh_conf = zenoh::Config::from_file(cli.zenoh_conf).expect("Could not find Zenoh conf");
+    let zenoh_processor = ZenohProcessor::new(
         siren_send_db,
         siren_send_socket,
         siren_recv_out,
         token.clone(),
-        cli.zenoh_conf,
-    )
-    .await;
-    task_tracker.spawn(recv.process_zenoh(pool.clone()));
+        zenoh_conf,
+    );
+    let zenoh_session_open = zenoh_processor.session_open();
+    task_tracker.spawn(run_zenoh_task(
+        zenoh_processor.process_zenoh(pool.clone()),
+        token.clone(),
+    ));
 
     let app = Router::new()
         .merge(
@@ -368,6 +371,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
                 .route("/trace/{runId}", get(trace_controller::get_trace))
+                .route(
+                    "/laps/{runId}/{startMs}/{endMs}",
+                    get(lap_controller::get_lap),
+                )
+                // zipped, as 10 minutes of fixes are nearly half a MB, sent again each time a laptop's Wi-Fi drops
+                .layer(CompressionLayer::new())
                 .layer(Extension(argos_pool))
                 .layer(Extension(tracks_changed))
                 .layer(Extension(live_run)),
@@ -379,7 +388,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                     "/config/set/{configKey}",
                     post(car_command_controller::send_config_command),
                 )
-                .layer(Extension(siren_send_out)),
+                .layer(Extension(siren_send_out))
+                .layer(Extension(zenoh_session_open)),
         )
         .merge(
             Router::new()
@@ -441,22 +451,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .layer(Extension(OutputDirectory(cli.output_directory)))
                 .layer(DefaultBodyLimit::disable()),
         )
-        .merge(
-            Router::new()
-                // client id arrives in the x-client-id header, never the path
-                .route("/rules", get(get_all_rules))
-                .route(
-                    "/rules/subscription-status",
-                    get(get_all_rules_with_client_info),
-                )
-                .route("/rules/subscribed", get(get_client_subscribed_rules))
-                .route("/rules/add", put(add_rule))
-                .route("/rules/delete/{rule_id}", post(delete_rule))
-                .route("/rules/edit/{rule_id}", put(edit_rule))
-                .route("/rules/subscribe", post(subscribe_rules))
-                .route("/rules/unsubscribe", post(unsubscribe_rules))
-                .layer(Extension(rules_manager)),
-        )
+        .merge(rule_router(rules_manager))
         // for CORS handling
         .layer(
             CorsLayer::new()
@@ -496,12 +491,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     info!("Initialization complete, ready...");
     info!("Use Ctrl+C or SIGINT to exit cleanly!");
 
-    // listen for ctrl_c, then cancel, close, and await for all tasks in the tracker.  Other tasks cancel vai the default tokio system
-    signal::ctrl_c()
-        .await
-        .expect("Could not read cancellation trigger (ctr+c)");
-    info!("Received exit signal, shutting down!");
+    // listen for ctrl_c, or a task failing, then cancel, close, and await for all tasks in the tracker.  Other tasks cancel vai the default tokio system
+    let failed = tokio::select! {
+        res = signal::ctrl_c() => {
+            res.expect("Could not read cancellation trigger (ctr+c)");
+            info!("Received exit signal, shutting down!");
+            false
+        },
+        () = token.cancelled() => {
+            error!("A task failed, shutting down!");
+            true
+        },
+    };
     token.cancel();
     task_tracker.wait().await;
+    if failed {
+        return Err("A task failed".into());
+    }
     Ok(())
 }

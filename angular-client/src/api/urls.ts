@@ -29,7 +29,6 @@ const updateRun = (id: number, driver: string, location: string, notes: string) 
 /* Videos */
 const getAllVideos = () => `${baseURL}/videos`;
 const getVideo = (fileName: string) => `${getAllVideos()}/${encodeURIComponent(fileName)}`;
-const updateVideos = () => `${getAllVideos()}/update`;
 
 /* Car Commands */
 const carCommandConfig = (key: string, values: number[]) =>
@@ -50,6 +49,9 @@ const deleteTrack = (id: number) => `${baseURL}/tracks/delete/${id}`;
 
 /* Trace */
 const getTrace = (runId: number) => `${baseURL}/trace/${runId}`;
+
+/* Laps */
+const getLap = (runId: number, startMs: number, endMs: number) => `${baseURL}/laps/${runId}/${startMs}/${endMs}`;
 
 /* Authentication */
 const authenticate = () => `${baseURL}/authenticate`;
@@ -80,7 +82,6 @@ export const urls = {
 
   getAllVideos,
   getVideo,
-  updateVideos,
 
   carCommandConfig,
 
@@ -96,6 +97,8 @@ export const urls = {
   deleteTrack,
 
   getTrace,
+
+  getLap,
 
   authenticate,
 
