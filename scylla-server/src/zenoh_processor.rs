@@ -18,8 +18,7 @@ use tracing::{Level, debug, error, info, instrument, trace, warn};
 use zenoh::{Wait, bytes::ZBytes, qos::CongestionControl, sample::Sample};
 
 use crate::{
-    RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable,
-    controllers::car_command_controller::CALYPSO_BIDIR_CMD_PREFIX, proto::serverdata,
+    RATE_LIMIT_MODE, RateLimitMode, STATIC_RATE_LIMIT_VALUE, SirenSendable, proto::serverdata,
     services::run_service,
 };
 
@@ -179,9 +178,9 @@ impl ZenohProcessor {
         };
         self.session_open.set(true);
 
-        debug!("Subscribing to siren");
-        let subscriber = session
-            .declare_subscriber("**")
+        debug!("Subscribing to siren data");
+        let data_subscriber = session
+            .declare_subscriber("NER_DATA/**")
             .await
             .expect("Could not subscribe to Zenoh");
 
@@ -195,11 +194,11 @@ impl ZenohProcessor {
                     debug!("Shutting down Zenoh processor!");
                     break;
                 },
-                Ok(msg_raw) = subscriber.recv_async() =>  {
+                Ok(msg_raw) = data_subscriber.recv_async() =>  {
                         msgs_since_hb = msgs_since_hb.wrapping_add(1);
-                        trace!("Received zenoh message: {:?}", msg_raw);
-                        // parse the message into the data and the node name it falls under
-                        let (send_db, msg) = self.parse_msg(msg_raw, &pool).await;
+                        trace!("Received zenoh data message: {:?}", msg_raw);
+                        // parse the message into the data
+                        let (send_db, msg) = self.parse_data_msg(msg_raw, &pool).await;
                         if let Some(msg) = msg {
                             if send_db {
                                 self.send_db_msg(msg.clone());
@@ -239,7 +238,7 @@ impl ZenohProcessor {
     /// * `msg` - The siren message to parse
     /// returns the `ClientData` and whether it should be saved
     #[instrument(skip(self), level = Level::TRACE)]
-    async fn parse_msg(
+    async fn parse_data_msg(
         &mut self,
         msg: Sample,
         pool: &Pool<AsyncPgConnection>,
@@ -256,7 +255,7 @@ impl ZenohProcessor {
                 )
             });
 
-        let (save, Some(mut data)) = decode_msg(
+        let (save, Some(mut data)) = decode_data_msg(
             &mut self.rate_limiter,
             msg.key_expr().as_str(),
             &msg.payload().to_bytes(),
@@ -307,25 +306,19 @@ impl ZenohProcessor {
 /// Decode a siren message into a datapoint, not yet labeled with a run (`run_id` is -1),
 /// split from `ZenohProcessor::parse_msg` so it needs no database, globals or clock
 /// * `rate_limiter` - When each topic last passed the static rate limit
-/// * `topic` - The message's key expression
+/// * `topic` - The message's full key expression
 /// * `payload` - The message's protobuf payload
 /// * `static_rate_limit` - The static rate limit and the time the message was received,
 ///   if in static rate limiting mode
 /// * `now_utc` - The system time the message was received, used when its own time is bad
 ///   returns the `ClientData` and whether it should be saved
-fn decode_msg(
+fn decode_data_msg(
     rate_limiter: &mut FxHashMap<String, Instant>,
     topic: &str,
     payload: &[u8],
     static_rate_limit: Option<(Duration, Instant)>,
     now_utc: chrono::DateTime<chrono::Utc>,
 ) -> (bool, Option<ClientData>) {
-    // ignore command messages, less confusing in logs than just failing to decode protobuf
-    if topic.starts_with(CALYPSO_BIDIR_CMD_PREFIX) {
-        debug!("Skipping command message: {}", topic);
-        return (false, None);
-    }
-
     // handle static rate limiting mode
     if let Some((limit, now)) = static_rate_limit {
         // check if we have a previous time for a message based on its topic
@@ -380,11 +373,17 @@ fn decode_msg(
         unix_time
     };
 
+    // use the raw topic for all hashing methods, only clean here
+    let Some(topic_clean) = topic.strip_prefix("NER_DATA/") else {
+        warn!("Invalid topic: {}", topic);
+        return (false, None);
+    };
+
     (
         save,
         Some(ClientData {
             run_id: -1,
-            name: topic.to_owned(),
+            name: topic_clean.to_owned(),
             unit: data.unit,
             values: data.values,
             timestamp: unix_clean,
@@ -398,7 +397,9 @@ mod tests {
 
     use super::*;
 
-    const TOPIC: &str = "BMS/Status/Temp_Average";
+    const TOPIC: &str = "NER_DATA/BMS/Status/Temp_Average";
+    /// `TOPIC` without its `NER_DATA/` root, the name the datapoint is stored under
+    const NAME: &str = "BMS/Status/Temp_Average";
     const LIMIT: Duration = Duration::from_millis(100);
     /// 2024-01-01T00:00:00Z
     const GOOD_TIME_US: u64 = 1_704_067_200_000_000;
@@ -423,7 +424,7 @@ mod tests {
 
     /// Decode a message on `TOPIC` outside static rate limiting mode
     fn decode(payload: &[u8], now_utc: DateTime<Utc>) -> (bool, Option<ClientData>) {
-        decode_msg(&mut FxHashMap::default(), TOPIC, payload, None, now_utc)
+        decode_data_msg(&mut FxHashMap::default(), TOPIC, payload, None, now_utc)
     }
 
     #[test]
@@ -433,7 +434,7 @@ mod tests {
         let data = data.expect("datapoint");
         assert!(save);
         assert_eq!(data.run_id, -1);
-        assert_eq!(data.name, TOPIC);
+        assert_eq!(data.name, NAME);
         assert_eq!(data.unit, "C");
         assert_eq!(data.values, vec![21.5, 22.0]);
         assert_eq!(
@@ -443,23 +444,18 @@ mod tests {
     }
 
     #[test]
-    fn command_messages_are_skipped() {
-        let mut limiter = FxHashMap::default();
-        let topic = format!("{CALYPSO_BIDIR_CMD_PREFIX}set_mode");
+    fn topics_outside_ner_data_are_skipped() {
+        for topic in ["NER_CMD/set_mode/REQ", NAME] {
+            let result = decode_data_msg(
+                &mut FxHashMap::default(),
+                topic,
+                &payload(GOOD_TIME_US),
+                None,
+                SYSTEM_TIME,
+            );
 
-        let result = decode_msg(
-            &mut limiter,
-            &topic,
-            &payload(GOOD_TIME_US),
-            Some((LIMIT, Instant::now())),
-            SYSTEM_TIME,
-        );
-
-        assert!(matches!(result, (false, None)));
-        assert!(
-            limiter.is_empty(),
-            "a command must not start a rate-limit window"
-        );
+            assert!(matches!(result, (false, None)), "{topic} was decoded");
+        }
     }
 
     #[test]
@@ -467,7 +463,7 @@ mod tests {
         let mut limiter = FxHashMap::default();
         let start = Instant::now();
         let mut at = |topic: &str, ms: u64| {
-            let (save, data) = decode_msg(
+            let (save, data) = decode_data_msg(
                 &mut limiter,
                 topic,
                 &payload(GOOD_TIME_US),
@@ -476,21 +472,21 @@ mod tests {
             );
             (save, data.map(|data| data.name))
         };
-        let passed = |topic: &str| (true, Some(topic.to_owned()));
+        let passed = |name: &str| (true, Some(name.to_owned()));
 
         assert_eq!(
             at(TOPIC, 0),
-            passed(TOPIC),
+            passed(NAME),
             "first message of a data type passes"
         );
         assert_eq!(at(TOPIC, 60), (false, None), "inside the limit is dropped");
         assert_eq!(
-            at("VCU/CarState/speed", 60),
+            at("NER_DATA/VCU/CarState/speed", 60),
             passed("VCU/CarState/speed"),
             "other data types are limited separately"
         );
         // the dropped message did not restart the window, so 110ms after the first one passes
-        assert_eq!(at(TOPIC, 110), passed(TOPIC), "past the limit passes");
+        assert_eq!(at(TOPIC, 110), passed(NAME), "past the limit passes");
         assert_eq!(
             at(TOPIC, 150),
             (false, None),
@@ -503,7 +499,7 @@ mod tests {
         let mut limiter = FxHashMap::default();
         let start = Instant::now();
         let mut at = |now: Instant| {
-            let (save, data) = decode_msg(
+            let (save, data) = decode_data_msg(
                 &mut limiter,
                 TOPIC,
                 &payload(GOOD_TIME_US),
@@ -523,7 +519,7 @@ mod tests {
         let mut limiter = FxHashMap::default();
 
         for _ in 0..2 {
-            let (save, data) = decode_msg(
+            let (save, data) = decode_data_msg(
                 &mut limiter,
                 TOPIC,
                 &payload(GOOD_TIME_US),
@@ -531,7 +527,7 @@ mod tests {
                 SYSTEM_TIME,
             );
             assert!(save);
-            assert_eq!(data.expect("datapoint").name, TOPIC);
+            assert_eq!(data.expect("datapoint").name, NAME);
         }
         assert!(
             limiter.is_empty(),

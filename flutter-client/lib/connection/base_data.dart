@@ -166,26 +166,29 @@ Stream<Map<String, NetFieldCapture<(List<double>, DateTime)>>> capModelHolder(
 
     await client!.connect();
 
-    client!.subscribe('#', MqttQos.atMostOnce);
+    // only data, as scylla does: commands (NER_CMD) are not ServerData
+    client!.subscribe('NER_DATA/#', MqttQos.atMostOnce);
     client!.updates!.listen((List<MqttReceivedMessage<MqttMessage>> c) {
       final MqttPublishMessage recMess = c[0].payload as MqttPublishMessage;
       final ServerData payload = ServerData.fromBuffer(
         recMess.payload.message!,
       );
+      // name it without its NER_DATA root, as scylla does
+      final String topic = c[0].topic!.replaceFirst('NER_DATA/', '');
       // do special case if its the first time this value has been seen
-      if (!cap.containsKey(c[0].topic)) {
-        cap[c[0].topic!] = NetFieldCapture<(List<double>, DateTime)>(
-          c[0].topic!,
+      if (!cap.containsKey(topic)) {
+        cap[topic] = NetFieldCapture<(List<double>, DateTime)>(
+          topic,
           payload.unit,
         );
-        cap[c[0].topic!]?.addValue((
+        cap[topic]?.addValue((
           payload.values,
           DateTime.fromMicrosecondsSinceEpoch(payload.timeUs.toInt()),
         ));
         emit();
         // we must rebuild the whole UI on a new topic
       } else {
-        cap[c[0].topic!]?.addValue((
+        cap[topic]?.addValue((
           payload.values,
           DateTime.fromMicrosecondsSinceEpoch(payload.timeUs.toInt()),
         ));

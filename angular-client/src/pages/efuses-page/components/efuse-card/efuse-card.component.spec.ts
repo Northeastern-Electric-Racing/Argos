@@ -55,7 +55,7 @@ describe('EfuseCardComponent', () => {
 
   it("follows Calypso's state", async () => {
     const { fixture, pressed } = await setup(EfuseLockMode.Unlocked, 'Brake');
-    storage.publish('Calypso/Bidir/State/eFuses/Brake', '0');
+    storage.publish('CMD_STATE/eFuses/Brake', '0');
     await fixture.whenStable();
     expect(pressed()).toEqual(['ON']);
   });
