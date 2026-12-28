@@ -17,7 +17,7 @@ const LOOP_LENGTH_M: f64 = 300.0;
 const SPEED_M_PER_S: f64 = 15.0;
 const PUBLISH_PERIOD: Duration = Duration::from_millis(100);
 
-/// Publishes mock `TPU/GPS/Location` fixes driving laps of a circular loop
+/// Publishes mock `NER_DATA/TPU/GPS/Location` fixes driving laps of a circular loop
 #[derive(Parser, Debug)]
 struct GpsMockArgs {
     /// Zenoh conf file
@@ -52,6 +52,7 @@ async fn main() {
             .await
             .expect("Could not open Zenoh session");
 
+    let topic = format!("NER_DATA/{GPS_LOCATION_TOPIC}");
     let step_m = SPEED_M_PER_S * PUBLISH_PERIOD.as_secs_f64();
     let mut ticker = tokio::time::interval(PUBLISH_PERIOD);
     for step in 0_u64.. {
@@ -64,7 +65,7 @@ async fn main() {
         let payload = location(east_m, north_m, time_us)
             .write_to_bytes()
             .expect("ServerData always encodes");
-        if let Err(error) = session.put(GPS_LOCATION_TOPIC, payload).await {
+        if let Err(error) = session.put(&topic, payload).await {
             eprintln!("Could not publish GPS fix: {error}");
         }
     }
