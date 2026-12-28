@@ -8,14 +8,15 @@ pub const METRES_PER_DEGREE: f64 = 6_371_000.0 * std::f64::consts::PI / 180.0;
 
 /// Shorter laps are dropped, as GPS noise while the car sits on a start line crosses it repeatedly
 const MIN_LAP_MS: f64 = 2_000.0;
-/// Longer laps are dropped, as they span a stop, such as a break, rather than a lap
-const MAX_LAP_MS: f64 = 5.0 * 60_000.0;
+/// Longer laps are dropped, as they span a stop, such as a break, rather than a lap. A few real ones run past 5 minutes,
+/// as with a car that limps back
+pub const MAX_LAP_MS: f64 = 10.0 * 60_000.0;
 /// A crossing ends a lap only once the car has been this far from the start line since the lap began, as GPS wander
 /// while the car sits on the line crosses it every few seconds
 const LEAVE_START_M: f64 = 5.0;
 /// A dropout while driving, this long and this far between fixes, leaves the car's path unknown, so a lap through it
 /// could be missing a crossing or have one in the wrong place and is left untimed
-const DROPOUT_MS: f64 = 2_000.0;
+pub const DROPOUT_MS: f64 = 2_000.0;
 const DROPOUT_M: f64 = 10.0;
 
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq)]
@@ -65,6 +66,13 @@ impl GpsFix {
             time_ms: time_us as f64 / 1000.0,
         }
     }
+}
+
+/// Whether the car's path from one fix to the next is unknown: a dropout while driving, over [`DROPOUT_MS`] and
+/// [`DROPOUT_M`]
+#[must_use]
+pub fn is_dropout(from: GpsFix, to: GpsFix) -> bool {
+    to.time_ms - from.time_ms > DROPOUT_MS && from.point.distance_m(to.point) > DROPOUT_M
 }
 
 #[derive(Serialize, Debug, Clone, Copy, PartialEq)]
@@ -222,8 +230,7 @@ impl LapTimer {
         let Some(last_fix) = self.last_fix.replace(fix) else {
             return;
         };
-        let dropout = fix.time_ms - last_fix.time_ms > DROPOUT_MS
-            && last_fix.point.distance_m(fix.point) > DROPOUT_M;
+        let dropout = is_dropout(last_fix, fix);
         self.dropout_in_lap |= dropout;
         let mut crossings: Vec<(f64, LineKind)> = [
             (&self.finish, LineKind::Finish),

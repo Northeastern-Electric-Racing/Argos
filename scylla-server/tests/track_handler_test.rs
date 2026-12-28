@@ -214,6 +214,49 @@ fn a_gps_jump_is_dropped_with_the_fix_after_it() {
     assert_eq!(live_run.trace(3), [fix(0), fix(4)]);
 }
 
+/// A fix 300 m north of the course, at `time_ms`
+fn off_course(time_ms: f64) -> GpsFix {
+    fix_at(
+        GeoPoint {
+            lat: fix(0).point.lat + 300.0 / METRES_PER_DEGREE,
+            lon: LINE_LON,
+        },
+        time_ms,
+    )
+}
+
+#[test]
+fn a_jump_that_lasts_several_fixes_is_dropped_whole() {
+    let mut live_run = LiveRun::default();
+    live_run.push(3, fix(0));
+    // the second and third could each follow the one before it, but not the car's last place
+    for time_ms in [100.0, 200.0, 300.0] {
+        live_run.push(3, off_course(time_ms));
+    }
+    push_seconds(&mut live_run, 3, &[1, 2]);
+
+    assert_eq!(live_run.trace(3), [fix(0), fix(2)]);
+}
+
+#[test]
+fn a_small_shift_that_lasts_drops_only_the_fix_it_shows_in() {
+    let mut live_run = LiveRun::default();
+    // east at 39 m/s, a fix every 0.1 s, and 8 m further on from the sixth: at that speed it stays out of the car's reach
+    let fixes: Vec<GpsFix> = (0..10)
+        .map(|i| {
+            east_of_line(
+                f64::from(i) * 3.9 + if i < 5 { 0.0 } else { 8.0 },
+                f64::from(i) * 100.0,
+            )
+        })
+        .collect();
+    for &fix in &fixes {
+        live_run.push(3, fix);
+    }
+
+    assert_eq!(live_run.trace(3), [&fixes[..5], &fixes[6..]].concat());
+}
+
 /// A fix `metres` east of the line, level with its middle, at `time_ms`
 fn east_of_line(metres: f64, time_ms: f64) -> GpsFix {
     fix_at(
@@ -257,6 +300,41 @@ fn a_jump_past_the_speed_limit_and_gps_jitter_is_dropped_and_times_no_lap() {
 }
 
 #[test]
+fn a_jump_across_the_line_that_lasts_over_a_second_is_dropped_whole_and_times_no_lap() {
+    let mut live_run = LiveRun::default();
+    live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    // a lap opens at 1 s, and the car stops 20 m past the line; from 10 s its GPS is 40 m back for 1.5 s, by the end of
+    // which the car could have driven there
+    let fixes: Vec<GpsFix> = (0..=150_i32)
+        .map(|i| {
+            let jump_m = if (100..115).contains(&i) { 40.0 } else { 0.0 };
+            east_of_line(f64::from(i.min(30)) - 10.0 - jump_m, f64::from(i) * 100.0)
+        })
+        .collect();
+    for &fix in &fixes {
+        live_run.push(3, fix);
+    }
+
+    assert_eq!(laps_on(&live_run, 7), []);
+    assert_eq!(live_run.trace(3), [&fixes[..100], &fixes[116..]].concat());
+}
+
+#[test]
+fn a_fix_that_arrives_late_is_dropped_alone() {
+    let mut live_run = LiveRun::default();
+    // east at 30 m/s, a fix every 0.1 s; the one at 0.6 s comes 0.4 s late, 12 m behind the car by then
+    let at = |i: i32| east_of_line(f64::from(i) * 3.0, f64::from(i) * 100.0);
+    for i in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 6, 11, 12] {
+        live_run.push(3, at(i));
+    }
+
+    assert_eq!(
+        live_run.trace(3),
+        [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12].map(at)
+    );
+}
+
+#[test]
 fn a_fix_with_its_clock_far_ahead_doesnt_hold_back_the_fixes_after_it() {
     let mut live_run = LiveRun::default();
     live_run.push(3, fix(0));
@@ -296,14 +374,12 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
-fn a_long_runs_trace_keeps_every_nth_fix() {
+fn a_long_runs_trace_is_its_last_10_minutes() {
     let mut live_run = LiveRun::default();
-    push_seconds(&mut live_run, 3, &(0..20_001).collect::<Vec<_>>());
+    push_seconds(&mut live_run, 3, &(0..=20_000).collect::<Vec<_>>());
 
-    let trace = live_run.trace(3);
-
-    assert_eq!(trace.len(), 6_667);
-    assert_eq!(trace[..2], [fix(0), fix(3)]);
+    let last_10_minutes: Vec<_> = (19_400..=20_000).map(fix).collect();
+    assert_eq!(live_run.trace(3), last_10_minutes);
 }
 
 fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {
