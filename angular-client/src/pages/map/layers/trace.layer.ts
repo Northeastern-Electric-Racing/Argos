@@ -11,7 +11,7 @@ const TRACE_REDRAW_MS = 1_000;
 
 /**
  * The end of the run's GPS trace (MapPageService's recentTrace), in gray, while no lap is ticked; the ticked laps' lines
- * (lap-lines.layer.ts) stand in for it, wider, as they're what's looked at
+ * (lap-lines.layer.ts) stand in for it, wider, as they have a value to show
  */
 export const traceOverlay: Overlay<'trace'> = {
   sources: ['trace'],

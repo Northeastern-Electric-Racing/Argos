@@ -23,7 +23,9 @@ const profileOf = ({ durationMs, energyWh, distanceM, maxPackTempC }: TimedLap):
     stepM: 10,
     elapsedMs: along.map((fraction) => fraction * durationMs),
     energyWh: along.map((fraction) => (energyWh === null ? null : fraction * energyWh)),
-    packTempC: along.map((fraction) => (maxPackTempC === null ? null : maxPackTempC - 3 * Math.abs(fraction - 0.3)))
+    packTempC: along.map((fraction) => (maxPackTempC === null ? null : maxPackTempC - 3 * Math.abs(fraction - 0.3))),
+    speedKmh: along.map(() => null),
+    hvPowerKw: along.map(() => null)
   };
 };
 

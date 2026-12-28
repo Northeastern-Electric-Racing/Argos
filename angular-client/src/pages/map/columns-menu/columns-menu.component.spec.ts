@@ -3,13 +3,11 @@ import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
 import { MapPageService } from '../map-page.service';
 import { laps, pending, placed } from '../map.testing';
+import ViewOptionsComponent from '../view-options/view-options.component';
 import ColumnsMenuComponent from './columns-menu.component';
 
-// The sidebar's header: the open tab, then Topics
-@Component({
-  template: '<button role="tab" aria-selected="true" aria-label="Laps"></button><map-columns-menu />',
-  imports: [ColumnsMenuComponent]
-})
+// The sidebar's header: Topics, then View options beside it
+@Component({ template: '<map-columns-menu /><map-view-options />', imports: [ColumnsMenuComponent, ViewOptionsComponent] })
 class HeaderComponent {}
 
 describe('ColumnsMenuComponent', () => {
@@ -164,7 +162,7 @@ describe('ColumnsMenuComponent', () => {
     expect(page.lapSort()).toBeNull();
   });
 
-  it('moves focus to the open tab when it hides with focus on it or in its popover, not to the page', async () => {
+  it('moves focus to View options when it hides with focus on it or in its popover, not to the page', async () => {
     const { fixture, storage, trigger, read } = await setup();
     const focused = () => document.activeElement?.getAttribute('aria-label');
     trigger()!.focus();
@@ -172,13 +170,13 @@ describe('ColumnsMenuComponent', () => {
     // the first lap of a new run
     storage.setCurrentRunId(2);
     await fixture.whenStable();
-    expect(focused()).toBe('Laps');
+    expect(focused()).toBe('View options');
 
     storage.setCurrentRunId(1);
     await fixture.whenStable();
     await read();
     storage.setCurrentRunId(2);
     await fixture.whenStable();
-    expect(focused()).toBe('Laps');
+    expect(focused()).toBe('View options');
   });
 });

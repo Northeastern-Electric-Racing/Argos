@@ -1,5 +1,5 @@
-//! The energy each lap uses, from the motor controller's DC current and voltage. The track handler feeds [`EnergyMeter`]
-//! both at the full rate the car sends them, which the browser never gets.
+//! The energy each lap uses, and the HV power at each point along it, from the motor controller's DC current and voltage.
+//! The track handler feeds [`EnergyMeter`] both at the full rate the car sends them, which the browser never gets.
 
 /// The motor controller's DC current in A: positive while it drives the motor, negative while it regenerates
 pub const DC_CURRENT_TOPIC: &str = "DTI/Power/DC_Current";
@@ -8,7 +8,7 @@ pub const INPUT_VOLTAGE_TOPIC: &str = "DTI/Power/Input_Voltage";
 
 /// Readings further apart are a gap in the data. The motor controller sends each about every 26 ms, and in half a second
 /// the power can swing from full throttle to regen, so it can't be taken as steady across a gap
-const MAX_GAP_MS: f64 = 500.0;
+pub const MAX_GAP_MS: f64 = 500.0;
 const MS_PER_HOUR: f64 = 3_600_000.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -101,6 +101,23 @@ impl EnergyMeter {
             (end_ms - newest.time_ms <= MAX_GAP_MS)
                 .then(|| self.energy_wh(start_ms, newest.time_ms))?
         })
+    }
+
+    /// The power in kW the newest reading at or before `time_ms` drew, negative under regen: the lap profile's HV
+    /// power, so it agrees with the lap's energy. None inside a gap, or more than [`MAX_GAP_MS`] past the newest
+    /// reading, as the energy is unknown there too
+    #[must_use]
+    pub fn kw_at(&self, time_ms: f64) -> Option<f64> {
+        let after = self
+            .readings
+            .partition_point(|reading| reading.time_ms <= time_ms);
+        let reading = self.readings.get(after.checked_sub(1)?)?;
+        // Until the next reading, or for the newest, until `time_ms`
+        let until_ms = self
+            .readings
+            .get(after)
+            .map_or(time_ms, |next| next.time_ms);
+        (until_ms - reading.time_ms <= MAX_GAP_MS).then_some(reading.watts / 1000.0)
     }
 
     /// The index of the first reading at or after `time_ms`

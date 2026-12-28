@@ -18,13 +18,13 @@ import { COLUMNS, DEFAULT_COLUMNS, OPTIONAL_COLUMNS, OptionalColumn } from '../l
 import { MapPageService } from '../map-page.service';
 
 /**
- * The Topics menu, in the sidebar's header: a checkbox for each of the laps table's columns after
+ * The Topics menu, in the sidebar's header left of View options: a checkbox for each of the laps table's columns after
  * # and Time, which shows or hides it at once, then Reset to default. Its button says Topics, the name engineers know
  * such values by; the code says columns, as a topic in Argos is a Zenoh key. It shows only while there's a table of laps
  * to change: on the Laps tab, with Laps open, once a lap has completed.
  *
- * It's a popover of checkboxes, not an Angular Aria menu: that closes as an item is chosen or it loses the focus, and
- * this stays open, to tick several in a row, until Escape or a click outside.
+ * It's a popover of checkboxes, not an Angular Aria menu as View options is: that closes as an item is chosen or it
+ * loses the focus, and this stays open, to tick several in a row, until Escape or a click outside.
  */
 @Component({
   selector: 'map-columns-menu',
@@ -53,12 +53,12 @@ export default class ColumnsMenuComponent {
 
   constructor() {
     // The button hides when the run's laps go (a new run), even with focus on it or in its popover, which holds the
-    // focus while it's open. Focus then moves to the tab, beside it, instead of dropping to <body>. This runs before the
-    // button goes, while focus is still in it.
+    // focus while it's open. Focus then moves to View options, beside it, instead of dropping to <body>. This runs
+    // before the button goes, while focus is still in it.
     effect(() => {
       if (this.shown()) return;
       if (untracked(() => this.popover()?.isOpen() || this.host.contains(document.activeElement)))
-        this.focusAfterRender(() => document.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'));
+        this.focusAfterRender(() => document.querySelector<HTMLElement>('map-view-options button'));
     });
   }
 

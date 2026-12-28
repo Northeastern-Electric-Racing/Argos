@@ -1,0 +1,41 @@
+<button
+  type="button"
+  uiIconButton
+  size="sm"
+  ngMenuTrigger
+  #origin
+  #trigger="ngMenuTrigger"
+  [menu]="menu()"
+  aria-label="View options"
+  title="View options"
+>
+  <ui-icon name="tune" />
+</button>
+<ng-template
+  [cdkConnectedOverlayOpen]="trigger.expanded()"
+  [cdkConnectedOverlay]="{ origin, usePopover: 'inline' }"
+  [cdkConnectedOverlayPositions]="menuPositions"
+>
+  <div ngMenu [class]="panelClass" #viewMenu="ngMenu" (itemSelected)="select($event)">
+    <!-- The items render with the menu, not deferred (ngMenuContent), so the overlay measures the whole menu and opens it
+         above the button when there's no room below, as on a phone -->
+    <div role="group" aria-labelledby="map-color-by">
+      <div id="map-color-by" [class]="groupLabelClass">Color by</div>
+      @for (choice of colorBys; track choice.value) {
+        <div
+          ngMenuItem
+          role="menuitemradio"
+          [attr.aria-checked]="choice.value === page.colorBy()"
+          [value]="choice.value"
+          [searchTerm]="choice.label"
+          [class]="radioClass"
+        >
+          {{ choice.label }}
+          @if (choice.value === page.colorBy()) {
+            <ui-icon name="check" size="xs" class="ml-auto" />
+          }
+        </div>
+      }
+    </div>
+  </div>
+</ng-template>
