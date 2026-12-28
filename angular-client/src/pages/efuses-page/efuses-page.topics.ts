@@ -55,17 +55,17 @@ export const EFUSE_TOPICS = {
   // Calypso eFuse state commands (i.e., commands sent to VCU by Calypso), as acknowledged on CMD_STATE.
   Calypso: {
     eFuse_Commands: {
-      Dashboard: 'CMD_STATE/eFuses/Dashboard',
-      Brake: 'CMD_STATE/eFuses/Brake',
-      Shutdown: 'CMD_STATE/eFuses/Shutdown',
-      LV: 'CMD_STATE/eFuses/LV',
-      Radfan: 'CMD_STATE/eFuses/Radfan',
-      Fanbatt: 'CMD_STATE/eFuses/Fanbatt',
-      PumpOne: 'CMD_STATE/eFuses/PumpOne',
-      PumpTwo: 'CMD_STATE/eFuses/PumpTwo',
-      Spare: 'CMD_STATE/eFuses/Spare',
-      Battbox: 'CMD_STATE/eFuses/Battbox',
-      MC: 'CMD_STATE/eFuses/MC'
+      Dashboard: 'CMD_STATE/eFuse_Dashboard/state',
+      Brake: 'CMD_STATE/eFuse_Brake/state',
+      Shutdown: 'CMD_STATE/eFuse_Shutdown/state',
+      LV: 'CMD_STATE/eFuse_LV/state',
+      Radfan: 'CMD_STATE/eFuse_Radfan/state',
+      Fanbatt: 'CMD_STATE/eFuse_Fanbatt/state',
+      PumpOne: 'CMD_STATE/eFuse_PumpOne/state',
+      PumpTwo: 'CMD_STATE/eFuse_PumpTwo/state',
+      Spare: 'CMD_STATE/eFuse_Spare/state',
+      Battbox: 'CMD_STATE/eFuse_Battbox/state',
+      MC: 'CMD_STATE/eFuse_MC/state'
     }
   }
 } as const;
