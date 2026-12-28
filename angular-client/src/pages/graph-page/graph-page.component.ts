@@ -21,7 +21,7 @@ import APIService from 'src/services/api.service';
 import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { TopicSelectionService } from 'src/services/topic-selection.service';
-import { DataValue } from 'src/utils/socket.utils';
+import { DataValue, RunData } from 'src/utils/socket.utils';
 import { DataType, FaultData, GraphData, ObservableGraphInfo, Run } from 'src/utils/types.utils';
 import { ButtonComponent } from '../../components/argos-button/argos-button.component';
 import { FaultButtonsComponent } from './graph-caption/fault-buttons/fault-buttons.component';
@@ -511,7 +511,8 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
         };
       }
 
-      const dataQueryResponse = this.serverService.query<DataValue[]>(queryFn);
+      // the run endpoint wraps its points with downsampling info; the timing endpoint returns bare points
+      const dataQueryResponse = this.serverService.query<RunData | DataValue[]>(queryFn);
 
       dataQueryResponse.error
         .pipe(takeUntil(this.dataTypeChange$), takeUntilDestroyed(this.destroyRef))
@@ -530,8 +531,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
       dataQueryResponse.data.pipe(takeUntil(this.dataTypeChange$), takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
         if (data) {
+          const points = Array.isArray(data) ? data : data.points;
           const graphData: GraphData[][] = [];
-          data.forEach((dataValue) => {
+          points.forEach((dataValue) => {
             dataValue.values.forEach((val, i) => {
               if (graphData[i]) {
                 graphData[i].push({ x: +dataValue.time, y: +val });
