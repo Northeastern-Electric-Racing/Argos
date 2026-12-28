@@ -234,11 +234,6 @@ export class AppNavBarComponent implements OnInit {
       label: 'Rules',
       route: appRoutes.rulesRoute(),
       icon: 'notifications'
-    },
-    {
-      label: 'Lap Timer',
-      route: appRoutes.lapTimerRoute(),
-      icon: 'timer'
     }
   ];
 

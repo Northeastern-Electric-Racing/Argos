@@ -1,7 +1,7 @@
 import { ChangeDetectionStrategy, Component, computed, inject } from '@angular/core';
 import { tableClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
-import { formatDeltaMs, formatMs, formatWh, signed } from 'src/utils/lap-timer.types';
+import { formatDeltaMs, formatMs, formatWh, signed } from 'src/utils/lap.utils';
 import { lapFaults } from '../lap-faults';
 import LapLabelComponent from '../lap-label/lap-label.component';
 import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';

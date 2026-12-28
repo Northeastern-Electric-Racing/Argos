@@ -10,7 +10,7 @@ import {
 } from '@angular/core';
 import { Marker } from 'maplibre-gl';
 import { tw } from 'src/ui/recipes/tw';
-import { fixed, signed } from 'src/utils/lap-timer.types';
+import { fixed, signed } from 'src/utils/lap.utils';
 import { MEASURES, profileIndexAt, unmeasured, valueAt } from '../color-by';
 import LapLabelComponent from '../lap-label/lap-label.component';
 import { ColorBy, MapPageService, TickedLap, untimed } from '../map-page.service';

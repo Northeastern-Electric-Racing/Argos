@@ -9,8 +9,7 @@ import { cx, tw } from './tw';
  *                while aria-pressed="true", so on and off read apart
  *   neutral      raised grey, secondary actions such as upload or download
  *   text         no fill or edge, such as Cancel
- *   success/warn filled battery-gauge green and yellow with black text, as develop drew the lap timer's
- *                start, lap and resume, and its pause
+ *   success/warn filled battery-gauge green and yellow with black text
  *   danger       orange edge, never filled, for destructive actions
  *   danger-text  orange text with no edge, for a destructive action in a row or list (Clear, Delete)
  * Sizes: md is the default control height (36px); sm is compact (28px, 32px on phones); lg is the legacy

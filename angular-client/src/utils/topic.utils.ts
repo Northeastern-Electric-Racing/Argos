@@ -92,9 +92,6 @@ export const lvBoards = () => `VCU/eFuses/LV/Current`; // was MPU/Current/LV_Boa
 export const brakePressureFront = () => `VCU/Pedals/Voltages/brake_1`; // was VCU/Pedals/PSI/Brake_Front
 export const brakePressureBack = () => `VCU/Pedals/Voltages/brake_2`; // was VCU/Pedals/PSI/Brake_Back
 
-// DTI
-export const motorTemp = () => `DTI/Temps/Motor_Temperature`;
-
 // TPU
 export const cpuUsage = () => `TPU/OnBoard/CpuUsage`;
 export const cpuTemp = () => `TPU/OnBoard/CpuTemp`;
@@ -207,7 +204,6 @@ export const topics = {
   battboxFans,
   pumps,
   lvBoards,
-  motorTemp,
   cpuUsage,
   cpuTemp,
   ramUsage,

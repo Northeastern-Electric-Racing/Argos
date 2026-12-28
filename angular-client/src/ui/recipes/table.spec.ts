@@ -3,9 +3,7 @@ import {
   checkboxClass,
   checkboxOnAccentClass,
   headerCellClass,
-  lightHeaderCellClass,
   rowClass,
-  TABLE_ALIGNS,
   TABLE_DENSITIES,
   TABLE_HEADER_TONES,
   tableClasses
@@ -33,17 +31,6 @@ describe('table recipe', () => {
 
   it('positions the scroll box, so sr-only cell labels stay inside it instead of widening the page', () => {
     expect(classes(tableClasses.wrapper)).toEqual(expect.arrayContaining(['relative', 'overflow-auto']));
-  });
-
-  it('has a light header: no fill, 12px uppercase muted labels, aligned once', () => {
-    const alignClass = { left: 'text-left', right: 'text-right' } as const;
-    for (const align of TABLE_ALIGNS) {
-      const c = classes(lightHeaderCellClass({ align }));
-      expect(c).toEqual(expect.arrayContaining(['text-xs', 'uppercase', 'text-fg-muted', alignClass[align]]));
-      expect(c.filter((x) => /^text-(left|right|center)$/.test(x))).toHaveLength(1);
-      expect(c.some((x) => x.startsWith('bg-'))).toBe(false);
-    }
-    expect(classes(lightHeaderCellClass())).toContain('text-left');
   });
 
   it('has a caps header tone: 12px uppercase fg-label labels on an opaque surface-2, so it can stick', () => {

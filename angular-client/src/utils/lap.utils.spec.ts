@@ -1,4 +1,4 @@
-import { formatDeltaMs, lapTable } from './lap-timer.types';
+import { formatDeltaMs, lapTable } from './lap.utils';
 import { TimedLap } from './types.utils';
 
 /** A lap with the fields the table reads, and none measured along it */

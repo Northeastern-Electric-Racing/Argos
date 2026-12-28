@@ -6,7 +6,7 @@ import { UiIconComponent } from 'src/ui/icon/icon.component';
 import { cellButtonClass } from 'src/ui/recipes/cell-button';
 import { checkboxClass } from 'src/ui/recipes/table';
 import { cx, tw } from 'src/ui/recipes/tw';
-import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap-timer.types';
+import { formatDeltaMs, formatMs, formatWh, lapTable } from 'src/utils/lap.utils';
 import { topics } from 'src/utils/topic.utils';
 import { TimedLap } from 'src/utils/types.utils';
 import { ColumnDragDirective } from '../column-drag.directive';
@@ -15,7 +15,7 @@ import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } fro
 import { COLUMNS, END_GAP_PX, LapColumn, OptionalColumn, PINS_PX, isOptional } from '../laps-columns';
 import { MapPageService, sameJson } from '../map-page.service';
 
-/** How often the live lap's time ticks, as the Lap Timer page's does */
+/** How often the live lap's time ticks */
 const TICK_MS = 100;
 /** How old the live lap's state of charge can be, as scylla's for a completed lap (its SOC_MAX_AGE_MS) */
 const SOC_MAX_AGE_MS = 5_000;

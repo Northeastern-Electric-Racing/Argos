@@ -50,7 +50,7 @@ describe('button recipe', () => {
   it('keeps lg at the legacy 140x45 footprint at every width, 44px tall on phones, with no hooks', () => {
     const lg = buttonSizeClasses.lg.split(/\s+/);
     expect(lg).toEqual(expect.arrayContaining(['min-h-11.25', 'min-w-35', 'max-md:min-h-11']));
-    // pages laid out around the 140px minimum (the lap timer's hero) keep it on phones
+    // pages laid out around the 140px minimum keep it on phones
     expect(lg.filter((c) => c.startsWith('max-md:min-w') || c.startsWith('max-md:px'))).toEqual([]);
     // the size owns its footprint: no custom-property hook (the legacy button's are gone with its stylesheet)
     for (const s of BUTTON_SIZES) expect(buttonSizeClasses[s]).not.toMatch(/var\(--/);
