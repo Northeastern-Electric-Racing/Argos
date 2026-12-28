@@ -65,17 +65,17 @@ impl LapPath {
         let Some(mut counted) = fix_at(fixes, start_ms) else {
             return LapPath { marks };
         };
-        let moved_m = |from: GpsFix, to: GpsFix| {
-            if is_dropout(from, to) && is_jump(from, to) {
-                0.0
-            } else {
-                from.point.distance_m(to.point)
-            }
-        };
+        let jumped = |from: GpsFix, to: GpsFix| is_dropout(from, to) && is_jump(from, to);
+        let mut last = counted;
         let mut along_m = 0.0;
         let first = fixes.partition_point(|fix| fix.time_ms <= start_ms);
         for &fix in fixes[first..].iter().take_while(|fix| fix.time_ms < end_ms) {
-            let moved_m = moved_m(counted, fix);
+            // Seconds after a jump the car could have driven there, so it's judged from the fix before, not the last counted
+            if jumped(last, fix) {
+                counted = fix;
+            }
+            last = fix;
+            let moved_m = counted.point.distance_m(fix.point);
             if moved_m >= MIN_MOVE_M {
                 along_m += moved_m;
                 marks.push((fix.time_ms, along_m));
@@ -84,7 +84,10 @@ impl LapPath {
         }
         // the end always counts, however close, so the live lap's distance reaches the car
         if let Some(end) = fix_at(fixes, end_ms) {
-            marks.push((end_ms, along_m + moved_m(counted, end)));
+            if jumped(last, end) {
+                counted = end;
+            }
+            marks.push((end_ms, along_m + counted.point.distance_m(end.point)));
         }
         LapPath { marks }
     }

@@ -1,9 +1,10 @@
 import { LiveLap, TimedLap, Track } from 'src/utils/types.utils';
+import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
 
 /**
- * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the
- * car's GPS fixes, and fetch responses (a JSON body, a failure, one that never comes) for the page's requests to
- * scylla.
+ * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the car's
+ * GPS fixes, the laps table's columns, a column's drag, and fetch responses (a JSON body, a failure, one that
+ * never comes) for the page's requests to scylla.
  */
 export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
 export const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
@@ -13,6 +14,9 @@ export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}
   endMs,
   durationMs: endMs - startMs,
   energyWh: 14.23,
+  distanceM: 5,
+  maxPackTempC: null,
+  socEndPct: null,
   ...more
 });
 export const laps: TimedLap[] = [lap(0, 72500)];
@@ -21,7 +25,9 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   startMs,
   lastFixMs,
   energyWh,
-  deltaBestMs: null
+  distanceM: 0,
+  deltaBestMs: null,
+  maxPackTempC: null
 });
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
@@ -29,6 +35,37 @@ export const liveFix = (lat: number, timeMs: number) => ({
   time: String(timeMs),
   unit: 'deg'
 });
+
+/** The laps table's columns in the order they start in, with only `shown` shown */
+export const showing = (...shown: OptionalColumn[]): ColumnChoice[] =>
+  OPTIONAL_COLUMNS.map((id) => ({ id, shown: shown.includes(id) }));
+
+/**
+ * What the browser sends as `from` is dragged onto `onto`, up to letting go of it there, or outside anything that takes
+ * it. The test DOM has no DragEvent.
+ */
+export const drag = (from: Element, onto: Element) => {
+  const send = (on: Element, type: string) => {
+    const event = new MouseEvent(type, { bubbles: true, cancelable: true });
+    on.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  send(from, 'dragstart');
+  const taken = send(onto, 'dragover');
+  return {
+    drop: () => {
+      if (taken) send(onto, 'drop');
+      send(from, 'dragend');
+    }
+  };
+};
+
+/** An element's text as a screen reader reads it, without its icons, whose text is their names */
+export const textOf = (element: Element) => {
+  const read = element.cloneNode(true) as Element;
+  read.querySelectorAll('ui-icon').forEach((icon) => icon.remove());
+  return read.textContent?.trim();
+};
 
 export const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
 export const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
