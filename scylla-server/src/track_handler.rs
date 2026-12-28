@@ -149,8 +149,8 @@ pub struct RunLaps {
     pub live: BTreeMap<i32, LiveLap>,
 }
 
-/// The lowest and highest of every sample in a track's completed laps, or none without any. Color by's scale covers all
-/// of the laps, and the client has only the ticked ones' profiles
+/// The lowest and highest of every sample in a track's timed laps, or none without any. Color by's scale covers all of
+/// the laps that can be ticked, and the client has only the ticked ones' profiles
 #[derive(Serialize, Debug, Default, PartialEq)]
 pub struct LapRanges {
     #[serde(rename = "speedKmh")]
@@ -162,7 +162,8 @@ pub struct LapRanges {
 impl LapRanges {
     fn new(laps: &[MeteredLap]) -> Self {
         let range = |series: fn(&LapProfile) -> &Vec<Option<i32>>| {
-            let values = laps.iter().flat_map(|lap| series(&lap.profile)).flatten();
+            let timed = laps.iter().filter(|lap| !lap.lap.untimed);
+            let values = timed.flat_map(|lap| series(&lap.profile)).flatten();
             Some((*values.clone().min()?, *values.max()?))
         };
         LapRanges {

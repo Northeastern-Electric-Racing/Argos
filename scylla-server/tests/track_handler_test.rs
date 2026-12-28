@@ -751,9 +751,12 @@ fn there_is_no_delta_best_in_the_first_lap() {
 }
 
 #[test]
-fn a_lap_that_lost_gps_stays_in_the_laps_but_is_never_the_best() {
+fn a_lap_that_lost_gps_stays_in_the_laps_but_is_never_the_best_nor_in_the_ranges() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
+    for second in 0..=6 {
+        live_run.push_speed(3, f64::from(second) * 1000.0, 10.0);
+    }
     // 3 s without a fix as the car crosses the line at 3.5 s, then a crossing at 5.5 s
     push_seconds(&mut live_run, 3, &[0, 2, 5, 6]);
 
@@ -761,6 +764,7 @@ fn a_lap_that_lost_gps_stays_in_the_laps_but_is_never_the_best() {
     let laps: Vec<_> = run_laps.laps[&7].iter().map(|lap| lap.lap).collect();
     assert_eq!(laps.len(), 2);
     assert!(laps.iter().all(|lap| lap.untimed));
+    assert_eq!(run_laps.ranges[&7], LapRanges::default());
     assert!(!run_laps.live[&7].untimed);
     assert_eq!(run_laps.live[&7].delta_best_ms, None);
 }
