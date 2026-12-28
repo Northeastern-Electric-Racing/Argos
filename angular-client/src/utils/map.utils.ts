@@ -1,13 +1,14 @@
 import { GeoJSONSource, LayerSpecification, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import Theme from 'src/services/theme.service';
 import { DataValue } from './socket.utils';
-import { Coordinate, Fix, Track } from './types.utils';
+import { Coordinate, Fix, TimingLine, Track } from './types.utils';
 
 export const LINES = [
   { kind: 'start', field: 'startLine', color: Theme.battteryHigh, label: 'Start line' },
   { kind: 'finish', field: 'finishLine', color: Theme.accent, label: 'Finish line' }
 ] as const;
 export type LineSpec = (typeof LINES)[number];
+export const LINE_ENDS: (keyof TimingLine)[] = ['a', 'b'];
 
 const toLngLat = (point: Coordinate): [number, number] => [point.lon, point.lat];
 
@@ -112,54 +113,12 @@ export const fixAt = <T extends Coordinate>(
   return Math.hypot(fixPx.x - cursorPx.x, fixPx.y - cursorPx.y) <= HOVER_RADIUS_PX ? fix : null;
 };
 
-const OVERLAY_SOURCES = ['trace', 'lines', 'car', 'draft'] as const;
-type OverlaySource = (typeof OVERLAY_SOURCES)[number];
-
-export const setOverlay = (
+/** Fills one of the map's GeoJSON sources, if the map has loaded */
+export const setOverlay = <S extends string>(
   map: MapLibreMap | undefined,
-  source: OverlaySource,
+  source: S,
   data: Parameters<GeoJSONSource['setData']>[0]
 ) => map?.getSource<GeoJSONSource>(source)?.setData(data);
-
-const OVERLAY_LAYERS: LayerSpecification[] = [
-  {
-    id: 'trace',
-    type: 'line',
-    source: 'trace',
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': Theme.fgMuted, 'line-width': 7 }
-  },
-  ...LINES.map(
-    ({ kind, color }): LayerSpecification => ({
-      id: `${kind}-line`,
-      type: 'line',
-      source: 'lines',
-      filter: ['==', ['get', 'kind'], kind],
-      layout: { 'line-cap': 'round' },
-      paint: { 'line-color': color, 'line-width': 4 }
-    })
-  ),
-  {
-    id: 'draft-line',
-    type: 'line',
-    source: 'draft',
-    filter: ['==', ['geometry-type'], 'LineString'],
-    paint: { 'line-color': Theme.fg, 'line-width': 2, 'line-dasharray': [2, 2] }
-  },
-  {
-    id: 'draft-end',
-    type: 'circle',
-    source: 'draft',
-    filter: ['==', ['geometry-type'], 'Point'],
-    paint: { 'circle-radius': 6, 'circle-color': Theme.fg, 'circle-stroke-color': Theme.page, 'circle-stroke-width': 2 }
-  },
-  {
-    id: 'car',
-    type: 'circle',
-    source: 'car',
-    paint: { 'circle-radius': 7, 'circle-color': Theme.accent, 'circle-stroke-color': Theme.fg, 'circle-stroke-width': 2 }
-  }
-];
 
 const BASEMAP_COLORS = {
   earth: '#1b1b1b',
@@ -225,19 +184,23 @@ const BASEMAP_LAYERS: LayerSpecification[] = [
   }
 ];
 
-// The overlays start empty and setOverlay fills them; the basemap is fetched by utils/fetch-basemap.sh and built into
-// the client, so the map needs no internet.
-export const MAP_STYLE: StyleSpecification = {
+/** What a map page draws over the basemap: GeoJSON sources, empty until setOverlay fills them, and their style layers */
+export type OverlayStyle<S extends string = string> = { sources: readonly S[]; layers: LayerSpecification[] };
+
+// The basemap is fetched by utils/fetch-basemap.sh and built into the client, so the map needs no internet.
+export const mapStyle = (overlays: OverlayStyle[]): StyleSpecification => ({
   version: 8,
   sources: {
     basemap: { type: 'vector', url: 'pmtiles:///assets/map/basemap.pmtiles' },
     ...Object.fromEntries(
-      OVERLAY_SOURCES.map((source) => [source, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }])
+      overlays.flatMap(({ sources }) =>
+        sources.map((source) => [source, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }])
+      )
     )
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': Theme.page } },
     ...BASEMAP_LAYERS,
-    ...OVERLAY_LAYERS
+    ...overlays.flatMap(({ layers }) => layers)
   ]
-};
+});

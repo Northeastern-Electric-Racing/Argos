@@ -1,0 +1,29 @@
+import { TimedLap, Track } from 'src/utils/types.utils';
+
+/**
+ * Fixtures for the map page's specs: tracks with and without a start line, laps, the car's GPS fixes, and fetch
+ * responses (a JSON body, a failure, one that never comes) for the page's requests to scylla.
+ */
+export const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: null, finishLine: null });
+export const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
+/** A lap from `startMs` to `endMs`, with `more` of its measures */
+export const lap = (startMs: number, endMs: number, more: Partial<TimedLap> = {}): TimedLap => ({
+  startMs,
+  endMs,
+  durationMs: endMs - startMs,
+  energyWh: 14.23,
+  ...more
+});
+export const laps: TimedLap[] = [lap(0, 72500)];
+/** A GPS fix as the socket sends it */
+export const liveFix = (lat: number, timeMs: number) => ({
+  values: [String(lat), '-84'],
+  time: String(timeMs),
+  unit: 'deg'
+});
+
+export const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
+export const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
+export const pending = new Promise<Response>(() => undefined);
+/** Lets the page's pending promises (a response, its toast) run */
+export const settle = () => new Promise((resolve) => setTimeout(resolve));

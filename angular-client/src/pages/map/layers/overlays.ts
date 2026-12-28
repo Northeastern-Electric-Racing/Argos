@@ -1,0 +1,15 @@
+import { setOverlay } from 'src/utils/map.utils';
+import { carOverlay } from './car.layer';
+import { Overlay } from './overlay';
+import { timingLinesOverlay } from './timing-lines.layer';
+import { traceOverlay } from './trace.layer';
+
+/**
+ * What the map draws over the basemap, bottom to top. Something new to draw gets its own `<name>.layer.ts` here,
+ * exporting an Overlay, and an entry in this list where it belongs in the stack. HTML markers (the timing lines' ends)
+ * draw above every style layer, wherever they're listed, so anything that must stay under the car is a style layer.
+ */
+export const OVERLAYS: Overlay[] = [traceOverlay, timingLinesOverlay, carOverlay];
+
+/** Starts keeping each overlay drawn; MapComponent's constructor calls it, in the page's injection context */
+export const drawOverlays = () => OVERLAYS.forEach((overlay) => overlay.draw(setOverlay));

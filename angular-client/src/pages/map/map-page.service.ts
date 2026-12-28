@@ -1,0 +1,283 @@
+import { Injectable, computed, effect, inject, linkedSignal, signal, untracked } from '@angular/core';
+import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
+import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
+import { EMPTY, filter, from, merge, switchMap, tap } from 'rxjs';
+import { getTrace } from 'src/api/trace.api';
+import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
+import Storage from 'src/services/storage.service';
+import { ConfirmService } from 'src/ui/confirm/confirm.service';
+import { ToastService } from 'src/ui/toast/toast.service';
+import { LineSpec, fixAt, linePoints, toFix } from 'src/utils/map.utils';
+import { topics } from 'src/utils/topic.utils';
+import { Coordinate, Fix, TimingLine, Track } from 'src/utils/types.utils';
+
+const FIT_PADDING = 60;
+const MAX_FIT_ZOOM = 19;
+// The same for a track's lines alone, a few meters long: far enough out that the roads around show where they are
+const LINES_FIT_ZOOM = 17;
+// How far the map zooms out at least each time the car leaves it, so that a first lap, longer with every fix, doesn't
+// move it every second or two
+const REFIT_ZOOM_STEP = 0.5;
+// As scylla caps the stored trace; past it, every other fix is kept.
+const MAX_TRACE_FIXES = 10_000;
+// As scylla drops a fix this far ahead of the one before it: its clock is wrong, and drawn, it would hold back every fix
+// after it.
+const MAX_TIME_JUMP_MS = 60_000;
+
+export type Cursor = { point: Coordinate; fix: Fix | null };
+type ContextMenu = { point: Coordinate; x: number; y: number };
+type SidebarTab = 'track' | 'laps';
+
+export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
+
+/**
+ * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
+ * selected one's laps, the line being placed, and the writes to scylla (the backend), one at a time. The parts only meet
+ * here. MapComponent provides it, so each map page has its own.
+ *
+ * scylla resends the tracks and laps every second. What's worked out from them is compared with the last, so an
+ * unchanged copy redraws nothing.
+ *
+ * The page's terms: a fix is one GPS reading, and the trace is the run's fixes in order. A lap's Δ best is its time
+ * less the best lap's.
+ */
+@Injectable()
+export class MapPageService {
+  private storage = inject(Storage);
+  private toastService = inject(ToastService);
+  private confirmService = inject(ConfirmService);
+  readonly map = signal<MapLibreMap | undefined>(undefined);
+  private traceFixes = signal<Fix[]>([]);
+  readonly trace = this.traceFixes.asReadonly();
+  // Live view refits to the trace until the user pans or zooms.
+  private followCar = true;
+
+  // A dropped socket clears the current run; keep this Run's trace and the engineer's view until another Run starts.
+  runId = toSignal(this.storage.getCurrentRunId().pipe(filter((runId) => runId !== undefined)));
+  tracks = toSignal(this.storage.getTracks(), { requireSync: true, equal: sameJson });
+  selectedTrackId = signal<number | null>(null);
+  selectedTrack = computed(() => this.tracks().find((track) => track.id === this.selectedTrackId()) ?? null);
+  private liveLaps = toSignal(this.storage.getLiveLaps(), { requireSync: true });
+  // scylla's laps on the current run, once it has sent them
+  private runLaps = computed(() => {
+    const runLaps = this.liveLaps();
+    return runLaps?.runId === this.runId() ? runLaps : undefined;
+  });
+  /** The selected track's laps on the current run, oldest first */
+  laps = computed(
+    () => {
+      const track = this.selectedTrack();
+      return (track && this.runLaps()?.laps[track.id]) ?? [];
+    },
+    { equal: sameJson }
+  );
+  private saving = false;
+  /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
+  placing = linkedSignal<number | undefined, LineSpec | null>({
+    source: () => this.selectedTrack()?.id,
+    computation: () => null
+  });
+  /** Its first end, once placed; the next end saves the line */
+  pendingEnd = linkedSignal<LineSpec | null, Coordinate | null>({ source: this.placing, computation: () => null });
+  /** The map's right-click menu, while it's open: the map point it's for, and where on the screen it hangs from */
+  contextMenu = linkedSignal<number | undefined, ContextMenu | null>({
+    source: () => this.selectedTrack()?.id,
+    computation: () => null
+  });
+  /** Where the pointer is over the map, and what's drawn under it */
+  cursor = signal<Cursor | null>(null);
+  // A computed, so a moved start line or another track with one keeps the tab the user picked.
+  private hasStartLine = computed(() => !!this.selectedTrack()?.startLine);
+  /** The sidebar's tab: Laps once the selected track has a start line to time laps, Track until then */
+  tab = linkedSignal<boolean, SidebarTab>({
+    source: () => this.hasStartLine(),
+    computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
+  });
+
+  constructor() {
+    // Frames the track's lines once there's a map and a track, whichever comes last. Only as another is selected, as a
+    // line being placed or moved shouldn't move the map, and not over a trace, which is most likely on that track
+    // already.
+    const trackToFrame = computed(() => this.map() && this.selectedTrack()?.id);
+    effect(() => {
+      if (trackToFrame() !== undefined && untracked(this.trace).length === 0) untracked(() => this.frame());
+    });
+    toObservable(this.runId)
+      .pipe(
+        switchMap((runId) => {
+          this.traceFixes.set([]);
+          this.followCar = true;
+          return runId === undefined ? EMPTY : merge(this.history(runId), this.liveTrace());
+        }),
+        takeUntilDestroyed()
+      )
+      .subscribe();
+  }
+
+  /** Takes the map once it has loaded, and frames what there is to show */
+  mapLoaded(map: MapLibreMap) {
+    this.map.set(map);
+    // Open on the venues the offline map covers, not the whole world; a trace, if there is one, is framed after.
+    const coverage = map.getSource<VectorTileSource>('basemap')?.bounds;
+    if (coverage) map.fitBounds(coverage, { padding: FIT_PADDING, animate: false });
+    this.fit(this.trace());
+  }
+
+  /** Shows a tab; the Aria tab list reports its value as a string */
+  selectTab(tab: string | undefined) {
+    if (tab === 'track' || tab === 'laps') this.tab.set(tab);
+  }
+
+  /** Stops refitting to the trace, once the user has moved the map */
+  stopFollowing() {
+    this.followCar = false;
+  }
+
+  /** The cursor and the drawn trace's fix under it */
+  cursorAt(map: MapLibreMap, point: Coordinate): Cursor {
+    return { point, fix: fixAt(this.trace(), point, (coordinate) => map.project(coordinate)) };
+  }
+
+  cancelPlacing() {
+    this.placing.set(null);
+  }
+
+  selectTrack(track: Track) {
+    this.selectedTrackId.set(track.id);
+  }
+
+  togglePlacing(spec: LineSpec) {
+    this.placing.set(this.placing() === spec ? null : spec);
+  }
+
+  /** Starts placing `spec` with its first end at `point`, from the map's right-click menu */
+  placeFrom(spec: LineSpec, point: Coordinate) {
+    this.placing.set(spec);
+    // Set after placing: a change of placing resets the end placed.
+    this.pendingEnd.set(point);
+  }
+
+  /** Places an end of the line being placed: the first, or the second, which saves the line */
+  placeEnd(end: Coordinate) {
+    const spec = this.placing();
+    const a = this.pendingEnd();
+    if (!spec) return;
+    if (!a) this.pendingEnd.set(end);
+    else this.editLine(spec, () => ({ a, b: end }));
+  }
+
+  /** Creates a track and selects it, returning whether it was created */
+  async createTrack(name: string): Promise<boolean> {
+    this.placing.set(null);
+    const added = await this.write<Track>('Save Failed', () => addTrack(name));
+    if (!added) return false;
+    this.selectedTrackId.set(added.id);
+    return true;
+  }
+
+  async moveLineEnd(spec: LineSpec, end: keyof TimingLine, axis: keyof Coordinate, input: HTMLInputElement) {
+    const value = input.valueAsNumber;
+    // Emptied, or not a number: the last one comes back
+    if (!isNaN(value) && (await this.editLine(spec, (line) => line && { ...line, [end]: { ...line[end], [axis]: value } })))
+      return;
+    const shown = this.selectedTrack()?.[spec.field]?.[end];
+    if (shown) input.value = shown[axis].toFixed(6);
+  }
+
+  clearLine(spec: LineSpec) {
+    this.editLine(spec, () => null);
+  }
+
+  confirmDelete(track: Track) {
+    this.confirmService.confirm({
+      header: 'Delete track',
+      message: `Delete "${track.name}" and its timing lines?`,
+      acceptLabel: 'Delete',
+      rejectLabel: 'Cancel',
+      danger: true,
+      accept: () => this.write<string>('Delete Failed', () => deleteTrack(track.id))
+    });
+  }
+
+  /** Saves the selected track's line as `edit` makes it, returning whether scylla saved it */
+  async editLine(spec: LineSpec, edit: (line: TimingLine | null) => TimingLine | null): Promise<boolean> {
+    const track = this.selectedTrack();
+    if (!track) return false;
+    this.placing.set(null);
+    return !!(await this.write<Track>('Save Failed', () => editTrackLine(track.id, spec.kind, edit(track[spec.field]))));
+  }
+
+  private liveTrace() {
+    let lastReceivedMs: number | undefined;
+    // Each time the trace passes the cap, only every other new fix stays too, so it stays evenly spaced as scylla's
+    // is; the newest is drawn until the next replaces it.
+    let every = 1;
+    let tail = 0;
+    return this.storage.get(topics.gpsLocation()).pipe(
+      tap((value) => {
+        const point = toFix(value);
+        // MapLibre throws on a fix off the globe or not a number, which would end this stream, and the stored history may
+        // already hold one; (0, 0) is where a receiver without a fix reports.
+        if (!(Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180) || (point.lat === 0 && point.lon === 0)) return;
+        const jumped = lastReceivedMs !== undefined && point.timeMs - lastReceivedMs > MAX_TIME_JUMP_MS;
+        lastReceivedMs = point.timeMs;
+        const last = this.trace().at(-1);
+        if (jumped || (last && point.timeMs <= last.timeMs)) return;
+        const trace = this.traceFixes();
+        const longer = [...(tail++ % every === 0 ? trace : trace.slice(0, -1)), point];
+        if (longer.length > MAX_TRACE_FIXES) [every, tail] = [every * 2, 0];
+        this.traceFixes.set(longer.length > MAX_TRACE_FIXES ? longer.filter((_, index) => index % 2 === 0) : longer);
+        const map = this.map();
+        if (this.trace().length === 1) this.fit(this.trace());
+        else if (map && this.followCar && !map.getBounds().contains(point))
+          this.fit(this.trace(), map.getZoom() - REFIT_ZOOM_STEP);
+      })
+    );
+  }
+
+  // The live trace draws while this loads, so a failure toasts instead of covering the map.
+  private history(runId: number) {
+    return from(this.request<Fix[]>('GPS History Unavailable', () => getTrace(runId))).pipe(
+      tap((history) => {
+        if (!history) return;
+        const lastTimeMs = history.at(-1)?.timeMs ?? -Infinity;
+        this.traceFixes.update((live) => [...history, ...live.filter((fix) => fix.timeMs > lastTimeMs)]);
+        if (this.followCar) this.fit(this.trace());
+      })
+    );
+  }
+
+  // One write at a time: a click, drag or edit made while one saves is dropped.
+  private async write<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
+    if (this.saving) return null;
+    this.saving = true;
+    const result = await this.request<T>(summary, send);
+    this.saving = false;
+    return result;
+  }
+
+  private async request<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
+    try {
+      const response = await send();
+      if (response.ok) return await response.json();
+      this.toastService.add({ severity: 'error', summary, detail: await response.text() });
+    } catch {
+      this.toastService.add({ severity: 'error', summary, detail: 'Network error' });
+    }
+    return null;
+  }
+
+  // The trace or, before the car drives, where the selected track's lines are
+  private frame() {
+    const [trace, track] = [this.trace(), this.selectedTrack()];
+    if (trace.length === 0 && track) this.fit(linePoints(track), LINES_FIT_ZOOM);
+    else this.fit(trace);
+  }
+
+  private fit(points: Coordinate[], maxZoom = MAX_FIT_ZOOM) {
+    const map = this.map();
+    if (!map || points.length === 0) return;
+    const bounds = points.reduce((bounds, point) => bounds.extend(point), new LngLatBounds(points[0], points[0]));
+    map.fitBounds(bounds, { padding: FIT_PADDING, maxZoom, animate: false });
+  }
+}

@@ -1,0 +1,33 @@
+@if (rows().length > 0) {
+  <table [class]="classes.table">
+    <thead [class]="classes.head">
+      <tr>
+        <th scope="col" [class]="classes.numberHeader">#</th>
+        <th scope="col" [class]="classes.header">Time</th>
+        <th scope="col" [class]="classes.header">Energy</th>
+        <th scope="col" [class]="classes.header">Δ best</th>
+      </tr>
+    </thead>
+    <tbody>
+      @for (row of rows(); track row.startMs) {
+        <tr>
+          <td [class]="classes.number">{{ row.number }}</td>
+          <td [class]="classes.cell">{{ row.time }}</td>
+          @if (row.energy) {
+            <td [class]="classes.cell">{{ row.energy }}</td>
+          } @else {
+            <td [class]="classes.label" [title]="gapTitle">—</td>
+          }
+          <td [class]="row.isBest ? classes.best : classes.label">
+            @if (row.isBest) {
+              <span class="sr-only">Best lap</span>
+            }
+            {{ row.delta }}
+          </td>
+        </tr>
+      }
+    </tbody>
+  </table>
+} @else {
+  <p class="text-xs text-fg-label">No laps yet.</p>
+}
