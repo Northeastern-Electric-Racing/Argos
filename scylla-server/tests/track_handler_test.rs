@@ -552,6 +552,16 @@ fn a_jump_longer_than_a_dropout_ends_the_laps_delta_best_and_adds_nothing_to_its
     assert_near(jumped.distance_m, driven.distance_m);
 }
 
+#[test]
+fn a_jump_the_gps_stays_at_adds_nothing_to_the_live_laps_distance() {
+    let driven_m = live_after(&[]).distance_m;
+    // taken as the car's place at 8.5 s; by 14 s the car could have driven there from its last one, at 6 s
+    let jumped = [6500.0, 8500.0, 10_000.0, 12_000.0, 14_000.0].map(off_course);
+
+    assert_near(live_after(&jumped[..2]).distance_m, driven_m);
+    assert_near(live_after(&jumped).distance_m, driven_m);
+}
+
 /// Track 7's live lap once `live_run` has taken `fixes` after the fixes at 0, 2, 4 and 6 s: laps from 1 to 3 and 3 to
 /// 5 s, the line to the fix east of it and back at the same speed, and the lap being driven since 5 s
 fn live_after(fixes: &[GpsFix]) -> LiveLap {
