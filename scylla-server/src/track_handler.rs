@@ -2,13 +2,14 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 
 use serde::Serialize;
 use socketioxide::{BroadcastError, SocketIo};
-use tokio::sync::{Mutex, Notify, broadcast};
+use tokio::sync::{Mutex, MutexGuard, Notify, broadcast};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, trace, warn};
 
 use crate::{
     ArgosPoolHandle, ClientData,
     error::ScyllaError,
+    lap_energy::{DC_CURRENT_TOPIC, EnergyMeter, INPUT_VOLTAGE_TOPIC},
     lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, TimingLine},
     models::NewLap,
     services::{lap_service, track_service},
@@ -38,21 +39,33 @@ pub struct TracksChanged(pub Arc<Notify>);
 #[derive(Clone, Default)]
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
+/// A completed lap, as sent to the client
+#[derive(Serialize, Debug, PartialEq)]
+pub struct MeteredLap {
+    #[serde(flatten)]
+    pub lap: Lap,
+    /// Less regen; none while the motor controller's readings have a gap in the lap or don't yet cover it
+    #[serde(rename = "energyWh")]
+    pub energy_wh: Option<f64>,
+}
+
 /// The current run's laps on each track, as sent to the client
 #[derive(Serialize, Debug, PartialEq)]
-pub struct RunLaps<'a> {
+pub struct RunLaps {
     #[serde(rename = "runId")]
     pub run_id: i32,
     /// By track id
-    pub laps: BTreeMap<i32, &'a [Lap]>,
+    pub laps: BTreeMap<i32, Vec<MeteredLap>>,
 }
 
-/// The current run's GPS fixes and the laps they time on each track with a start line
+/// The current run's GPS fixes and the laps they time on each track with a start line, with the energy each lap
+/// used
 #[derive(Default)]
 pub struct LiveRun {
     run_id: i32,
     fixes: Vec<GpsFix>,
     last_received: Option<GpsFix>,
+    energy: EnergyMeter,
     lines: Vec<(i32, TimingLine, Option<TimingLine>)>,
     timers: BTreeMap<i32, LapTimer>,
 }
@@ -61,12 +74,7 @@ impl LiveRun {
     /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
     /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped
     pub fn push(&mut self, run_id: i32, fix: GpsFix) {
-        if run_id != self.run_id {
-            self.run_id = run_id;
-            self.fixes.clear();
-            self.last_received = None;
-            self.retime();
-        }
+        self.follow(run_id);
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
             return;
         }
@@ -90,6 +98,23 @@ impl LiveRun {
         }
     }
 
+    /// Meters a motor controller DC current reading of `run_id`, starting over when a new run begins
+    pub fn push_current(&mut self, run_id: i32, time_ms: f64, amps: f64) {
+        self.follow(run_id);
+        self.energy.push_current(time_ms, amps);
+    }
+
+    /// Takes a motor controller DC input voltage reading of `run_id`, starting over when a new run begins
+    pub fn push_voltage(&mut self, run_id: i32, time_ms: f64, volts: f64) {
+        self.follow(run_id);
+        self.energy.push_voltage(time_ms, volts);
+    }
+
+    #[must_use]
+    pub fn run_id(&self) -> i32 {
+        self.run_id
+    }
+
     /// Times the run's fixes again on the lines of `tracks`
     pub fn set_tracks(&mut self, tracks: &[PublicTrack]) {
         self.lines = tracks
@@ -109,15 +134,31 @@ impl LiveRun {
         self.fixes.iter().step_by(every).copied().collect()
     }
 
+    /// The run's laps. Every lap is measured again on each call, as its energy can still arrive after it ends
     #[must_use]
-    pub fn run_laps(&self) -> RunLaps<'_> {
+    pub fn run_laps(&self) -> RunLaps {
+        let metered = |&lap: &Lap| MeteredLap {
+            lap,
+            energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
+        };
         RunLaps {
             run_id: self.run_id,
             laps: self
                 .timers
                 .iter()
-                .map(|(&track_id, timer)| (track_id, timer.laps()))
+                .map(|(&track_id, timer)| (track_id, timer.laps().iter().map(metered).collect()))
                 .collect(),
+        }
+    }
+
+    fn follow(&mut self, run_id: i32) {
+        if run_id != self.run_id {
+            *self = LiveRun {
+                run_id,
+                lines: std::mem::take(&mut self.lines),
+                ..LiveRun::default()
+            };
+            self.retime();
         }
     }
 
@@ -132,6 +173,18 @@ impl LiveRun {
     }
 }
 
+/// Takes one reading of a run: its run id, time in ms and value
+type PushReading = fn(&mut LiveRun, i32, f64, f64);
+
+/// How the live run takes the readings of `topic`, if laps are measured by them
+fn push_reading(topic: &str) -> Option<PushReading> {
+    match topic {
+        DC_CURRENT_TOPIC => Some(LiveRun::push_current),
+        INPUT_VOLTAGE_TOPIC => Some(LiveRun::push_voltage),
+        _ => None,
+    }
+}
+
 /// Whether `fix` can follow `previous`: no faster than a car, give or take [`GPS_JITTER_M`], and no further ahead in
 /// time than [`MAX_TIME_JUMP_MS`]
 fn plausible(previous: GpsFix, fix: GpsFix) -> bool {
@@ -141,8 +194,8 @@ fn plausible(previous: GpsFix, fix: GpsFix) -> bool {
             <= MAX_SPEED_M_PER_S * elapsed_ms.max(0.0) / 1000.0 + GPS_JITTER_M
 }
 
-/// Times the current run's laps on every track as GPS fixes arrive, and sends every client the tracks and those laps
-/// each second and whenever the tracks change
+/// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor
+/// controller's readings, and sends every client the tracks and those laps each second and whenever the tracks change
 pub async fn track_handler(
     cancel_token: CancellationToken,
     mut data_channel: broadcast::Receiver<ClientData>,
@@ -161,7 +214,7 @@ pub async fn track_handler(
             biased;
             () = cancel_token.cancelled() => {
                 debug!("Shutting down track handler!");
-                save_laps(argos_pool.clone(), lap_rows(&live_run.lock().await.run_laps())).await;
+                save_laps(argos_pool.clone(), lap_rows(&*live_run.lock().await)).await;
                 break;
             },
             () = tracks_changed.notified() => {
@@ -171,13 +224,19 @@ pub async fn track_handler(
             res = data_channel.recv() => {
                 match res {
                     Ok(data) => {
-                        if data.name == GPS_LOCATION_TOPIC && let [lat, lon, ..] = data.values[..] {
-                            let mut live_run = live_run.lock().await;
-                            // a new run clears the last one's laps, so they're saved first, off this loop
-                            if data.run_id != live_run.run_laps().run_id {
-                                tokio::spawn(save_laps(argos_pool.clone(), lap_rows(&live_run.run_laps())));
+                        let (run_id, timestamp_us) = (data.run_id, data.timestamp.timestamp_micros());
+                        let time_ms = timestamp_us as f64 / 1000.0;
+                        match (data.name.as_str(), &data.values[..]) {
+                            (GPS_LOCATION_TOPIC, &[lat, lon, ..]) => following(&live_run, run_id, &argos_pool)
+                                .await
+                                .push(run_id, GpsFix::new(lat, lon, timestamp_us)),
+                            (topic, &[value, ..]) => {
+                                if let Some(push) = push_reading(topic) {
+                                    let mut live_run = following(&live_run, run_id, &argos_pool).await;
+                                    push(&mut live_run, run_id, time_ms, f64::from(value));
+                                }
                             }
-                            live_run.push(data.run_id, GpsFix::new(lat, lon, data.timestamp.timestamp_micros()));
+                            _ => (),
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {
@@ -198,6 +257,20 @@ pub async fn track_handler(
             },
         }
     }
+}
+
+/// The live run, locked to take data of `run_id`. A new run clears the last one's laps, so they're saved first, off the
+/// handler's loop
+async fn following<'a>(
+    live_run: &'a Mutex<LiveRun>,
+    run_id: i32,
+    argos_pool: &ArgosPoolHandle,
+) -> MutexGuard<'a, LiveRun> {
+    let live_run = live_run.lock().await;
+    if run_id != live_run.run_id() {
+        tokio::spawn(save_laps(argos_pool.clone(), lap_rows(&live_run)));
+    }
+    live_run
 }
 
 /// Loads the tracks and times the run on them, returning whether it could
@@ -233,14 +306,14 @@ async fn load_tracks(argos_pool: &ArgosPoolHandle) -> Result<Vec<PublicTrack>, S
     Ok(tracks.into_iter().map(PublicTrack::from).collect())
 }
 
-/// The laps of `run_laps` as rows to save
-fn lap_rows(run_laps: &RunLaps<'_>) -> Vec<NewLap> {
-    run_laps
-        .laps
+/// The laps of `live_run` as rows to save
+fn lap_rows(live_run: &LiveRun) -> Vec<NewLap> {
+    live_run
+        .timers
         .iter()
-        .flat_map(|(&track_id, laps)| {
-            laps.iter().map(move |lap| NewLap {
-                runId: run_laps.run_id,
+        .flat_map(|(&track_id, timer)| {
+            timer.laps().iter().map(move |lap| NewLap {
+                runId: live_run.run_id,
                 trackId: track_id,
                 startMs: lap.start_ms,
                 endMs: lap.end_ms,

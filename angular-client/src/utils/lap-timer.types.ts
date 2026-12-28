@@ -65,7 +65,10 @@ export const formatDeltaMs = (deltaMs: number | null): string => {
   return `${sign}${formatMs(Math.abs(deltaMs))}`;
 };
 
-type LapRow = { number: number; time: string; deltaToBest: string; isBest: boolean };
+// A lap that nets regen shows a minus sign, but one that rounds to zero doesn't: `|| 0` turns -0 into 0.
+const formatWh = (wh: number | null): string => (wh === null ? '—' : `${(Math.round(wh * 10) / 10 || 0).toFixed(1)} Wh`);
+
+type LapRow = { number: number; time: string; deltaToBest: string; energy: string; isBest: boolean };
 
 export const lapTable = (laps: TimedLap[]): { best: string; rows: LapRow[] } | null => {
   if (laps.length === 0) return null;
@@ -77,6 +80,7 @@ export const lapTable = (laps: TimedLap[]): { best: string; rows: LapRow[] } | n
         number: index + 1,
         time: formatMs(lap.durationMs),
         deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
+        energy: formatWh(lap.energyWh),
         isBest: lap.durationMs === bestMs
       }))
       .reverse()

@@ -76,6 +76,8 @@ export type TimedLap = {
   startMs: number;
   endMs: number;
   durationMs: number;
+  // Through the motor controller, less regen; null while its data has a gap in the lap or doesn't yet cover it.
+  energyWh: number | null;
 };
 
 export type RunLaps = { runId: number; laps: Record<number, TimedLap[]> };

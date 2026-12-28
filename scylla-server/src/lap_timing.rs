@@ -67,7 +67,7 @@ impl GpsFix {
     }
 }
 
-#[derive(Serialize, Debug, PartialEq)]
+#[derive(Serialize, Debug, Clone, Copy, PartialEq)]
 pub struct Lap {
     #[serde(rename = "startMs")]
     pub start_ms: f64,

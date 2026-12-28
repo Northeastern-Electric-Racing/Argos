@@ -14,7 +14,7 @@ const track = (id: number, name = 'Track'): Track => ({ id, name, startLine: nul
 const placed: Track = { ...track(7), startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.001, lon: -84 } } };
 const fix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 const liveFix = (lat: number, timeMs: number) => ({ values: [String(lat), '-84'], time: String(timeMs), unit: 'deg' });
-const laps: TimedLap[] = [{ startMs: 0, endMs: 72500, durationMs: 72500 }];
+const laps: TimedLap[] = [{ startMs: 0, endMs: 72500, durationMs: 72500, energyWh: 14.23 }];
 const json = (body: unknown) => ({ ok: true, json: () => Promise.resolve(body) }) as Response;
 const failed = { ok: false, text: () => Promise.resolve('Down') } as Response;
 const pending = new Promise<Response>(() => undefined);
@@ -188,6 +188,26 @@ describe('MapComponent live trace and laps', () => {
 
     storage.setLiveLaps({ runId: 1, laps: { 7: laps, 8: [] } });
     expect(map.lapTable()?.best).toBe('01:12.50');
+  });
+
+  it("shows each lap's energy beside its times, updating as scylla sends it", () => {
+    const { storage, fixture } = setup();
+    storage.setCurrentRunId(1);
+    storage.setTracks([placed]);
+    fixture.componentInstance.selectedTrackId.set(7);
+    const cells = (selector: string) =>
+      [...fixture.nativeElement.querySelectorAll(selector)].map((cell: HTMLElement) => cell.textContent?.trim());
+
+    storage.setLiveLaps({ runId: 1, laps: { 7: [{ ...laps[0], energyWh: null }] } });
+    fixture.detectChanges();
+
+    expect(cells('aside th')).toEqual(['#', 'Time', 'Energy', 'Δ best']);
+    expect(cells('aside td')).toEqual(['1', '01:12.50', '—', '±00:00.00']);
+
+    storage.setLiveLaps({ runId: 1, laps: { 7: laps } });
+    fixture.detectChanges();
+
+    expect(cells('aside td')[2]).toBe('14.2 Wh');
   });
 });
 
