@@ -204,8 +204,8 @@ pub enum LineKind {
 
 /// Times laps from GPS fixes as they arrive, oldest first.
 ///
-/// A start crossing opens a lap (restarting any open one), and once the car has left the start line the next finish
-/// crossing closes it.
+/// A start crossing opens a lap (restarting any open one, unless the GPS dropped out in it), and once the car has left the
+/// start line the next finish crossing closes it.
 /// Without a finish line the start line is also the finish, so consecutive start crossings bound each lap.
 pub struct LapTimer {
     start: ProjectedLine,
@@ -260,7 +260,13 @@ impl LapTimer {
         for (time_ms, kind) in crossings {
             match kind {
                 LineKind::Start => {
-                    self.open_lap_start_ms = Some(time_ms);
+                    // A GPS dropout can hide a lap's finish, so the lap ends here for the laps after it to count it
+                    if let Some(start_ms) = self.open_lap_start_ms.replace(time_ms)
+                        && self.left_start
+                        && self.dropout_in_lap
+                    {
+                        self.laps.extend(lap(start_ms, time_ms, true));
+                    }
                     self.left_start = false;
                     self.dropout_in_lap = dropout;
                 }

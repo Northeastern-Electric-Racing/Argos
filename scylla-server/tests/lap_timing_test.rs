@@ -392,6 +392,35 @@ fn a_crossing_across_a_gps_dropout_leaves_both_laps_it_bounds_untimed() {
 }
 
 #[test]
+fn a_run_whose_finish_a_gps_dropout_hid_is_listed_untimed_once_the_next_starts() {
+    // off to the west, so the straight line between the fixes misses the finish line
+    let past_the_finish = vec![fix(-30.0, -10.0, 9000.0), fix(-10.0, -10.0, 10_000.0)];
+    // the last fix is 1 m past the start, so the car hadn't left it by the finish crossing that is found
+    let from_the_start = drive(
+        1000.0,
+        &[
+            (-1.0, -3.0, -50.0),
+            (1.0, -3.0, 50.0),
+            (5.0, 20.0, 8000.0),
+            (-10.0, 20.0, 8500.0),
+            (-10.0, -10.0, 9000.0),
+        ],
+    );
+
+    for run in [
+        [cross_start(1000.0), past_the_finish].concat(),
+        from_the_start,
+    ] {
+        let fixes: Vec<GpsFix> = [run, cross_start(11_000.0), cross_finish(15_000.0)].concat();
+
+        assert_eq!(
+            LapTimer::from_fixes(&fixes, start_line(), Some(finish_line())).laps(),
+            vec![untimed_lap(1000.0, 11_000.0), lap(11_000.0, 15_000.0)]
+        );
+    }
+}
+
+#[test]
 fn distance_between_points_is_in_metres() {
     assert!((offset(0.0, 0.0).distance_m(offset(3.0, 4.0)) - 5.0).abs() < 1e-6);
 }
