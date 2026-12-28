@@ -77,7 +77,7 @@ pub struct LiveRun {
 
 impl LiveRun {
     /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
-    /// without a fix reports, implausible after the fix before it, or no newer than the last is dropped, as is every fix of
+    /// without a fix reports, no newer than the last, or implausible after the fix before it is dropped, as is every fix of
     /// a GPS jump that lasts, though each can follow the one before it. After a dropout's time the jump is kept, as the car
     /// may really be there, and the lap is left untimed as for a dropout
     pub fn push(&mut self, run_id: i32, fix: GpsFix) {
@@ -86,6 +86,10 @@ impl LiveRun {
             return;
         }
         let last = self.fixes.last().copied();
+        // One that arrives late says nothing of where the car is now, so it can't begin or end a jump
+        if last.is_some_and(|last| fix.time_ms <= last.time_ms) {
+            return;
+        }
         if self
             .last_received
             .replace(fix)
@@ -96,9 +100,7 @@ impl LiveRun {
             return;
         }
         if last.is_some_and(|last| {
-            fix.time_ms <= last.time_ms
-                || ((self.in_jump || is_jump(last, fix))
-                    && fix.time_ms - last.time_ms <= DROPOUT_MS)
+            (self.in_jump || is_jump(last, fix)) && fix.time_ms - last.time_ms <= DROPOUT_MS
         }) {
             return;
         }

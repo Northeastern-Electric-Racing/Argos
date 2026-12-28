@@ -251,6 +251,18 @@ describe('MapComponent live trace and laps', () => {
     expect(page.trace()).toEqual([fix(42, 1000), fix(42.00001, 1500), fix(42.0004, 3600)]);
   });
 
+  it('skips only a fix that arrives late', () => {
+    const { storage, fixture, page } = setup();
+    storage.setCurrentRunId(1);
+    fixture.detectChanges();
+    // north at 30 m/s, a fix every 0.1 s; the one at 0.1 s comes 0.4 s late, 12 m behind the car by then
+    [0, 200, 300, 400, 500, 100, 600, 700].forEach((timeMs) =>
+      storage.addValue(topics.gpsLocation(), liveFix(42 + (timeMs * 0.03) / 111_195, timeMs))
+    );
+
+    expect(page.trace().map(({ timeMs }) => timeMs)).toEqual([0, 200, 300, 400, 500, 600, 700]);
+  });
+
   it('skips only the fix a small GPS shift shows in, though a fast car stays out of reach of where it was', () => {
     const { storage, fixture, page } = setup();
     storage.setCurrentRunId(1);

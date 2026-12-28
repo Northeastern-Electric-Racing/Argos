@@ -320,6 +320,21 @@ fn a_jump_across_the_line_that_lasts_over_a_second_is_dropped_whole_and_times_no
 }
 
 #[test]
+fn a_fix_that_arrives_late_is_dropped_alone() {
+    let mut live_run = LiveRun::default();
+    // east at 30 m/s, a fix every 0.1 s; the one at 0.6 s comes 0.4 s late, 12 m behind the car by then
+    let at = |i: i32| east_of_line(f64::from(i) * 3.0, f64::from(i) * 100.0);
+    for i in [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 6, 11, 12] {
+        live_run.push(3, at(i));
+    }
+
+    assert_eq!(
+        live_run.trace(3),
+        [0, 1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12].map(at)
+    );
+}
+
+#[test]
 fn a_fix_with_its_clock_far_ahead_doesnt_hold_back_the_fixes_after_it() {
     let mut live_run = LiveRun::default();
     live_run.push(3, fix(0));

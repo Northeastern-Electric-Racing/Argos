@@ -122,12 +122,12 @@ export const plausible = (previous: Fix, fix: Fix) =>
 export const isJump = (last: Fix, fix: Fix) => outOfReachM(last, fix) > JUMP_M;
 
 /**
- * Whether the trace, whose last fix is `last`, goes on to `fix`: a newer one that isn't in a GPS jump. In a jump that
+ * Whether the trace, whose last fix is `last`, goes on to the newer `fix`: one that isn't in a GPS jump. In a jump that
  * lasts, `inJump`, each fix can follow the one before it. Past MISSING_GPS_MS the car may really be there, so the trace
  * goes on, with a gap.
  */
 export const continues = (last: Fix, fix: Fix, inJump: boolean) =>
-  fix.timeMs > last.timeMs && (!(inJump || isJump(last, fix)) || fix.timeMs - last.timeMs > MISSING_GPS_MS);
+  !(inJump || isJump(last, fix)) || fix.timeMs - last.timeMs > MISSING_GPS_MS;
 
 // A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
 // car's GPS wanders, which would soon add up to kilometers

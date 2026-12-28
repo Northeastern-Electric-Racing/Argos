@@ -226,9 +226,11 @@ export class MapPageService {
         // MapLibre throws on a fix off the globe or not a number, which would end this stream, and the stored history may
         // already hold one; (0, 0) is where a receiver without a fix reports.
         if (!(Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180) || (point.lat === 0 && point.lon === 0)) return;
+        const last = this.trace().at(-1);
+        // One that arrives late says nothing of where the car is now, so it can't begin or end a jump
+        if (last && point.timeMs <= last.timeMs) return;
         const jumped = lastReceived && !plausible(lastReceived, point);
         lastReceived = point;
-        const last = this.trace().at(-1);
         // Judged as the jump begins, as a second later the car could have driven there
         if (jumped) inJump = !!last && isJump(last, point);
         if (jumped || (last && !continues(last, point, inJump))) return;
