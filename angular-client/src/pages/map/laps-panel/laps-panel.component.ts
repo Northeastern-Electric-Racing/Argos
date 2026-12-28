@@ -42,10 +42,10 @@ import { MapPageService } from '../map-page.service';
 export default class LapsPanelComponent {
   protected page = inject(MapPageService);
   /**
-   * Compare needs a completed lap of this run. It stays while a line is placed from the map's right-click menu, which
+   * Compare needs a completed lap of this run that can be ticked. It stays while a line is placed from the map's right-click menu, which
    * leaves this tab open, so the laps don't jump.
    */
-  protected compareShown = computed(() => this.page.laps().length > 0);
+  protected compareShown = computed(() => this.page.laps().some((lap) => !lap.untimed));
   private focusAfterRender = injectFocusAfterRender();
   private compareHeading = viewChild('compareHeading', { read: ElementRef });
   private comparePanel = viewChild('comparePanel', { read: ElementRef });

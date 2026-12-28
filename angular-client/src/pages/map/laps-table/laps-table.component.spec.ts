@@ -103,6 +103,50 @@ describe('LapsTableComponent', () => {
     expect(titles).toEqual(['No energy data for part of this lap.', null, 'No energy data for part of this lap.']);
   });
 
+  describe('a lap that lost GPS', () => {
+    // the shortest, as when a missed crossing cuts it short
+    const lostGps = { ...lap(40_000, 30_000), untimed: true };
+    const laps = [lap(0, 40_000), lostGps, lap(70_000, 41_000)];
+
+    it("keeps its number, so the laps after it keep theirs, with no values, and isn't the best", () => {
+      const { page, fixture, rows } = setup(laps, liveLap(111_000, 111_500));
+      page.columns.set(showing('energy', 'delta', 'faults'));
+      fixture.detectChanges();
+
+      expect(rows().slice(1)).toEqual([
+        ['', '3', '00:41.00', '14.2 Wh', '+00:01.00', '0'],
+        ['', '2', 'GPS lost', '—', '—', '—'],
+        ['', '1', '00:40.00', '14.2 Wh', 'Best lap 00:00.00', '0']
+      ]);
+      expect(rows()[0][1]).toContain('4');
+      expect(fixture.nativeElement.querySelectorAll('tbody tr')[2].cells[3].title).toBe('No GPS for part of this lap.');
+    });
+
+    it("can't be ticked, and passes on the tick it had as the live lap", () => {
+      const { send, tick, ticked, disabled } = setup([laps[0]], liveLap(40_000, 50_000));
+      tick(1);
+      expect(ticked()).toEqual([true, true]);
+
+      send(laps.slice(0, 2), liveLap(70_000, 71_000));
+
+      expect(ticked()).toEqual([true, false, true]);
+      expect(disabled()).toEqual([false, true, false]);
+    });
+
+    it('sorts last both ways, but by # in its place', () => {
+      const { page, fixture, rows } = setup(laps);
+      const sorted = (column: 'time' | 'number', direction: 'ascending' | 'descending') => {
+        page.lapSort.set({ column, direction });
+        fixture.detectChanges();
+        return rows().map((row) => row[1]);
+      };
+
+      expect(sorted('time', 'ascending')).toEqual(['1', '3', '2']);
+      expect(sorted('time', 'descending')).toEqual(['3', '1', '2']);
+      expect(sorted('number', 'ascending')).toEqual(['1', '2', '3']);
+    });
+  });
+
   it('says there are no laps yet before the first start crossing', () => {
     const { fixture } = setup([]);
 

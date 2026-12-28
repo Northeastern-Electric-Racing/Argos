@@ -97,6 +97,8 @@ pub struct Lap {
     pub end_ms: f64,
     #[serde(rename = "durationMs")]
     pub duration_ms: f64,
+    /// The GPS dropped out in it, so its crossings and its time can be wrong. It's kept so the laps after it count it
+    pub untimed: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -202,8 +204,8 @@ pub enum LineKind {
 
 /// Times laps from GPS fixes as they arrive, oldest first.
 ///
-/// A start crossing opens a lap (restarting any open one), and once the car has left the start line the next finish
-/// crossing closes it.
+/// A start crossing opens a lap (restarting any open one, unless the GPS dropped out in it), and once the car has left the
+/// start line the next finish crossing closes it.
 /// Without a finish line the start line is also the finish, so consecutive start crossings bound each lap.
 pub struct LapTimer {
     start: ProjectedLine,
@@ -256,20 +258,19 @@ impl LapTimer {
         // stable, so at equal times the finish stays first and a shared line closes one lap before opening the next
         crossings.sort_by(|(left_ms, _), (right_ms, _)| left_ms.total_cmp(right_ms));
         for (time_ms, kind) in crossings {
-            match kind {
-                LineKind::Start => {
-                    self.open_lap_start_ms = Some(time_ms);
-                    self.left_start = false;
-                    self.dropout_in_lap = dropout;
-                }
-                LineKind::Finish => {
-                    if self.left_start
-                        && let Some(start_ms) = self.open_lap_start_ms.take()
-                        && !self.dropout_in_lap
-                    {
-                        self.laps.extend(lap(start_ms, time_ms));
-                    }
-                }
+            // A start crossing ends a lap too if the GPS dropped out in it, as that can hide its finish: the laps after it
+            // still count it
+            if self.left_start
+                && (kind == LineKind::Finish || self.dropout_in_lap)
+                && let Some(start_ms) = self.open_lap_start_ms.take()
+            {
+                self.laps
+                    .extend(lap(start_ms, time_ms, self.dropout_in_lap));
+            }
+            if kind == LineKind::Start {
+                self.open_lap_start_ms = Some(time_ms);
+                self.left_start = false;
+                self.dropout_in_lap = dropout;
             }
         }
         self.left_start |= self.start.distance_m(fix.point) >= LEAVE_START_M;
@@ -293,7 +294,7 @@ impl LapTimer {
     }
 }
 
-fn lap(start_ms: f64, end_ms: f64) -> Option<Lap> {
+fn lap(start_ms: f64, end_ms: f64, untimed: bool) -> Option<Lap> {
     let duration_ms = end_ms - start_ms;
     (MIN_LAP_MS..=MAX_LAP_MS)
         .contains(&duration_ms)
@@ -301,5 +302,6 @@ fn lap(start_ms: f64, end_ms: f64) -> Option<Lap> {
             start_ms,
             end_ms,
             duration_ms,
+            untimed,
         })
 }

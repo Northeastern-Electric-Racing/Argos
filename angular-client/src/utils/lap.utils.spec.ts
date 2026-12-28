@@ -6,6 +6,7 @@ const lap = (startMs: number, endMs: number): TimedLap => ({
   startMs,
   endMs,
   durationMs: endMs - startMs,
+  untimed: false,
   energyWh: null,
   distanceM: 0,
   maxPackTempC: null,

@@ -41,7 +41,7 @@
               [class]="classes.checkbox"
               [attr.aria-label]="'Lap ' + row.number + (row.live ? ', live' : '')"
               [checked]="row.ticked"
-              [disabled]="!row.ticked && full()"
+              [disabled]="row.lostGps || (!row.ticked && full())"
               (change)="page.toggleTick(row.startMs)"
             />
             @if (swatches()[row.startMs]; as swatch) {
@@ -59,7 +59,7 @@
                 </td>
               }
               @case ('time') {
-                <td [class]="classes.time">{{ row.time }}</td>
+                <td [class]="row.lostGps ? classes.lostGps : classes.time">{{ row.time }}</td>
               }
               @case ('delta') {
                 <td [class]="classes.delta" [attr.data-tone]="row.tone">

@@ -8,6 +8,8 @@ import { fixed } from 'src/utils/lap.utils';
 
 /** Why a lap's energy, and what's worked out from it, reads "—" */
 export const GAP_TITLE = 'No energy data for part of this lap.';
+/** Why nothing is read from an untimed lap */
+export const NO_GPS_TITLE = 'No GPS for part of this lap.';
 
 const per = (value: number | null, by: number) => (value === null || by <= 0 ? null : value / by);
 

@@ -83,7 +83,7 @@ const GPS_TICK_MS = 250;
 // What a lap reads as without. The client and scylla update separately, and an older scylla sends only each lap's times,
 // and no live laps.
 const NOT_SENT = { energyWh: null, distanceM: 0, maxPackTempC: null };
-const NOT_SENT_COMPLETED = { socEndPct: null };
+const NOT_SENT_COMPLETED = { socEndPct: null, untimed: false };
 const NOT_SENT_LIVE = {
   brakingPoints: [],
   profile: { stepM: 10, elapsedMs: [], energyWh: [], packTempC: [], speedKmh: [], hvPowerKw: [] }
@@ -115,8 +115,6 @@ export type TickedLap = { number: number } & (
   | { live: false; lap: TimedLap; detail: LapDetail | null }
   | { live: true; lap: LiveLap; detail: LiveLap }
 );
-/** Whether it's the live lap with a GPS gap: its distance is then a guess, so it matches no point on another lap */
-export const untimed = (ticked: TickedLap) => ticked.live && ticked.lap.untimed;
 
 // Off the map, or behind its key
 const outOfSight = (map: MapLibreMap, point: Coordinate) =>
@@ -219,7 +217,7 @@ export class MapPageService {
       runId: this.runId(),
       trackId: this.selectedTrackId(),
       live: this.live()?.startMs ?? null,
-      laps: this.laps().map((lap) => lap.startMs)
+      laps: this.laps().flatMap((lap) => (lap.untimed ? [] : [lap.startMs]))
     }),
     computation: (now, before) => {
       const was = before?.value;

@@ -88,6 +88,8 @@ export type TimedLap = {
   startMs: number;
   endMs: number;
   durationMs: number;
+  // The GPS dropped out in it, so its crossings and its time can be wrong. It's listed so the laps after it count it.
+  untimed: boolean;
   // Through the motor controller, less regen; null while its data has a gap in the lap or doesn't yet cover it.
   energyWh: number | null;
   // Along the lap's GPS fixes, from crossing to crossing.

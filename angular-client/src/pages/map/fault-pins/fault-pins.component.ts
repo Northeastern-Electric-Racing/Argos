@@ -19,7 +19,7 @@ import { injectFocusAfterRender } from 'src/ui/focus/focus-after-render';
 import { UiPopoverComponent } from 'src/ui/popover/popover.component';
 import { iconBaseClass, iconClasses, iconFontClass, iconFontLeadingClass } from 'src/ui/recipes/icon';
 import { cx, tw } from 'src/ui/recipes/tw';
-import { formatMs } from 'src/utils/lap.utils';
+import { formatLapTime } from 'src/utils/lap.utils';
 import { FaultData } from 'src/utils/types.utils';
 import { FAULT_KINDS, beganIn, faultKind } from '../lap-faults';
 import { MapPageService, sameJson } from '../map-page.service';
@@ -254,14 +254,13 @@ export default class FaultPinsComponent {
 
   /**
    * The lap the fault began in, as "lap · its time · how far in": the completed lap holding it, or the lap being
-   * driven, with no time yet; none before the first start crossing or in a lap scylla didn't time
+   * driven, with no time yet; none before the first start crossing or in a stop too long for a lap
    */
   private lapAt(fault: FaultData) {
     const timeMs = fault.occurredAt.getTime();
     const laps = this.page.laps();
     const index = laps.findIndex(({ startMs, endMs }) => beganIn(fault, startMs, endMs));
-    if (index >= 0)
-      return `${index + 1} · ${formatMs(laps[index].durationMs)} · ${seconds(timeMs - laps[index].startMs)} in`;
+    if (index >= 0) return `${index + 1} · ${formatLapTime(laps[index])} · ${seconds(timeMs - laps[index].startMs)} in`;
     const live = this.page.live();
     return live && timeMs >= live.startMs ? `${laps.length + 1} · ${seconds(timeMs - live.startMs)} in` : null;
   }

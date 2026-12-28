@@ -43,8 +43,11 @@ describe('LapsPanelComponent', () => {
     expect(await expanded()).toEqual(['Laps']);
   });
 
-  it('shows only Laps during the first lap', async () => {
-    const { titles } = await setup([placed], 7, []);
+  it.each([
+    ['during the first lap', []],
+    ['while the only completed lap lost GPS', [{ ...laps[0], untimed: true }]]
+  ])('shows only Laps %s', async (_, runLaps) => {
+    const { titles } = await setup([placed], 7, runLaps);
 
     expect(await titles()).toEqual(['Laps']);
   });

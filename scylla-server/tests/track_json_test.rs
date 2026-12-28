@@ -35,6 +35,7 @@ fn the_tracks_and_laps_messages_are_camel_case() {
         start_ms: 1_712_345_678_901.25,
         end_ms: 1_712_345_751_005.5,
         duration_ms: 72_104.25,
+        untimed: false,
     };
     let run_laps = RunLaps {
         run_id: 3,
@@ -120,11 +121,11 @@ fn the_tracks_and_laps_messages_are_camel_case() {
             "runId": 3,
             "laps": { "7": [
                 {
-                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
+                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "untimed": false,
                     "energyWh": 14.5, "distanceM": 12.5, "maxPackTempC": 35.5, "socEndPct": 59.5
                 },
                 {
-                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25,
+                    "startMs": 1_712_345_678_901.25, "endMs": 1_712_345_751_005.5, "durationMs": 72_104.25, "untimed": false,
                     "energyWh": null, "distanceM": 0.0, "maxPackTempC": null, "socEndPct": null
                 }
             ] },

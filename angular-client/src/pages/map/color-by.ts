@@ -1,7 +1,7 @@
 import Theme from 'src/services/theme.service';
 import { gradientStops } from 'src/utils/map.utils';
 import { Fix, LapProfile } from 'src/utils/types.utils';
-import { ColorBy, MapPageService, TickedLap, untimed } from './map-page.service';
+import { ColorBy, MapPageService, TickedLap } from './map-page.service';
 
 /**
  * Color by (View options' Off, Speed or HV power): the colors of the focus lap's line along its length, and the scale
@@ -172,7 +172,7 @@ export const colorScale = (page: MapPageService): ColorScale | null => {
   const series = seriesOf(focus);
   if (ghost) {
     // An untimed lap has no same point on the ghost to differ from: the line is gray, as for a gap in its values
-    if (untimed(focus)) return null;
+    if (focus.lap.untimed) return null;
     const values = differences(series, seriesOf(ghost));
     const sizes = values
       .filter((value) => value !== null)

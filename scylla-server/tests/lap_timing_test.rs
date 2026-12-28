@@ -50,6 +50,15 @@ fn lap(start_ms: f64, end_ms: f64) -> Lap {
         start_ms,
         end_ms,
         duration_ms: end_ms - start_ms,
+        untimed: false,
+    }
+}
+
+/// As [`lap`], with a GPS dropout in it
+fn untimed_lap(start_ms: f64, end_ms: f64) -> Lap {
+    Lap {
+        untimed: true,
+        ..lap(start_ms, end_ms)
     }
 }
 
@@ -355,12 +364,12 @@ fn a_lap_with_a_gps_dropout_while_driving_is_left_untimed() {
 
     assert_eq!(
         LapTimer::from_fixes(&fixes, start_line(), None).laps(),
-        vec![lap(10_000.0, 15_000.0)]
+        vec![untimed_lap(1000.0, 10_000.0), lap(10_000.0, 15_000.0)]
     );
 }
 
 #[test]
-fn a_crossing_across_a_gps_dropout_times_neither_lap_it_bounds() {
+fn a_crossing_across_a_gps_dropout_leaves_both_laps_it_bounds_untimed() {
     let fixes: Vec<GpsFix> = [
         cross_start(1000.0),
         cross_start(5000.0),
@@ -373,8 +382,42 @@ fn a_crossing_across_a_gps_dropout_times_neither_lap_it_bounds() {
 
     assert_eq!(
         LapTimer::from_fixes(&fixes, start_line(), None).laps(),
-        vec![lap(1000.0, 5000.0), lap(20_000.0, 25_000.0)]
+        vec![
+            lap(1000.0, 5000.0),
+            untimed_lap(5000.0, 10_500.0),
+            untimed_lap(10_500.0, 20_000.0),
+            lap(20_000.0, 25_000.0)
+        ]
     );
+}
+
+#[test]
+fn a_run_whose_finish_a_gps_dropout_hid_is_listed_untimed_once_the_next_starts() {
+    // off to the west, so the straight line between the fixes misses the finish line
+    let past_the_finish = vec![fix(-30.0, -10.0, 9000.0), fix(-10.0, -10.0, 10_000.0)];
+    // the last fix is 1 m past the start, so the car hadn't left it by the finish crossing that is found
+    let from_the_start = drive(
+        1000.0,
+        &[
+            (-1.0, -3.0, -50.0),
+            (1.0, -3.0, 50.0),
+            (5.0, 20.0, 8000.0),
+            (-10.0, 20.0, 8500.0),
+            (-10.0, -10.0, 9000.0),
+        ],
+    );
+
+    for run in [
+        [cross_start(1000.0), past_the_finish].concat(),
+        from_the_start,
+    ] {
+        let fixes: Vec<GpsFix> = [run, cross_start(11_000.0), cross_finish(15_000.0)].concat();
+
+        assert_eq!(
+            LapTimer::from_fixes(&fixes, start_line(), Some(finish_line())).laps(),
+            vec![untimed_lap(1000.0, 11_000.0), lap(11_000.0, 15_000.0)]
+        );
+    }
 }
 
 #[test]

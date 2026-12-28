@@ -4,8 +4,8 @@ import { cx, tw } from 'src/ui/recipes/tw';
 import { formatDeltaMs, formatMs, formatWh, signed } from 'src/utils/lap.utils';
 import { lapFaults } from '../lap-faults';
 import LapLabelComponent from '../lap-label/lap-label.component';
-import { GAP_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
-import { MapPageService, TickedLap, untimed } from '../map-page.service';
+import { GAP_TITLE, NO_GPS_TITLE, avgKw, formatCelsius, formatKw, formatWhPerKm, whPerKm } from '../lap-measures';
+import { MapPageService, TickedLap } from '../map-page.service';
 
 /** A lap's six measures, in the order of ROWS */
 type Measures = (number | null)[];
@@ -14,7 +14,7 @@ type Cell = { text: string; title: string | null };
 // Energy's place in ROWS and in a lap's Measures
 const ENERGY = 1;
 // The GPS dropped out in the live lap: its distance is a guess, so there's no same point on the past lap to read
-const NO_GPS: Cell = { text: '—', title: 'No GPS for part of this lap.' };
+const NO_GPS: Cell = { text: '—', title: NO_GPS_TITLE };
 // The past lap's samples are still loading, or couldn't be
 const NOT_LOADED: Cell = { text: '—', title: "The past lap hasn't loaded yet." };
 
@@ -83,7 +83,7 @@ export default class CompareComponent {
           text: measures[index] === null ? '—' : format(measures[index]),
           title: measures[index] === null && fromEnergy && measures[ENERGY] === null ? GAP_TITLE : null
         });
-        if (untimed(focus)) return { name, cells: [cell(focusMeasures), NO_GPS, NO_GPS] };
+        if (focus.lap.untimed) return { name, cells: [cell(focusMeasures), NO_GPS, NO_GPS] };
         if (!ghostMeasures) return { name, cells: [cell(focusMeasures), NOT_LOADED, NOT_LOADED] };
         const [value, other] = [focusMeasures[index], ghostMeasures[index]];
         const difference = value === null || other === null ? '—' : delta(value - other);

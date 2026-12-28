@@ -34,14 +34,17 @@ export const signed = (digits: number, unit: string) => (delta: number) => {
   return `${Number(size) === 0 ? '±' : delta > 0 ? '+' : '-'}${size}${unit}`;
 };
 
+/** A completed lap's time, or that it lost GPS and has none */
+export const formatLapTime = (lap: TimedLap) => (lap.untimed ? 'GPS lost' : formatMs(lap.durationMs));
+
 export const lapTable = (laps: TimedLap[]) => {
-  const bestMs = Math.min(...laps.map((lap) => lap.durationMs));
+  const bestMs = Math.min(...laps.filter((lap) => !lap.untimed).map((lap) => lap.durationMs));
   return laps
     .map((lap, index) => ({
       number: index + 1,
-      time: formatMs(lap.durationMs),
-      deltaToBest: formatDeltaMs(lap.durationMs - bestMs),
-      isBest: lap.durationMs === bestMs
+      time: formatLapTime(lap),
+      deltaToBest: formatDeltaMs(lap.untimed ? null : lap.durationMs - bestMs),
+      isBest: !lap.untimed && lap.durationMs === bestMs
     }))
     .reverse();
 };
