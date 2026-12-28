@@ -21,8 +21,8 @@ import TrackPanelComponent from './track-panel/track-panel.component';
 
 /**
  * The map page: the run's trace on the offline map, and a sidebar with two tabs, Track to set up the track's timing
- * lines and Laps to see its laps. The page's state is MapPageService's, which every part reads. What the map draws is
- * in layers/, one file per overlay; the right-click menu is a component over it.
+ * lines and Laps to see and compare its laps. The page's state is MapPageService's, which every part reads. What the
+ * map draws is in layers/, one file per overlay; the right-click menu is a component over it.
  */
 @Component({
   selector: 'map',
@@ -62,8 +62,8 @@ export default class MapComponent {
     'flex cursor-pointer items-center border-b-2 border-solid border-transparent px-2.5 text-ctrl-sm font-bold text-fg-muted outline-none select-none hover:text-fg focus-visible:focus-ring focus-visible:-outline-offset-2 aria-selected:border-accent aria-selected:text-fg'
   );
   // Each tab's body fills the sidebar under the header row and scrolls inside it (the Laps tab's laps scroll on their
-  // own); inert:hidden takes the unselected one out. relative holds its sr-only text, which would otherwise stretch the
-  // page.
+  // own, so its scroll is for a sidebar too short for its sections); inert:hidden takes the unselected one out. relative
+  // holds its sr-only text, which would otherwise stretch the page.
   protected readonly tabPanel = tw('relative flex min-h-0 flex-1 flex-col overflow-y-auto inert:hidden');
   protected readonly readoutClass = readoutClass;
 

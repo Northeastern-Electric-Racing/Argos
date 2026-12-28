@@ -57,7 +57,7 @@ const MAX_TIME_JUMP_MS: f64 = 60_000.0;
 #[derive(Clone, Default)]
 pub struct TracksChanged(pub Arc<Notify>);
 
-/// The live run, kept by the track handler and read by the trace route
+/// The live run, kept by the track handler and read by the trace and lap routes
 #[derive(Clone, Default)]
 pub struct LiveRunHandle(pub Arc<Mutex<LiveRun>>);
 
@@ -75,13 +75,23 @@ pub struct MeteredLap {
     /// The hottest pack temperature read during the lap, if any was
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
-    /// When the car was how far along the lap, for the live lap's Δ best; the client doesn't get it
+    /// The lap at each distance along it, for the live lap's Δ best. Most of a lap's size, so the client gets it only in
+    /// a ticked lap's [`LapDetail`]
     #[serde(skip)]
     pub profile: LapProfile,
     /// The newest state of charge read at or before the lap's end, if a recent one. It's worked out here because a
     /// browser only has the readings since it opened
     #[serde(rename = "socEndPct")]
     pub soc_end_pct: Option<f64>,
+}
+
+/// What the map draws and compares a completed lap by, as sent to the client when the lap is ticked
+#[derive(Serialize, Debug, PartialEq)]
+pub struct LapDetail {
+    /// The lap's GPS fixes, with the one either side of it, as it starts and ends between two
+    pub path: Vec<GpsFix>,
+    /// The lap at each distance along it, for Compare
+    pub profile: LapProfile,
 }
 
 /// The lap being driven on one track, as sent to the client: from its start crossing to the run's newest fix
@@ -97,13 +107,15 @@ pub struct LiveLap {
     /// As a completed lap's, so far
     #[serde(rename = "distanceM")]
     pub distance_m: f64,
-    /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time;
-    /// none in the first lap or once the lap is untimed
+    /// The time so far less the best lap's at the same distance, or past the best lap's distance, less its whole time,
+    /// as Compare reads a past lap; none in the first lap or once the lap is untimed
     #[serde(rename = "deltaBestMs")]
     pub delta_best_ms: Option<f64>,
     /// As a completed lap's, so far
     #[serde(rename = "maxPackTempC")]
     pub max_pack_temp_c: Option<f64>,
+    /// The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess
+    pub untimed: bool,
 }
 
 /// The current run's laps on each track, as sent to the client
@@ -220,6 +232,24 @@ impl LiveRun {
         self.fixes[first..].to_vec()
     }
 
+    /// The lap of `run_id` from `start_ms` to `end_ms` in detail, or none if it isn't the live run. It's measured again
+    /// on each call, as its energy can still arrive after it ends
+    #[must_use]
+    pub fn lap_detail(&self, run_id: i32, start_ms: f64, end_ms: f64) -> Option<LapDetail> {
+        // the times come from a URL, so they can be the wrong way round, too far apart for a lap, or not numbers
+        let is_lap = start_ms < end_ms && end_ms - start_ms <= MAX_LAP_MS;
+        if run_id != self.run_id || !is_lap {
+            return None;
+        }
+        let first = self.fixes.partition_point(|fix| fix.time_ms <= start_ms);
+        let end = self.fixes.partition_point(|fix| fix.time_ms < end_ms);
+        Some(LapDetail {
+            path: self.fixes[first.saturating_sub(1)..self.fixes.len().min(end + 1)].to_vec(),
+            profile: LapPath::new(&self.fixes, start_ms, end_ms)
+                .profile(&self.energy, &self.pack_temp),
+        })
+    }
+
     /// The run's laps as of `latest_ms`, the time of the last datapoint received on any topic. Every lap is measured
     /// again on each call, as its energy can still arrive after it ends
     #[must_use]
@@ -249,8 +279,8 @@ impl LiveRun {
         }
         let path = LapPath::new(&self.fixes, start_ms, last_fix_ms);
         let distance_m = path.distance_m();
-        // its distance across a dropout is a guess
-        let best_ms = if timer.dropout_in_lap() {
+        let untimed = timer.dropout_in_lap();
+        let best_ms = if untimed {
             None
         } else {
             best_elapsed_ms(laps, distance_m)
@@ -262,6 +292,7 @@ impl LiveRun {
             distance_m,
             delta_best_ms: best_ms.map(|best_ms| last_fix_ms - start_ms - best_ms),
             max_pack_temp_c: self.pack_temp.max_in(start_ms, last_fix_ms),
+            untimed,
         })
     }
 
@@ -273,7 +304,7 @@ impl LiveRun {
             energy_wh: self.energy.energy_wh(lap.start_ms, lap.end_ms),
             distance_m: path.distance_m(),
             max_pack_temp_c: self.pack_temp.max_in(lap.start_ms, lap.end_ms),
-            profile: path.profile(),
+            profile: path.profile(&self.energy, &self.pack_temp),
             soc_end_pct: self.soc.latest_in(lap.end_ms - SOC_MAX_AGE_MS, lap.end_ms),
         }
     }
@@ -300,7 +331,8 @@ impl LiveRun {
     }
 }
 
-/// When the fastest of `laps` reached `distance_m`, read from its profile; its whole time for a distance past its end
+/// When the fastest of `laps` reached `distance_m`, read from its profile as the client's Compare reads a past lap; its
+/// whole time for a distance past its end
 fn best_elapsed_ms(laps: &[MeteredLap], distance_m: f64) -> Option<f64> {
     let best = laps
         .iter()
@@ -491,9 +523,9 @@ async fn save_laps(argos_pool: ArgosPoolHandle, laps: Vec<NewLap>) {
     }
 }
 
-/// Sends every client the tracks and the laps. The completed laps of a long run are large enough to fill the pit's Wi-Fi
-/// and hold back the GPS fixes, so a client that has the latest gets just the laps being driven. `last_sent` is the laps
-/// as last sent, and `had_by` the clients that have its completed ones
+/// Sends every client the tracks and the laps. The completed laps of a long run are too large to send over the pit's
+/// Wi-Fi every second, 37 KB at 150 laps, so a client that has the latest gets just the laps being driven. `last_sent` is
+/// the laps as last sent, and `had_by` the clients that have its completed ones
 async fn send(
     io: &SocketIo,
     tracks: &[PublicTrack],

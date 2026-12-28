@@ -1,5 +1,6 @@
 //! One topic's readings over a run, kept by the track handler so each lap can say what the topic read during it: the
-//! pack temperature, for the map page's Max pack °C; and the state of charge at each lap's end, for the laps table
+//! pack temperature, for the map page's Max pack °C and the lap profile; and the state of charge at each lap's end, for
+//! the laps table
 
 /// One value's readings
 #[derive(Default)]

@@ -1,5 +1,6 @@
-import { LiveLap, TimedLap, Track } from 'src/utils/types.utils';
+import { Fix, LapDetail, LiveLap, TimedLap, Track } from 'src/utils/types.utils';
 import { ColumnChoice, OPTIONAL_COLUMNS, OptionalColumn } from './laps-columns';
+import { MapPageService } from './map-page.service';
 
 /**
  * Fixtures for the map page's specs: tracks with and without a start line, completed laps, a lap being driven, the car's
@@ -27,7 +28,15 @@ export const liveLap = (startMs: number, lastFixMs: number, energyWh: number | n
   energyWh,
   distanceM: 0,
   deltaBestMs: null,
-  maxPackTempC: null
+  maxPackTempC: null,
+  untimed: false
+});
+/** The car `second`s into the run, heading north the same way each second */
+export const fix = (second: number): Fix => ({ lat: 42 + second / 10_000, lon: -84, timeMs: second * 1000 });
+/** What scylla answers for a ticked lap along `path`, with only its start sampled, as a lap under 10 m long has */
+export const lapDetail = (path: Fix[] = []): LapDetail => ({
+  path,
+  profile: { stepM: 10, elapsedMs: [0], energyWh: [0], packTempC: [null] }
 });
 /** A GPS fix as the socket sends it */
 export const liveFix = (lat: number, timeMs: number) => ({
@@ -35,6 +44,10 @@ export const liveFix = (lat: number, timeMs: number) => ({
   time: String(timeMs),
   unit: 'deg'
 });
+
+/** Ticks the laps that start at `starts`, in that order, and unticks any others */
+export const tick = (page: MapPageService, starts: number[]) =>
+  [...page.ticked(), ...starts].forEach((startMs) => page.toggleTick(startMs));
 
 /** The laps table's columns in the order they start in, with only `shown` shown */
 export const showing = (...shown: OptionalColumn[]): ColumnChoice[] =>

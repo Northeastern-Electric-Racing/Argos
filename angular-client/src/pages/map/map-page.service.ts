@@ -2,6 +2,7 @@ import {
   DestroyRef,
   Injectable,
   InjectionToken,
+  Signal,
   computed,
   effect,
   inject,
@@ -11,15 +12,43 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed, toObservable, toSignal } from '@angular/core/rxjs-interop';
 import { LngLatBounds, Map as MapLibreMap, VectorTileSource } from 'maplibre-gl';
-import { EMPTY, distinctUntilChanged, filter, first, from, fromEvent, interval, map, merge, switchMap, tap } from 'rxjs';
+import {
+  EMPTY,
+  combineLatest,
+  defaultIfEmpty,
+  distinctUntilChanged,
+  filter,
+  first,
+  from,
+  fromEvent,
+  interval,
+  map,
+  merge,
+  startWith,
+  switchMap,
+  tap
+} from 'rxjs';
+import { getLap } from 'src/api/lap.api';
 import { getTrace } from 'src/api/trace.api';
 import { addTrack, deleteTrack, editTrackLine } from 'src/api/track.api';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
-import { LineSpec, continues, fixAt, isJump, lastDriven, linePoints, plausible, toFix } from 'src/utils/map.utils';
+import {
+  LineSpec,
+  continues,
+  fixAt,
+  isJump,
+  lastDriven,
+  linePoints,
+  plausible,
+  pointOnLines,
+  sameLines,
+  toFix,
+  traceBetween
+} from 'src/utils/map.utils';
 import { topics } from 'src/utils/topic.utils';
-import { Coordinate, Fix, LiveLap, RunLaps, TimingLine, Track } from 'src/utils/types.utils';
+import { Coordinate, Fix, LapDetail, LiveLap, RunLaps, TimedLap, TimingLine, Track } from 'src/utils/types.utils';
 import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
 import { loadView, saveView } from './saved-view';
 
@@ -32,8 +61,8 @@ const MAX_FIT_ZOOM = 17;
 const REFIT_ZOOM_STEP = 0.5;
 // The least the map keeps as the sidebar widens
 const MIN_MAP_PX = 360;
-// How much of the trace is drawn: a whole lap of a course and the drive back from it. All of a long run's laps would
-// pile up into a wide band.
+// How much of the trace is drawn while no lap is ticked: a whole lap of a course and the drive back from it. All of a
+// long run's laps would pile up into a wide band.
 const RECENT_TRACE_M = 1_500;
 // Fixes come 10 times a second, so any further apart than this have some missing between them
 const MISSED_FIXES_MS = 250;
@@ -56,16 +85,35 @@ type SidebarTab = 'track' | 'laps';
 /** A lap being driven, with when it began on the browser's clock, which its running time counts from */
 type ShownLiveLap = LiveLap & { startedAt: number };
 type ShownRunLaps = Omit<RunLaps, 'live'> & { live: Record<number, ShownLiveLap> };
+type Tickable = {
+  runId: number | undefined;
+  trackId: number | null;
+  live: number | null;
+  // The live lap, or, from a finish crossing to the next start (accel, autocross), the lap that just ended
+  lastLive: number | null;
+  laps: number[];
+};
 /** The laps table's order, by a column title; the directions are aria-sort's */
 type LapSort = { column: LapColumn; direction: 'ascending' | 'descending' };
+/**
+ * A ticked lap, numbered as the Laps table numbers it: a completed lap, with its detail once that has loaded, or the lap
+ * being driven so far
+ */
+export type TickedLap = { number: number } & (
+  | { live: false; lap: TimedLap; detail: LapDetail | null }
+  | { live: true; lap: LiveLap }
+);
+/** Whether it's the live lap with a GPS gap: its distance is then a guess, so it matches no point on another lap */
+export const untimed = (ticked: TickedLap) => ticked.live && ticked.lap.untimed;
 
 export const sameJson = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right);
 
 /**
- * The sort and the live laps' starts as the page was last left, for coming back to it. In memory only: they're about
- * one run's laps.
+ * The ticks, the sort and the live laps' starts as the page was last left, for coming back to it. In memory only:
+ * they're about one run's laps.
  */
 const LEFT = new InjectionToken<{
+  ticks?: { source: Tickable; value: number[] };
   sort?: LapSort | null;
   // With GPS gone, its newest fix no longer says how long the live lap has run
   liveStarts?: Map<number, number>;
@@ -73,14 +121,18 @@ const LEFT = new InjectionToken<{
 
 /**
  * The map page's state, shared by the sidebar's panels and what the map draws: the run and its trace, the tracks, the
- * selected one's laps, the line being placed, and the writes to scylla (the backend), one at a time. The parts only meet
- * here. MapComponent provides it, so each map page has its own.
+ * selected one's laps, which of them are ticked, the line being placed, and the writes to scylla (the backend), one at
+ * a time. The parts only meet here: ticking a lap in the laps table changes `ticked`, and the lines on the map and
+ * Compare follow it. MapComponent provides it, so each map page has its own.
  *
  * scylla resends the tracks and live laps every second, and the completed laps when one changes. What's worked
- * out from them is compared with the last, so an unchanged copy redraws nothing.
+ * out from them is compared with the last, so an unchanged copy redraws nothing. A completed lap's path and samples are
+ * most of its size, so they're loaded only once it's ticked.
  *
  * The page's terms: a fix is one GPS reading, and the trace is the run's fixes of the last 10 minutes, in order. The live
  * lap is the one being driven; a lap the GPS dropped out in is untimed. A lap's Δ best is its time less the best lap's.
+ * Of two ticked laps, the focus is the newer, drawn solid on the map, and the ghost the older, drawn dashed; a lap
+ * ticked alone is the focus.
  */
 @Injectable()
 export class MapPageService {
@@ -93,7 +145,7 @@ export class MapPageService {
   readonly map = signal<MapLibreMap | undefined>(undefined);
   private traceFixes = signal<Fix[]>([]);
   readonly trace = this.traceFixes.asReadonly();
-  /** The end of the trace, as drawn */
+  /** The end of the trace, as drawn while no lap is ticked */
   readonly recentTrace = computed(() => lastDriven(this.trace(), RECENT_TRACE_M));
   // Live view refits to the trace until the user pans or zooms.
   private followCar = true;
@@ -113,6 +165,8 @@ export class MapPageService {
   private liveLaps = toSignal(this.storage.getLiveLaps().pipe(map((runLaps) => runLaps && this.showLive(runLaps))), {
     requireSync: true
   });
+  // The completed laps as scylla last sent them, a new copy only when it does
+  private sentLaps = toSignal(this.storage.getLiveLaps().pipe(map((runLaps) => runLaps?.laps)));
   // scylla's laps on the current run, once it has sent them
   private runLaps = computed(() => {
     const runLaps = this.liveLaps();
@@ -137,6 +191,50 @@ export class MapPageService {
     },
     { equal: sameJson }
   );
+  // What the ticks follow: the run, the track, and the laps there are to tick, by their start
+  private tickable = linkedSignal<Omit<Tickable, 'lastLive'>, Tickable>({
+    source: () => ({
+      runId: this.runId(),
+      trackId: this.selectedTrackId(),
+      live: this.live()?.startMs ?? null,
+      laps: this.laps().map((lap) => lap.startMs)
+    }),
+    computation: (now, before) => {
+      const was = before?.value;
+      const sameRun = was && was.runId === now.runId && was.trackId === now.trackId;
+      const ended = sameRun && was.lastLive !== null && now.laps.includes(was.lastLive) ? was.lastLive : null;
+      return { ...now, lastLive: now.live ?? ended };
+    },
+    equal: sameJson
+  });
+  /**
+   * The ticked laps by their start: at most two, in tick order. A new run or track starts with the live lap ticked. As
+   * a live lap ticked alone ends, its tick passes to the next; one ticked with a past lap keeps its tick, so the two
+   * compare whole, or passes it on too if it ends untimed. A tick whose lap is gone, as after the start line moved, is
+   * dropped, and with none left the live lap is ticked again, unless the engineer unticked every lap. Coming back to the
+   * page goes on from the ticks it was left with.
+   */
+  private ticks = linkedSignal<Tickable, number[]>({
+    source: this.tickable,
+    computation: (now, previous) => {
+      // The run isn't known while the socket is down
+      const before = previous?.source.runId === undefined ? this.left.ticks : previous;
+      const fresh = now.live === null ? [] : [now.live];
+      if (!before || before.source.runId !== now.runId || before.source.trackId !== now.trackId) return fresh;
+      const { value: ticked, source: was } = before;
+      const handOver =
+        was.lastLive !== null && now.live !== null && now.live !== was.lastLive && sameJson(ticked, [was.lastLive]);
+      if (handOver) return fresh;
+      const kept = ticked.flatMap((startMs) =>
+        startMs === now.live || now.laps.includes(startMs) ? startMs : startMs === was.lastLive ? fresh : []
+      );
+      const untickedByHand = ticked.length === 0 && was.lastLive !== null;
+      return kept.length === 0 && !untickedByHand ? fresh : kept;
+    },
+    equal: sameJson
+  });
+  /** The ticked laps by their start. Only toggleTick changes them, so there are never over two */
+  readonly ticked = this.ticks.asReadonly();
   /** How the laps table sorts its completed laps; newest first while null */
   lapSort = signal<LapSort | null>(this.left.sort ?? null);
   /** The laps table's columns after # and Time: the Topics menu shows and hides them, dragging a title orders them */
@@ -156,6 +254,40 @@ export class MapPageService {
   sidebarPx = computed(() => Math.min(this.askedPx(), this.maxSidebarPx()));
   /** Whether the laps table is wider than the sidebar, so it scrolls sideways */
   tableScrolls = computed(() => widthFor(this.shownColumns()) > this.sidebarPx());
+  /**
+   * The ticked completed laps' details, by their start and end. They load as the ticks change, and again each time scylla
+   * sends the laps, as a late energy reading may have changed only a lap's samples. The last ones stay until then.
+   */
+  private details: Signal<{ startMs: number; endMs: number; detail: LapDetail | null }[]> = toSignal(
+    toObservable(
+      computed(() => ({
+        runId: this.runId(),
+        laps: this.laps().filter((lap) => this.ticked().includes(lap.startMs)),
+        sent: this.sentLaps()
+      }))
+    ).pipe(
+      switchMap(({ runId, laps }) =>
+        runId === undefined ? EMPTY : combineLatest(laps.map((lap) => this.loadDetail(runId, lap))).pipe(defaultIfEmpty([]))
+      )
+    ),
+    { initialValue: [] }
+  );
+  /** The ticked laps, newest first: the focus, then the ghost. The live lap keeps its start, so its tick, as it ends */
+  tickedLaps = computed((): TickedLap[] => {
+    const [laps, live, ticked] = [this.laps(), this.live(), this.ticked()];
+    return [
+      ...(live && ticked.includes(live.startMs) ? [{ number: laps.length + 1, live: true as const, lap: live }] : []),
+      ...laps
+        .map((lap, index) => ({ number: index + 1, live: false as const, lap, detail: this.asked(lap)?.detail ?? null }))
+        .filter(({ lap }) => ticked.includes(lap.startMs))
+        .reverse()
+    ];
+  });
+  /**
+   * The ticked laps' lines, in tickedLaps' order, cut between their crossings, the live lap's up to the latest fix. While
+   * a lap is ticked they stand in for the trace, on the map and under the cursor.
+   */
+  tickedLines = computed(() => this.tickedLaps().map((ticked) => this.lineOf(ticked)), { equal: sameLines });
   private saving = false;
   /** The timing line being placed, if any; selecting another track, or this one's deletion, stops it */
   placing = linkedSignal<number | undefined, LineSpec | null>({
@@ -181,6 +313,9 @@ export class MapPageService {
     source: () => this.hasStartLine() || this.trackLoading(),
     computation: (timesLaps) => (timesLaps ? 'laps' : 'track')
   });
+  /** Whether the Laps tab's sections are open; Compare starts closed, as the lap list grows under it */
+  compareOpen = signal(false);
+  lapsOpen = signal(true);
   // When the last fix reached the page, on the browser's clock. Until the first, when the page opened, so a car whose
   // GPS is already off turns stale too.
   private lastFixAt = Date.now();
@@ -198,6 +333,7 @@ export class MapPageService {
 
   constructor() {
     inject(DestroyRef).onDestroy(() => {
+      this.left.ticks = { source: this.tickable(), value: this.ticked() };
       this.left.sort = this.lapSort();
       this.left.liveStarts = this.liveStarts;
     });
@@ -268,6 +404,13 @@ export class MapPageService {
     return { runId: runLaps.runId, laps: Object.fromEntries(laps), live: Object.fromEntries(live) };
   }
 
+  /** Ticks or unticks a lap by its start; a third lap stays unticked, as its box is disabled */
+  toggleTick(startMs: number) {
+    this.ticks.update((ticked) =>
+      ticked.includes(startMs) ? ticked.filter((key) => key !== startMs) : ticked.length < 2 ? [...ticked, startMs] : ticked
+    );
+  }
+
   /** Moves a column of the laps table to `target`'s place */
   moveColumn(column: OptionalColumn, target: OptionalColumn) {
     this.columns.update((columns) => withMoved(columns, column, target));
@@ -293,9 +436,16 @@ export class MapPageService {
     this.followCar = false;
   }
 
-  /** The cursor and the drawn trace's fix under it */
+  /**
+   * The cursor and what's drawn under it: the nearest point of the ticked laps' lines, else the recent trace's nearest
+   * fix. While comparing, the focus's line comes first: where the two run together, the nearest would switch between
+   * laps, and the time shown with it, as the pointer moves.
+   */
   cursorAt(map: MapLibreMap, point: Coordinate): Cursor {
-    return { point, fix: fixAt(this.recentTrace(), point, (coordinate) => map.project(coordinate)) };
+    const lines = this.tickedLines();
+    const toScreen = (coordinate: Coordinate) => map.project(coordinate);
+    const onLines = () => pointOnLines(lines.slice(0, 1), point, toScreen) ?? pointOnLines(lines, point, toScreen);
+    return { point, fix: lines.length > 0 ? onLines() : fixAt(this.recentTrace(), point, toScreen) };
   }
 
   cancelPlacing() {
@@ -426,6 +576,34 @@ export class MapPageService {
     );
   }
 
+  // The last copy, if any, until this one is in, and still if it fails: Wi-Fi dropping doesn't take a lap off the map
+  private loadDetail(runId: number, lap: TimedLap) {
+    const { startMs, endMs } = lap;
+    const asked = this.asked(lap);
+    const last = asked?.detail ?? null;
+    // Only the first failure shows, not one each time scylla sends the laps: an older one does every second, and has no
+    // details to load
+    const summary = asked ? null : 'Lap Unavailable';
+    return from(this.request<LapDetail>(summary, () => getLap(runId, startMs, endMs))).pipe(
+      map((detail) => detail ?? last),
+      startWith(last),
+      map((detail) => ({ startMs, endMs, detail }))
+    );
+  }
+
+  private asked({ startMs, endMs }: TimedLap) {
+    return this.details().find((asked) => asked.startMs === startMs && asked.endMs === endMs);
+  }
+
+  private lineOf(ticked: TickedLap): Fix[] {
+    if (ticked.live) return traceBetween(this.trace(), ticked.lap.startMs, Infinity);
+    const { startMs, endMs } = ticked.lap;
+    if (ticked.detail) return traceBetween(ticked.detail.path, startMs, endMs);
+    // Until its path loads, a recent lap is in the trace. One only partly in it waits, as the part would look like all.
+    const trace = this.trace();
+    return trace.length > 0 && trace[0].timeMs <= startMs ? traceBetween(trace, startMs, endMs) : [];
+  }
+
   // One write at a time: a click, drag or edit made while one saves is dropped.
   private async write<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
     if (this.saving) return null;
@@ -435,14 +613,17 @@ export class MapPageService {
     return result;
   }
 
-  private async request<T>(summary: string, send: () => Promise<Response>): Promise<T | null> {
+  // Null if it failed, with a toast unless `summary` is null
+  private async request<T>(summary: string | null, send: () => Promise<Response>): Promise<T | null> {
+    let detail = 'Network error';
     try {
       const response = await send();
       if (response.ok) return await response.json();
-      this.toastService.add({ severity: 'error', summary, detail: await response.text() });
+      detail = await response.text();
     } catch {
-      this.toastService.add({ severity: 'error', summary, detail: 'Network error' });
+      // Never reached scylla, or lost on the way back
     }
+    if (summary) this.toastService.add({ severity: 'error', summary, detail });
     return null;
   }
 

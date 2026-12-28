@@ -18,10 +18,10 @@ import { COLUMNS, DEFAULT_COLUMNS, OPTIONAL_COLUMNS, OptionalColumn } from '../l
 import { MapPageService } from '../map-page.service';
 
 /**
- * The Topics menu, in the sidebar's header: a checkbox for each of the laps table's columns after # and Time, which
- * shows or hides it at once, then Reset to default. Its button says Topics, the name engineers know such values by; the
- * code says columns, as a topic in Argos is a Zenoh key. It shows only while there's a table of laps to change: on the
- * Laps tab, once a lap has completed.
+ * The Topics menu, in the sidebar's header: a checkbox for each of the laps table's columns after
+ * # and Time, which shows or hides it at once, then Reset to default. Its button says Topics, the name engineers know
+ * such values by; the code says columns, as a topic in Argos is a Zenoh key. It shows only while there's a table of laps
+ * to change: on the Laps tab, with Laps open, once a lap has completed.
  *
  * It's a popover of checkboxes, not an Angular Aria menu: that closes as an item is chosen or it loses the focus, and
  * this stays open, to tick several in a row, until Escape or a click outside.
@@ -46,7 +46,7 @@ export default class ColumnsMenuComponent {
       shown: this.page.shownColumns().includes(id)
     }))
   );
-  protected shown = computed(() => this.page.tab() === 'laps' && this.page.laps().length > 0);
+  protected shown = computed(() => this.page.tab() === 'laps' && this.page.lapsOpen() && this.page.laps().length > 0);
   protected readonly itemClass = menuItemClass;
   protected readonly separatorClass = menuSeparatorClass;
   protected readonly checkboxClass = checkboxClass;

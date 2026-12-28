@@ -72,6 +72,15 @@ export type Track = {
   finishLine: TimingLine | null;
 };
 
+/** One lap sampled every `stepM` along it, as scylla measures it: index i is i × stepM from the start line */
+export type LapProfile = {
+  stepM: number;
+  elapsedMs: number[];
+  // Used since the lap's start, less regen; null from a gap in the motor controller's data on.
+  energyWh: (number | null)[];
+  packTempC: (number | null)[];
+};
+
 export type TimedLap = {
   startMs: number;
   endMs: number;
@@ -85,6 +94,13 @@ export type TimedLap = {
   socEndPct: number | null;
 };
 
+/** What's drawn and compared of a completed lap, loaded once it's ticked */
+export type LapDetail = {
+  // Its GPS fixes, with the one either side, as a lap starts and ends between two
+  path: Fix[];
+  profile: LapProfile;
+};
+
 /** The lap being driven on a track: from its start crossing to the newest GPS fix */
 export type LiveLap = {
   startMs: number;
@@ -96,6 +112,8 @@ export type LiveLap = {
   // null in the first lap or once the lap is untimed.
   deltaBestMs: number | null;
   maxPackTempC: number | null;
+  // The GPS dropped out in this lap, so it won't be timed, and its distance across the gap is a guess.
+  untimed: boolean;
 };
 
 export type RunLaps = { runId: number; laps: Record<number, TimedLap[]>; live: Record<number, LiveLap> };
