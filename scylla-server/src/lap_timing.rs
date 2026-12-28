@@ -258,26 +258,19 @@ impl LapTimer {
         // stable, so at equal times the finish stays first and a shared line closes one lap before opening the next
         crossings.sort_by(|(left_ms, _), (right_ms, _)| left_ms.total_cmp(right_ms));
         for (time_ms, kind) in crossings {
-            match kind {
-                LineKind::Start => {
-                    // A GPS dropout can hide a lap's finish, so the lap ends here for the laps after it to count it
-                    if let Some(start_ms) = self.open_lap_start_ms.replace(time_ms)
-                        && self.left_start
-                        && self.dropout_in_lap
-                    {
-                        self.laps.extend(lap(start_ms, time_ms, true));
-                    }
-                    self.left_start = false;
-                    self.dropout_in_lap = dropout;
-                }
-                LineKind::Finish => {
-                    if self.left_start
-                        && let Some(start_ms) = self.open_lap_start_ms.take()
-                    {
-                        self.laps
-                            .extend(lap(start_ms, time_ms, self.dropout_in_lap));
-                    }
-                }
+            // A start crossing ends a lap too if the GPS dropped out in it, as that can hide its finish: the laps after it
+            // still count it
+            if self.left_start
+                && (kind == LineKind::Finish || self.dropout_in_lap)
+                && let Some(start_ms) = self.open_lap_start_ms.take()
+            {
+                self.laps
+                    .extend(lap(start_ms, time_ms, self.dropout_in_lap));
+            }
+            if kind == LineKind::Start {
+                self.open_lap_start_ms = Some(time_ms);
+                self.left_start = false;
+                self.dropout_in_lap = dropout;
             }
         }
         self.left_start |= self.start.distance_m(fix.point) >= LEAVE_START_M;
