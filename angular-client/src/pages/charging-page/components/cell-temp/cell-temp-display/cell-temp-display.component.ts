@@ -38,14 +38,14 @@ export default class CellTempDisplayComponent implements OnInit {
     {
       topic: topics.highTempValue(),
       onValue: (value) => {
-        this.maxTemp = floatPipe(value.values[0]);
+        this.maxTemp = floatPipe(value.value);
         this.cellTempData.push({ x: +value.time, y: this.maxTemp });
       }
     },
     {
       topic: topics.tempAvgValue(),
       onValue: (value) => {
-        this.avgTemp = floatPipe(value.values[0]);
+        this.avgTemp = floatPipe(value.value);
       }
     }
   ];

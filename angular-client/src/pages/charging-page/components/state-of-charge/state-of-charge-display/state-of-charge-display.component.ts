@@ -22,7 +22,7 @@ export default class StateOfChargeDisplayComponent implements OnInit {
     {
       topic: topics.stateOfCharge(),
       onValue: (value) => {
-        this.stateOfCharge = floatPipe(value.values[0]);
+        this.stateOfCharge = floatPipe(value.value);
       }
     }
   ];

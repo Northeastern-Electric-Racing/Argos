@@ -152,22 +152,22 @@ export default class EfuseCardComponent implements OnInit {
   private bindings = computed<TopicBinding[]>(() => {
     const autoDataType = this.autoDataType();
     return [
-      { topic: this.resolvedAdcDataType(), onValue: (value) => (this.adcRaw = parseInt(value.values[0])) },
-      { topic: this.resolvedVoltageDataType(), onValue: (value) => (this.voltage = decimalPipe(value.values[0], 2)) },
-      { topic: this.resolvedCurrentDataType(), onValue: (value) => (this.current = decimalPipe(value.values[0], 2)) },
+      { topic: this.resolvedAdcDataType(), onValue: (value) => (this.adcRaw = Math.trunc(value.value)) },
+      { topic: this.resolvedVoltageDataType(), onValue: (value) => (this.voltage = decimalPipe(value.value, 2)) },
+      { topic: this.resolvedCurrentDataType(), onValue: (value) => (this.current = decimalPipe(value.value, 2)) },
       {
         topic: this.resolvedFaultedDataType(),
-        onValue: (value) => (this.isFaulted = Number(value.values[0]) === 1)
+        onValue: (value) => (this.isFaulted = value.value === 1)
       },
       {
         topic: this.resolvedEnabledDataType(),
-        onValue: (value) => (this.isEnabled = Number(value.values[0]) === 1)
+        onValue: (value) => (this.isEnabled = value.value === 1)
       },
       // VCU control state (0=ON, 1=AUTO, 2=OFF)
       {
         topic: this.resolvedControlStateDataType(),
         onValue: (value) => {
-          const raw = Number(value.values[0]);
+          const raw = value.value;
           if (Number.isNaN(raw)) return;
           this.controlStateDisplay.set(this.formatControlState(raw));
         }
@@ -177,7 +177,7 @@ export default class EfuseCardComponent implements OnInit {
         topic: this.resolvedStateDataType(),
         graphable: false,
         onValue: (value) => {
-          const raw = Number(value.values[0]);
+          const raw = value.value;
           if (Number.isNaN(raw)) return;
           if (raw === 0) this.switchState.set('ON');
           if (raw === 1) this.switchState.set('AUTO');
@@ -189,7 +189,7 @@ export default class EfuseCardComponent implements OnInit {
         ? [
             {
               topic: autoDataType,
-              onValue: (value: DataValue) => (this.autoValue = decimalPipe(value.values[0], this.autoDecimals()))
+              onValue: (value: DataValue) => (this.autoValue = decimalPipe(value.value, this.autoDecimals()))
             }
           ]
         : [])

@@ -1,6 +1,7 @@
 use axum::{
     Extension,
     extract::{Multipart, State},
+    http::StatusCode,
 };
 use axum_macros::debug_handler;
 use chrono::DateTime;
@@ -55,23 +56,28 @@ pub async fn insert_logger_file(
             continue;
         };
         let mut count_bad_run = 0usize;
-        let mut count_no_value = 0usize;
         let mut insertable_data: Vec<ClientData> = Vec::new();
         {
             // this cannot be used across an await, hence scoped
             let mut stream = CodedInputStream::from_tokio_bytes(&data);
             loop {
                 match stream.read_message::<playback_data::PlaybackData>() {
-                    Ok(mut f) => {
+                    Ok(f) => {
                         trace!("Decoded file msg: {}", f);
-                        let Some(value) = f.data.take().map(DataValue::from) else {
-                            count_no_value += 1;
-                            continue;
+                        // every logger file is in the typed format, so a message without a value is a bad file
+                        let Some(value) = f.data.map(DataValue::from) else {
+                            return Err(ScyllaError::HttpError(
+                                StatusCode::UNPROCESSABLE_ENTITY,
+                                format!(
+                                    "Logger file message on {} at {}us has no value, so the file is not in the typed format",
+                                    f.topic, f.time_us
+                                ),
+                            ));
                         };
                         let f = if let Some(a) = run_rng.get(&f.time_us) {
                             ClientData {
                                 run_id: *a,
-                                name: f.topic.clone(),
+                                name: f.topic,
                                 unit: f.unit,
                                 value,
                                 timestamp: DateTime::from_timestamp_micros(f.time_us.cast_signed())
@@ -91,10 +97,9 @@ pub async fn insert_logger_file(
             }
         }
         info!(
-            "Inserting {} points. {} points could not be assigned IDs, {} had no value.",
+            "Inserting {} points. {} points could not be assigned IDs.",
             insertable_data.len(),
-            count_bad_run,
-            count_no_value
+            count_bad_run
         );
         if let Err(err) = batcher.send(insertable_data).await {
             warn!("Error sending logger file insert data to batcher! {}", err);

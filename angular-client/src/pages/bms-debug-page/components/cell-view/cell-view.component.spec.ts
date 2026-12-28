@@ -4,7 +4,6 @@ import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { SelectedCellInfo } from 'src/services/heat-map.service';
 import { CellService } from 'src/services/cell.service';
 import Storage, { TOPIC_SWEEP_MS } from 'src/services/storage.service';
-import { DataValue } from 'src/utils/socket.utils';
 import { topics } from 'src/utils/topic.utils';
 import { CellViewComponent } from './cell-view.component';
 
@@ -42,7 +41,7 @@ describe('CellViewComponent', () => {
   it('keeps the selected cells live while open', () => {
     const storage = TestBed.inject(Storage);
     const [reading] = TestBed.inject(CellService).getAlphaCellsBySegment(0);
-    storage.addValue(topics.alphaVolt(0, 0), { values: ['3.70'], time: '0', unit: 'V' } as DataValue);
+    storage.addValue(topics.alphaVolt(0, 0), { value: 3.7, time: '0', unit: 'V' });
     expect(reading.voltage).toBeCloseTo(3.7);
 
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });

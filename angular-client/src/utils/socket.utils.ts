@@ -9,7 +9,7 @@ export type TimerStorageMap = Map<string, Subject<TimerData>>;
  * The value of a data point
  */
 export type DataValue = {
-  values: string[];
+  value: number;
   time: string;
   unit: string;
 };
@@ -21,7 +21,7 @@ export type ServerData = {
   runId: number;
   name: string;
   unit: string;
-  values: string[];
+  value: number;
   timestamp: number;
 };
 

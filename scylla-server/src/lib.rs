@@ -126,15 +126,6 @@ pub enum DataValue {
 }
 
 impl DataValue {
-    /// The value as an `f64`, which holds every `f32` and `i32` exactly
-    #[must_use]
-    pub fn as_f64(self) -> f64 {
-        match self {
-            DataValue::Float(f) => f64::from(f),
-            DataValue::Int(i) => f64::from(i),
-        }
-    }
-
     /// The value as an `f32`, for code that only does float math on it; large ints lose precision
     #[must_use]
     pub fn as_f32(self) -> f32 {
@@ -182,15 +173,6 @@ impl From<proto::playback_data::playback_data::Data> for DataValue {
     }
 }
 
-/// Serializes one value as a one-element array, the `values` shape the client reads today.
-/// Drop this once the client reads a single typed value.
-pub fn serialize_as_values<S: serde::Serializer>(
-    value: &DataValue,
-    serializer: S,
-) -> Result<S::Ok, S::Error> {
-    serializer.collect_seq(std::iter::once(value))
-}
-
 /// Represents the client data
 /// This has the dual purposes of
 /// * - representing the packet sent over the socket for live data
@@ -202,8 +184,6 @@ pub struct ClientData {
     pub run_id: i32,
     pub name: String,
     pub unit: String,
-    /// Sent to the client as `values: [value]`
-    #[serde(rename = "values", serialize_with = "serialize_as_values")]
     pub value: DataValue,
     /// Client expects time in milliseconds, so serialize as such
     #[serde(with = "ts_milliseconds")]
@@ -213,10 +193,10 @@ pub struct ClientData {
 /// this is the main conversion code to insert data.
 ///
 /// it is essential this conversion does no re-allocate
-impl From<ClientData> for models::DataInsert {
+impl From<ClientData> for models::Data {
     fn from(val: ClientData) -> Self {
         let (float_value, int_value) = val.value.into_columns();
-        models::DataInsert {
+        models::Data {
             dataTypeName: val.name,
             time: val.timestamp.timestamp_micros(),
             runId: val.run_id,

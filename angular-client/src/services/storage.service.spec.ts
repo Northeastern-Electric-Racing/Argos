@@ -2,7 +2,7 @@ import { TestBed } from '@angular/core/testing';
 import Storage, { TOPIC_SWEEP_MS } from './storage.service';
 import { DataValue } from 'src/utils/socket.utils';
 
-const value = (v: string): DataValue => ({ values: [v], time: '0', unit: 'x' });
+const value = (v: number): DataValue => ({ value: v, time: '0', unit: 'x' });
 
 /** Ends the task, which sends the topics added in it. */
 const endTask = () => Promise.resolve();
@@ -98,28 +98,28 @@ describe('Storage (topic subscriptions)', () => {
   });
 
   it('delivers values to subscribers of the topic', () => {
-    const seen: string[] = [];
-    storage.get('A/B').subscribe((v) => seen.push(v.values[0]));
-    storage.addValue('A/B', value('1'));
-    storage.addValue('C/D', value('2'));
-    expect(seen).toEqual(['1']);
+    const seen: number[] = [];
+    storage.get('A/B').subscribe((v) => seen.push(v.value));
+    storage.addValue('A/B', value(1));
+    storage.addValue('C/D', value(2));
+    expect(seen).toEqual([1]);
   });
 
   it('replays the latest value to a late subscriber', () => {
     storage.get('A/B').subscribe();
-    storage.addValue('A/B', value('1'));
-    storage.addValue('A/B', value('2'));
-    const seen: string[] = [];
-    storage.get('A/B').subscribe((v) => seen.push(v.values[0]));
-    expect(seen).toEqual(['2']);
+    storage.addValue('A/B', value(1));
+    storage.addValue('A/B', value(2));
+    const seen: number[] = [];
+    storage.get('A/B').subscribe((v) => seen.push(v.value));
+    expect(seen).toEqual([2]);
   });
 
   it('forgets the latest value as soon as nothing reads the topic, before the sweep', () => {
     const reader = storage.get('A/B').subscribe();
-    storage.addValue('A/B', value('1'));
+    storage.addValue('A/B', value(1));
     reader.unsubscribe();
-    const seen: string[] = [];
-    storage.get('A/B').subscribe((v) => seen.push(v.values[0]));
+    const seen: number[] = [];
+    storage.get('A/B').subscribe((v) => seen.push(v.value));
     expect(seen).toEqual([]);
   });
 });

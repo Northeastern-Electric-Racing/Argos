@@ -47,15 +47,15 @@ export default class LapTimerPageComponent implements OnInit {
   /** Every topic the page shows, listed once: its subscriptions and each gauge's graph link both come from these. */
   private readonly speedBinding: TopicBinding = {
     topic: topics.speed(),
-    onValue: (v) => this.liveSpeed.set(parseFloat(v.values[0]) || 0)
+    onValue: (v) => this.liveSpeed.set(v.value || 0)
   };
   private readonly socBinding: TopicBinding = {
     topic: topics.stateOfCharge(),
-    onValue: (v) => this.liveSoc.set(parseFloat(v.values[0]) || 0)
+    onValue: (v) => this.liveSoc.set(v.value || 0)
   };
   private readonly motorTempBinding: TopicBinding = {
     topic: topics.motorTemp(),
-    onValue: (v) => this.liveMotorTemp.set(parseFloat(v.values[0]) || 0)
+    onValue: (v) => this.liveMotorTemp.set(v.value || 0)
   };
 
   readonly speedGraphTopics = graphTopicsOf([this.speedBinding]);

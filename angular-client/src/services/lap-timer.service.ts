@@ -390,14 +390,14 @@ export default class LapTimerService {
     this.telemetrySubs.push(
       this.storage.get(topics.speed()).subscribe((value) => {
         if (!this.isRunning()) return;
-        const speed = parseFloat(value.values[0]);
+        const speed = value.value;
         if (!isNaN(speed)) this.speedSamples.push(speed);
       })
     );
     this.telemetrySubs.push(
       this.storage.get(topics.stateOfCharge()).subscribe((value) => {
         if (!this.isRunning()) return;
-        const soc = parseFloat(value.values[0]);
+        const soc = value.value;
         if (!isNaN(soc)) {
           if (this.lapSocStart === null) this.lapSocStart = soc;
           this.lastSoc = soc;
@@ -407,7 +407,7 @@ export default class LapTimerService {
     this.telemetrySubs.push(
       this.storage.get(topics.motorTemp()).subscribe((value) => {
         if (!this.isRunning()) return;
-        const temp = parseFloat(value.values[0]);
+        const temp = value.value;
         if (!isNaN(temp)) {
           this.lapMaxMotorTemp = this.lapMaxMotorTemp === null ? temp : Math.max(this.lapMaxMotorTemp, temp);
         }

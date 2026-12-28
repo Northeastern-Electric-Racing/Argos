@@ -40,6 +40,6 @@ export default class GraphInfoComponent implements OnInit {
         this.dataTypeUnit = dataType?.at(0)?.unit;
       });
     const currentValues = this.currentValue();
-    this.value = currentValues?.[0]?.values?.[0];
+    this.value = currentValues?.[0]?.value;
   }
 }

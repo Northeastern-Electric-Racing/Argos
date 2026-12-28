@@ -22,7 +22,7 @@ export default class NotificationLogPageComponent {
   private emptyState = viewChild<ElementRef<HTMLElement>>('emptyState');
   protected entries = this.notificationLogService.notifications;
   protected hasEntries = computed(() => this.entries().length > 0);
-  protected readonly columns = ['rule', 'topic', 'values', 'time', 'actions'];
+  protected readonly columns = ['rule', 'topic', 'value', 'time', 'actions'];
   protected trackById = (_: number, entry: NotificationLogEntry) => entry.id;
 
   protected readonly t = tableClasses;

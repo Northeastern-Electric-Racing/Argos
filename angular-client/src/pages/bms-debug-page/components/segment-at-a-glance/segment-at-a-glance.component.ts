@@ -39,25 +39,25 @@ export class SegmentAtAGlanceComponent {
   private bindings = computed<TopicBinding[]>(() => {
     const segment = this.segmentNumber();
     return [
-      { topic: topics.segmentVoltage(segment), onValue: (value) => (this.voltage = parseFloat(value.values[0])) },
+      { topic: topics.segmentVoltage(segment), onValue: (value) => (this.voltage = value.value) },
       {
         topic: topics.segmentTemp(segment),
         onValue: (value) => {
-          this.temperature = parseFloat(value.values[0]);
+          this.temperature = value.value;
           this.thermometerConfigSegment.currentValue = this.temperature;
         }
       },
       {
         topic: topics.dieTemp(segment, Chip.Alpha),
         onValue: (value) => {
-          this.alphaChipTemp = parseFloat(value.values[0]);
+          this.alphaChipTemp = value.value;
           this.thermometerConfigAlphaChip.currentValue = this.alphaChipTemp;
         }
       },
       {
         topic: topics.dieTemp(segment, Chip.Beta),
         onValue: (value) => {
-          this.betaChipTemp = parseFloat(value.values[0]);
+          this.betaChipTemp = value.value;
           this.thermometerConfigBetaChip.currentValue = this.betaChipTemp;
         }
       },
@@ -66,7 +66,7 @@ export class SegmentAtAGlanceComponent {
         // PECErrorChip is no longer stored, so the CRC status can't be graphed
         graphable: false,
         onValue: (value) => {
-          const chip = parseInt(value.values[0]);
+          const chip = Math.trunc(value.value);
           if (chip % 2 === 0) {
             this.alphaCrc = chip;
           } else {

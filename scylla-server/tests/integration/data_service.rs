@@ -3,7 +3,7 @@ use diesel_async::RunQueryDsl;
 use scylla_server::{
     ClientData, DataValue,
     error::ScyllaError,
-    models::{Data, DataInsert},
+    models::Data,
     services::{data_service, data_type_service, run_service},
     transformers::data_transformer::{DownsamplingInfo, PublicData},
 };
@@ -59,7 +59,7 @@ async fn test_data_add() -> Result<(), diesel::result::Error> {
         PublicData::from(data),
         PublicData {
             time_ms: 1,
-            values: vec![DataValue::Float(0f32)],
+            value: DataValue::Float(0f32),
             downsampling_info: DownsamplingInfo::default(),
         }
     );
@@ -193,7 +193,7 @@ async fn a_row_must_have_exactly_one_value() -> Result<(), ScyllaError> {
 
     for (time, float_value, int_value) in [(1, None, None), (2, Some(1.0), Some(1))] {
         diesel::insert_into(scylla_server::schema::data::table)
-            .values(DataInsert {
+            .values(Data {
                 dataTypeName: TEST_KEYWORD.to_owned(),
                 time,
                 runId: 0,

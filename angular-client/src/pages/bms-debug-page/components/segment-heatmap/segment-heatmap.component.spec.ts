@@ -6,7 +6,6 @@ import { resolve } from 'node:path';
 import Storage, { TOPIC_SWEEP_MS } from 'src/services/storage.service';
 import { CellService } from 'src/services/cell.service';
 import { HeatMapService, HeatMapView } from 'src/services/heat-map.service';
-import { DataValue } from 'src/utils/socket.utils';
 import { topics } from 'src/utils/topic.utils';
 import { HEAT_FILLS, SegmentHeatmapComponent } from './segment-heatmap.component';
 
@@ -32,8 +31,8 @@ const contrastWithBlack = (fill: string): number => {
   return (luminance + 0.05) / 0.05;
 };
 
-const push = (storage: Storage, key: string, value: string): void => {
-  storage.addValue(key, { values: [value], time: '0', unit: '' } as DataValue);
+const push = (storage: Storage, key: string, value: number): void => {
+  storage.addValue(key, { value, time: '0', unit: '' });
 };
 
 /**
@@ -113,7 +112,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('renders the C Volts value and color from the Volts topic', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.Voltage);
-    push(storage, topics.alphaVolt(SEGMENT, CELL), '3.60');
+    push(storage, topics.alphaVolt(SEGMENT, CELL), 3.6);
 
     expect(alphaCell(CELL)?.value).toBeCloseTo(3.6);
     expect(component.getColor(alphaCell(CELL)!)).toBe('hsl(120, 100%, 50%)'); // (3.6 - 3.0) * 200 = 120
@@ -121,7 +120,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('renders the S Volts value and color from the S_Volts topic, reusing the C Volts scale', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.SVolts);
-    push(storage, topics.alphaSVolt(SEGMENT, CELL), '3.50');
+    push(storage, topics.alphaSVolt(SEGMENT, CELL), 3.5);
 
     expect(alphaCell(CELL)?.value).toBeCloseTo(3.5);
     expect(component.getColor(alphaCell(CELL)!)).toBe('hsl(100, 100%, 50%)'); // (3.5 - 3.0) * 200 = 100
@@ -139,7 +138,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('renders Open Wire true as red TRUE from the OW topic, mirroring CvS Failure', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.OpenWire);
-    push(storage, topics.alphaOw(SEGMENT, CELL), '1');
+    push(storage, topics.alphaOw(SEGMENT, CELL), 1);
 
     expect(alphaCell(CELL)?.boolValue).toBe(true);
     expect(component.getColor(alphaCell(CELL)!)).toBe('var(--color-heat-failed)');
@@ -147,7 +146,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('fills a failed CvS cell in a red its black text reads on at AA (#dc2626 measured 4.35:1)', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.CvsFailure);
-    push(storage, topics.alphaCvs(SEGMENT, CELL), '1');
+    push(storage, topics.alphaCvs(SEGMENT, CELL), 1);
 
     expect(alphaCell(CELL)?.boolValue).toBe(true);
     expect(contrastWithBlack(component.getColor(alphaCell(CELL)!))).toBeGreaterThanOrEqual(4.5);
@@ -155,7 +154,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('fills a balancing cell in a blue its black text reads on at AA (#4169e1 measured 4.33:1)', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.Balancing);
-    push(storage, topics.alphaBurning(SEGMENT, CELL), '1');
+    push(storage, topics.alphaBurning(SEGMENT, CELL), 1);
 
     expect(alphaCell(CELL)?.boolValue).toBe(true);
     expect(contrastWithBlack(component.getColor(alphaCell(CELL)!))).toBeGreaterThanOrEqual(4.5);
@@ -163,7 +162,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
   it('renders Open Wire false as green FALSE from the OW topic', () => {
     heatMap.setCurrentView(SEGMENT, HeatMapView.OpenWire);
-    push(storage, topics.alphaOw(SEGMENT, CELL), '0');
+    push(storage, topics.alphaOw(SEGMENT, CELL), 0);
 
     expect(alphaCell(CELL)?.boolValue).toBe(false);
     expect(component.getColor(alphaCell(CELL)!)).toBe('var(--color-heat-passed)');
@@ -179,8 +178,8 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
   });
 
   it('keeps Open Wire and CvS as independent readings for the same cell', () => {
-    push(storage, topics.alphaCvs(SEGMENT, CELL), '0');
-    push(storage, topics.alphaOw(SEGMENT, CELL), '1');
+    push(storage, topics.alphaCvs(SEGMENT, CELL), 0);
+    push(storage, topics.alphaOw(SEGMENT, CELL), 1);
 
     heatMap.setCurrentView(SEGMENT, HeatMapView.CvsFailure);
     expect(alphaCell(CELL)?.boolValue).toBe(false);
@@ -190,8 +189,8 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
   });
 
   it('keeps C Volts and S Volts as independent readings for the same cell', () => {
-    push(storage, topics.alphaVolt(SEGMENT, CELL), '3.10');
-    push(storage, topics.alphaSVolt(SEGMENT, CELL), '3.50');
+    push(storage, topics.alphaVolt(SEGMENT, CELL), 3.1);
+    push(storage, topics.alphaSVolt(SEGMENT, CELL), 3.5);
 
     heatMap.setCurrentView(SEGMENT, HeatMapView.Voltage);
     expect(alphaCell(CELL)?.value).toBeCloseTo(3.1);
@@ -247,7 +246,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
     it('are named by their cell and value, with its unit', () => {
       heatMap.setCurrentView(SEGMENT, HeatMapView.Voltage);
-      push(storage, topics.alphaVolt(SEGMENT, CELL), '3.60');
+      push(storage, topics.alphaVolt(SEGMENT, CELL), 3.6);
       render();
       expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, 3.60 V');
     });
@@ -262,7 +261,7 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
 
     it('name a flag view tile by its TRUE or FALSE', () => {
       heatMap.setCurrentView(SEGMENT, HeatMapView.OpenWire);
-      push(storage, topics.alphaOw(SEGMENT, CELL), '1');
+      push(storage, topics.alphaOw(SEGMENT, CELL), 1);
       render();
       expect(tile(CELL).getAttribute('aria-label')).toBe('Cell 0, TRUE');
     });
@@ -279,8 +278,8 @@ describe('SegmentHeatmapComponent (storage seam)', () => {
       'name every tile with its visible text in order (%s)',
       (view) => {
         heatMap.setCurrentView(SEGMENT, view);
-        push(storage, topics.alphaVolt(SEGMENT, CELL), '3.60');
-        push(storage, topics.alphaOw(SEGMENT, CELL), '1');
+        push(storage, topics.alphaVolt(SEGMENT, CELL), 3.6);
+        push(storage, topics.alphaOw(SEGMENT, CELL), 1);
         render();
         const buttons: HTMLButtonElement[] = Array.from(fixture.nativeElement.querySelectorAll('hex-tile button'));
         expect(buttons.length).toBeGreaterThan(0);

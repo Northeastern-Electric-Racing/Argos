@@ -22,7 +22,7 @@ export default class StartingSocTimerComponent {
       .get(topics.stateOfCharge())
       .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.startingSoc = floatPipe(value.values[0]);
+        this.startingSoc = floatPipe(value.value);
       });
   }
 }

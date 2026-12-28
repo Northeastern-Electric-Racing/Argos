@@ -14,8 +14,7 @@ describe('NotificationBellComponent', () => {
     await fixture.whenStable();
     const log = TestBed.inject(NotificationLogService);
     const notify = (n: number) => {
-      for (let i = 0; i < n; i++)
-        log.addNotification({ id: `rule-${i}`, topic: 'BMS/Pack/Voltage', values: [1], time: '0' });
+      for (let i = 0; i < n; i++) log.addNotification({ id: `rule-${i}`, topic: 'BMS/Pack/Voltage', value: 1, time: '0' });
     };
     const bell = () => fixture.nativeElement.querySelector('button') as HTMLButtonElement;
     const badge = () => fixture.nativeElement.querySelector('[data-badge]') as HTMLElement | null;

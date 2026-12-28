@@ -37,35 +37,35 @@ export class BmsAtAGlanceComponent {
 
   protected packVoltage = toSignal(
     combineLatest(allSegments.map((seg) => this.storage.get(segmentInfo(seg).totalVoltageKey))).pipe(
-      map((segments) => segments.reduce((sum, v) => sum + parseFloat(v.values[0]), 0))
+      map((segments) => segments.reduce((sum, v) => sum + v.value, 0))
     )
   );
-  protected packTemp = toSignal(this.storage.get(topics.packTemp()).pipe(map((v) => parseInt(v.values[0]))));
+  protected packTemp = toSignal(this.storage.get(topics.packTemp()).pipe(map((v) => Math.trunc(v.value))));
   // SoC is published as a 0–1 fraction, the battery indicator wants a 0–100 percent.
-  protected chargeState = toSignal(this.storage.get(topics.stateOfCharge()).pipe(map((v) => parseFloat(v.values[0]))));
+  protected chargeState = toSignal(this.storage.get(topics.stateOfCharge()).pipe(map((v) => v.value)));
   protected chargeStatePercent = computed(() => (this.chargeState() ?? 0) * 100);
-  protected ccl = toSignal(this.storage.get(topics.accCCL()).pipe(map((v) => parseInt(v.values[0]))));
-  protected dcl = toSignal(this.storage.get(topics.accDCL()).pipe(map((v) => parseInt(v.values[0]))));
+  protected ccl = toSignal(this.storage.get(topics.accCCL()).pipe(map((v) => Math.trunc(v.value))));
+  protected dcl = toSignal(this.storage.get(topics.accDCL()).pipe(map((v) => Math.trunc(v.value))));
 
-  protected highVoltsValue = toSignal(this.storage.get(topics.highVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
+  protected highVoltsValue = toSignal(this.storage.get(topics.highVoltsValue()).pipe(map((v) => v.value)));
   private highVoltsChip = toSignal(
-    this.storage.get(topics.highVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
+    this.storage.get(topics.highVoltsChip()).pipe(map((v) => getChipFromTopicValue(Math.trunc(v.value))))
   );
-  private highVoltsCell = toSignal(this.storage.get(topics.highVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  private highVoltsCell = toSignal(this.storage.get(topics.highVoltsCell()).pipe(map((v) => Math.trunc(v.value))));
   protected highVoltsLabel = computed(() => getCellChipLabel(this.highVoltsCell(), this.highVoltsChip()));
 
-  protected lowVoltsValue = toSignal(this.storage.get(topics.lowVoltsValue()).pipe(map((v) => parseFloat(v.values[0]))));
+  protected lowVoltsValue = toSignal(this.storage.get(topics.lowVoltsValue()).pipe(map((v) => v.value)));
   private lowVoltsChip = toSignal(
-    this.storage.get(topics.lowVoltsChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
+    this.storage.get(topics.lowVoltsChip()).pipe(map((v) => getChipFromTopicValue(Math.trunc(v.value))))
   );
-  private lowVoltsCell = toSignal(this.storage.get(topics.lowVoltsCell()).pipe(map((v) => parseInt(v.values[0]))));
+  private lowVoltsCell = toSignal(this.storage.get(topics.lowVoltsCell()).pipe(map((v) => Math.trunc(v.value))));
   protected lowVoltsLabel = computed(() => getCellChipLabel(this.lowVoltsCell(), this.lowVoltsChip()));
 
-  protected highTempValue = toSignal(this.storage.get(topics.highTempValue()).pipe(map((v) => parseFloat(v.values[0]))));
+  protected highTempValue = toSignal(this.storage.get(topics.highTempValue()).pipe(map((v) => v.value)));
   private highTempChip = toSignal(
-    this.storage.get(topics.highTempChip()).pipe(map((v) => getChipFromTopicValue(parseInt(v.values[0]))))
+    this.storage.get(topics.highTempChip()).pipe(map((v) => getChipFromTopicValue(Math.trunc(v.value))))
   );
-  private highTempCell = toSignal(this.storage.get(topics.highTempCell()).pipe(map((v) => parseInt(v.values[0]))));
+  private highTempCell = toSignal(this.storage.get(topics.highTempCell()).pipe(map((v) => Math.trunc(v.value))));
   protected highTempLabel = computed(() => getCellChipLabel(this.highTempCell(), this.highTempChip()));
 
   protected enableWidgets = signal(window.innerWidth >= 1000);

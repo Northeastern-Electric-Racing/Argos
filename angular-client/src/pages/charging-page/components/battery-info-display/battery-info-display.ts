@@ -22,31 +22,31 @@ export class BatteryInfoDisplayComponent implements OnInit {
     {
       topic: topics.packTemp(),
       onValue: (value) => {
-        this.packTemp = floatPipe(value.values[0]);
+        this.packTemp = floatPipe(value.value);
       }
     },
     {
       topic: topics.packVoltage(),
       onValue: (value) => {
-        this.voltage = parseFloat(value.values[0]);
+        this.voltage = value.value;
       }
     },
     {
       topic: topics.stateOfCharge(),
       onValue: (value) => {
-        this.stateOfCharge = floatPipe(value.values[0]);
+        this.stateOfCharge = floatPipe(value.value);
       }
     },
     {
       topic: topics.chargeCurrentLimit(),
       onValue: (value) => {
-        this.chargeCurrentLimit = floatPipe(value.values[0]);
+        this.chargeCurrentLimit = floatPipe(value.value);
       }
     },
     {
       topic: topics.dischargeCurrentLimit(),
       onValue: (value) => {
-        this.dischargeCurrentLimit = floatPipe(value.values[0]);
+        this.dischargeCurrentLimit = floatPipe(value.value);
       }
     }
   ];

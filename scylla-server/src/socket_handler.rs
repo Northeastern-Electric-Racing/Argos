@@ -507,7 +507,12 @@ fn handle_socket_msg(
                 Some(mtch) => (mtch.get(1).map_or("", |m| m.as_str()), Node::Mpu),
                 _ => {
                     if FAULT_BINS[0] == data.name {
-                        let Some(flt) = map_dti_flt(data.value.as_f64() as usize) else {
+                        // the fault code is an int, but take a float one too rather than drop the fault
+                        let code = match data.value {
+                            DataValue::Int(i) => usize::try_from(i).unwrap_or(0),
+                            DataValue::Float(f) => f as usize,
+                        };
+                        let Some(flt) = map_dti_flt(code) else {
                             return;
                         };
                         (flt, Node::Dti)

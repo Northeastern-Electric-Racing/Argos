@@ -9,8 +9,7 @@ use crate::{ClientData, DataValue};
 pub struct PublicData {
     #[serde(rename = "time")]
     pub time_ms: i64,
-    /// The datapoint's one value, as the array the client reads (empty for a row with no value)
-    pub values: Vec<DataValue>,
+    pub value: DataValue,
     // downsampling info - always present
     pub downsampling_info: DownsamplingInfo,
 }
@@ -39,7 +38,7 @@ impl Default for DownsamplingInfo {
     }
 }
 
-// custom impls to avoid comparing values fields
+// custom impls to avoid comparing value fields
 impl Ord for PublicData {
     fn cmp(&self, other: &Self) -> Ordering {
         self.time_ms.cmp(&other.time_ms)
@@ -60,12 +59,15 @@ impl PartialEq for PublicData {
 
 impl Eq for PublicData {}
 
-/// convert the prisma type to the client type for JSON encoding
+/// convert the database type to the client type for JSON encoding.
+/// Panics on a row with no value, which the table's `data_one_value` check makes impossible.
 impl From<crate::models::Data> for PublicData {
-    fn from(value: crate::models::Data) -> Self {
+    fn from(data: crate::models::Data) -> Self {
         PublicData {
-            values: value.value().into_iter().collect(),
-            time_ms: chrono::DateTime::from_timestamp_micros(value.time)
+            value: data
+                .value()
+                .expect("data_one_value guarantees every row has exactly one value"),
+            time_ms: chrono::DateTime::from_timestamp_micros(data.time)
                 .unwrap()
                 .timestamp_millis(),
             downsampling_info: DownsamplingInfo::default(), // Default: no downsampling
@@ -78,7 +80,7 @@ impl From<ClientData> for PublicData {
     fn from(value: ClientData) -> Self {
         PublicData {
             time_ms: value.timestamp.timestamp_millis(),
-            values: vec![value.value],
+            value: value.value,
             downsampling_info: DownsamplingInfo::default(), // Default: no downsampling
         }
     }

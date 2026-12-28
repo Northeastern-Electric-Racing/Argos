@@ -8,7 +8,7 @@ export class ChipFaultPipe implements PipeTransform {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   transform(data: any, chip: Chip, segment: number, faultName: string): FaultData | null {
     // If the first value is zero, return null (i.e. no fault)
-    if (!data || parseInt(data.values[0], 10) === 0) {
+    if (!data || Math.trunc(data.value) === 0) {
       return null;
     }
 

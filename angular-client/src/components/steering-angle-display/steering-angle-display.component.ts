@@ -27,7 +27,7 @@ export class SteeringAngleDisplayComponent implements OnInit {
       .get(topics.steeringAngle())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.steeringAngle = floatPipe(value.values[0]);
+        this.steeringAngle = floatPipe(value.value);
       });
   }
 }

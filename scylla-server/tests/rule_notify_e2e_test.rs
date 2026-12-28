@@ -133,7 +133,7 @@ async fn rule_added_over_rest_notifies_its_socket_client() {
         .expect("no rule_notify within timeout");
     assert_eq!(notification["id"], RULE_ID);
     assert_eq!(notification["topic"], TOPIC);
-    assert_eq!(notification["values"], json!([42.0]));
+    assert_eq!(notification["value"], json!(42.0));
 
     socket.close().await;
 }

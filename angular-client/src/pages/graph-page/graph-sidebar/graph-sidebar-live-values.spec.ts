@@ -94,7 +94,7 @@ describe('graph sidebar live values', () => {
 
   it("shows a row's latest value as soon as its parent is expanded when something else reads it, not N/A", async () => {
     const graph = storage.get('VCU/CarState/speed').subscribe();
-    storage.addValue('VCU/CarState/speed', { values: ['12.5'], time: '0', unit: 'mph' });
+    storage.addValue('VCU/CarState/speed', { value: 12.5, time: '0', unit: 'mph' });
     await click('VCU');
     await click('CarState');
     const row = [...fixture.nativeElement.querySelectorAll('[role="treeitem"]')].find(

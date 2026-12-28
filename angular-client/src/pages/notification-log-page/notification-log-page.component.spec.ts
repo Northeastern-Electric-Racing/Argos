@@ -16,7 +16,7 @@ describe('NotificationLogPageComponent', () => {
     await TestBed.configureTestingModule({ imports: [NotificationLogPageComponent] }).compileComponents();
     log = TestBed.inject(NotificationLogService);
     for (const id of ['cold', 'warm', 'hot'])
-      log.addNotification({ id, topic: 'BMS/Pack/Voltage', values: [1, 2], time: new Date(0).toISOString() });
+      log.addNotification({ id, topic: 'BMS/Pack/Voltage', value: 1, time: new Date(0).toISOString() });
     fixture = TestBed.createComponent(NotificationLogPageComponent);
     fixture.autoDetectChanges();
     await fixture.whenStable();

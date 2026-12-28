@@ -462,9 +462,7 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
               return;
             }
 
-            const newPoints: GraphData[][] = value.values.map((val) => {
-              return [{ x: +value.time, y: +val }];
-            });
+            const newPoints: GraphData[][] = [[{ x: +value.time, y: value.value }]];
 
             target.updates.next(newPoints);
           });
@@ -530,16 +528,9 @@ export default class GraphPageComponent implements OnInit, OnDestroy {
 
       dataQueryResponse.data.pipe(takeUntil(this.dataTypeChange$), takeUntilDestroyed(this.destroyRef)).subscribe((data) => {
         if (data) {
-          const graphData: GraphData[][] = [];
-          data.forEach((dataValue) => {
-            dataValue.values.forEach((val, i) => {
-              if (graphData[i]) {
-                graphData[i].push({ x: +dataValue.time, y: +val });
-              } else {
-                graphData[i] = [{ x: +dataValue.time, y: +val }];
-              }
-            });
-          });
+          // one series, as each datapoint has one value
+          const graphData: GraphData[][] =
+            data.length === 0 ? [] : [data.map((dataValue) => ({ x: +dataValue.time, y: dataValue.value }))];
 
           let target = this.selectedDataTypeValuesSubject.find((s) => s.label === dataType.name);
 

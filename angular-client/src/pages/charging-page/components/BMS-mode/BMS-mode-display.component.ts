@@ -28,7 +28,7 @@ export default class BMSModeDisplayComponent implements OnInit {
     {
       topic: topics.bmsMode(),
       onValue: (value) => {
-        this.bmsMode = floatPipe(value.values[0]) as BMSMODE;
+        this.bmsMode = floatPipe(value.value) as BMSMODE;
       }
     }
   ];

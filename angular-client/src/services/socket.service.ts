@@ -74,12 +74,12 @@ export default class SocketService {
         storage.setCurrentRunId(data.runId);
 
         const key = data.name;
-        const newValue: DataValue = { values: data.values, time: data.timestamp.toString(), unit: data.unit };
+        const newValue: DataValue = { value: data.value, time: data.timestamp.toString(), unit: data.unit };
         storage.addValue(key, newValue);
         if (Date.now() - this.lastLatencyTimestamp > 1000) {
           const latency = Date.now() - data.timestamp;
           storage.addValue(topics.latency(), {
-            values: [latency.toString()],
+            value: latency,
             time: data.timestamp.toString(),
             unit: 'ms'
           });
@@ -105,7 +105,7 @@ export default class SocketService {
         storage.setCurrentRunId(data.runId);
 
         const key = data.name;
-        const newValue: DataValue = { values: data.values, time: data.timestamp.toString(), unit: data.unit };
+        const newValue: DataValue = { value: data.value, time: data.timestamp.toString(), unit: data.unit };
         storage.addValue(key, newValue);
       } catch (error) {
         if (error instanceof Error) this.sendError(error.message);

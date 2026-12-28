@@ -62,7 +62,7 @@ export default class ChargingPageMobileComponent implements OnInit, OnDestroy {
       .get(topics.location())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        [this.location] = value.values || ['No Location Set'];
+        this.location = String(value.value);
       });
   }
 

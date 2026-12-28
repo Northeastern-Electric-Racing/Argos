@@ -22,7 +22,7 @@ export default class PackTempComponent implements OnInit {
     {
       topic: topics.packTemp(),
       onValue: (value) => {
-        this.packTemp = floatPipe(value.values[0]);
+        this.packTemp = floatPipe(value.value);
       }
     }
   ];

@@ -20,7 +20,7 @@ use tracing::trace;
 use tracing::warn;
 
 use crate::rule_structs::BiMapRemoveResult::{NothingToRemove, RemovedOnly, RemovedWithCleanUp};
-use crate::{ClientData, DataValue, serialize_as_values};
+use crate::{ClientData, DataValue};
 
 /// The variable a rule's expression reads the topic's value as, e.g. `value > 5.0`
 pub const VALUE_VARIABLE: &str = "value";
@@ -221,8 +221,6 @@ impl Borrow<String> for Topic {
 pub struct RuleNotification {
     pub id: RuleId,
     pub topic: Topic,
-    /// Sent to the client as `values: [value]`
-    #[serde(rename = "values", serialize_with = "serialize_as_values")]
     pub value: DataValue,
     pub time: DateTime<Utc>,
 }

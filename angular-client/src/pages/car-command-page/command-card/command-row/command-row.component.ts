@@ -35,13 +35,13 @@ export default class CommandRowComponent implements OnInit {
   protected readonly max = 1_000_000;
 
   protected inputId = computed(() => this.row().dataType.name.replaceAll('/', '-') + '-input');
-  protected currentValue = signal<string | undefined>(undefined);
+  protected currentValue = signal<number | undefined>(undefined);
 
   ngOnInit() {
     this.storage
       .get(this.row().dataType.name)
       .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((dv) => this.currentValue.set(dv?.values?.[0]));
+      .subscribe((dv) => this.currentValue.set(dv?.value));
   }
 
   /**

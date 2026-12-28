@@ -26,10 +26,10 @@ export class SegmentSummaryComponent implements OnInit {
   private bindings = computed<TopicBinding[]>(() => {
     const keys = segmentInfo(this.segmentNumber());
     return [
-      { topic: keys.segmentTempKey, onValue: (value) => (this.temperature = parseFloat(value.values[0])) },
-      { topic: keys.alphaChipTempKey, onValue: (value) => (this.alphaChipTemp = parseFloat(value.values[0])) },
-      { topic: keys.betaChipTempKey, onValue: (value) => (this.betaChipTemp = parseFloat(value.values[0])) },
-      { topic: keys.voltageKey, onValue: (value) => (this.voltage = parseFloat(value.values[0])) }
+      { topic: keys.segmentTempKey, onValue: (value) => (this.temperature = value.value) },
+      { topic: keys.alphaChipTempKey, onValue: (value) => (this.alphaChipTemp = value.value) },
+      { topic: keys.betaChipTempKey, onValue: (value) => (this.betaChipTemp = value.value) },
+      { topic: keys.voltageKey, onValue: (value) => (this.voltage = value.value) }
     ];
   });
   graphTopics = computed(() => graphTopicsOf(this.bindings()));

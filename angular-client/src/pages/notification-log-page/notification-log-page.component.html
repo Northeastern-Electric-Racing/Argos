@@ -46,10 +46,10 @@
           <th cdk-header-cell *cdkHeaderCellDef [class]="th" class="w-[35%]">Topic</th>
           <td cdk-cell *cdkCellDef="let entry" [class]="td">{{ entry.notification.topic }}</td>
         </ng-container>
-        <ng-container cdkColumnDef="values">
-          <th cdk-header-cell *cdkHeaderCellDef [class]="th" class="w-1/5">Values</th>
+        <ng-container cdkColumnDef="value">
+          <th cdk-header-cell *cdkHeaderCellDef [class]="th" class="w-1/5">Value</th>
           <td cdk-cell *cdkCellDef="let entry" [class]="td" class="tabular-nums">
-            {{ entry.notification.values.join(', ') }}
+            {{ entry.notification.value }}
           </td>
         </ng-container>
         <ng-container cdkColumnDef="time">

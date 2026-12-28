@@ -19,7 +19,7 @@ export default class SpeedDisplayComponent implements OnInit {
     {
       topic: topics.speed(),
       onValue: (value) => {
-        this.speed = parseInt(value.values[0]);
+        this.speed = Math.trunc(value.value);
       }
     }
   ];

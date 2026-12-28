@@ -26,7 +26,7 @@ fn test_downsampling_sampling_rate_calculation() {
 }
 
 #[test]
-fn a_datapoint_reaches_the_client_as_a_one_value_array() {
+fn a_datapoint_reaches_the_client_as_one_typed_value() {
     let datapoint = |value| ClientData {
         run_id: 1,
         name: "DTI/RPM/ERPM".to_owned(),
@@ -38,12 +38,9 @@ fn a_datapoint_reaches_the_client_as_a_one_value_array() {
 
     // ints stay exact JSON integers, past where an f32 rounds
     assert_eq!(
-        json(DataValue::Int(16_777_217))["values"],
-        serde_json::json!([16_777_217])
+        json(DataValue::Int(16_777_217))["value"],
+        serde_json::json!(16_777_217)
     );
-    assert_eq!(
-        json(DataValue::Float(1.5))["values"],
-        serde_json::json!([1.5])
-    );
+    assert_eq!(json(DataValue::Float(1.5))["value"], serde_json::json!(1.5));
     assert_eq!(json(DataValue::Int(3))["runId"], serde_json::json!(1));
 }

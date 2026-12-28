@@ -36,7 +36,7 @@ export class SegmentOverviewComponent implements OnInit {
         .get(info[key])
         .pipe(takeUntilDestroyed(this.destroyRef))
         .subscribe((v) => {
-          configs[i] = { ...configs[i], value: parseFloat(v.values[0]) };
+          configs[i] = { ...configs[i], value: v.value };
           this.statConfigs.set([...configs]);
         });
     });

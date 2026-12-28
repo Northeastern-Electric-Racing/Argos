@@ -67,7 +67,7 @@ export class ChipFaultsComponent implements OnInit {
         .get(topics.chipFault(segment, chip, faultName))
         .pipe(takeUntil(this.dataChange$), takeUntilDestroyed(this.destroyRef))
         .subscribe((data) => {
-          if (parseInt(data.values[0]) === 0) return;
+          if (Math.trunc(data.value) === 0) return;
           const fault = this.chipFaultPipe.transform(data, chip, segment, faultName);
           if (!fault) return;
           this.chipFaults.update((faults) => [fault, ...faults].slice(0, 50));

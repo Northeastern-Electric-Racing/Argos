@@ -335,12 +335,12 @@ fn decode_data_msg(
     }
 
     // look at data after topic as if we dont have a topic the protobuf is useless anyways
-    let Ok(mut data) = serverdata::ServerData::parse_from_bytes(payload) else {
+    let Ok(data) = serverdata::ServerData::parse_from_bytes(payload) else {
         warn!("Could not parse message payload:{:?}", topic);
         return (false, None);
     };
 
-    let Some(value) = data.data.take().map(DataValue::from) else {
+    let Some(value) = data.data.map(DataValue::from) else {
         warn!("Message has no value, discarding: {}", topic);
         return (false, None);
     };

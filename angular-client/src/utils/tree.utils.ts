@@ -17,9 +17,9 @@ export interface TreeNode<T = unknown> {
 /** A tree node's data. Its live value is not part of it: the leaf's row reads that while it is rendered (topic-live-value). */
 export type TreeNodeData = Node;
 
-/** Formats a topic's value for a tree row: its first value to `precision` places plus its unit, or N/A. */
+/** Formats a topic's value for a tree row: its value to `precision` places plus its unit, or N/A. */
 export function formatLiveValue(value: DataValue | undefined, precision = 3): string {
-  const num = value?.values?.length ? decimalPipe(value.values[0], precision) : NaN;
+  const num = value ? decimalPipe(value.value, precision) : NaN;
   return Number.isNaN(num) ? 'N/A' : num.toFixed(precision) + (value?.unit ?? '');
 }
 

@@ -7,7 +7,7 @@ use crate::{
     lap_timing::{GeoPoint, TimingLine},
 };
 
-/// Use this struct when querying data
+/// A datapoint, as queried and as inserted
 #[derive(Debug, Identifiable, Insertable, Selectable, Serialize, AsChangeset, Queryable)]
 #[diesel(table_name = crate::schema::data)]
 #[diesel(belongs_to(DataType, foreign_key = dataTypeName))]
@@ -29,20 +29,6 @@ impl Data {
     pub fn value(&self) -> Option<DataValue> {
         DataValue::from_columns(self.float_value, self.int_value)
     }
-}
-
-/// Use this struct when inserting data
-#[derive(Insertable)]
-#[diesel(table_name = crate::schema::data)]
-#[diesel(belongs_to(DataType, foreign_key = dataTypeName))]
-#[diesel(check_for_backend(diesel::pg::Pg))]
-#[diesel(primary_key(dataTypeName, time))]
-pub struct DataInsert {
-    pub dataTypeName: String,
-    pub time: i64,
-    pub runId: i32,
-    pub float_value: Option<f32>,
-    pub int_value: Option<i32>,
 }
 
 #[derive(Queryable, Debug, Identifiable, Insertable, Selectable, Serialize, AsChangeset)]

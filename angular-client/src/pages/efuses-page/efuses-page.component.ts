@@ -41,9 +41,8 @@ export default class EfusesPageComponent {
   // LV Battery chip data for the status bar. Warning is driven purely by the firmware
   // low-voltage fault flag (never a hardcoded voltage cutoff); this is the physical LV
   // battery (VCU/LV/voltage), distinct from the LV eFuse card (VCU/eFuses/LV/Voltage).
-  readonly voltage = toSignal(this.storage.get(EFUSE_TOPICS.VCU.LV.Voltage).pipe(map((v) => parseFloat(v.values[0]))));
-  readonly faulted = toSignal(
-    this.storage.get(EFUSE_TOPICS.VCU.LV.LowVoltageFault).pipe(map((v) => Number(v.values[0]) === 1)),
-    { initialValue: false }
-  );
+  readonly voltage = toSignal(this.storage.get(EFUSE_TOPICS.VCU.LV.Voltage).pipe(map((v) => v.value)));
+  readonly faulted = toSignal(this.storage.get(EFUSE_TOPICS.VCU.LV.LowVoltageFault).pipe(map((v) => v.value === 1)), {
+    initialValue: false
+  });
 }

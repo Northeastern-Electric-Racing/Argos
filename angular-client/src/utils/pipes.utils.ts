@@ -13,14 +13,14 @@ export const convertUTCtoLocal = (utcTimeInMs: number): number => {
   return localTimeInMs;
 };
 
-export const floatPipe = (value: string): number => {
-  return Math.round(parseFloat(value));
+export const floatPipe = (value: number): number => {
+  return Math.round(value);
 };
 
 //rounds number to specified number of decimal places (defaults to 1)
-export const decimalPipe = (value: string, places: number = 1): number => {
+export const decimalPipe = (value: number, places: number = 1): number => {
   const decimalMultiplier = 10 ** places;
-  return Math.round(parseFloat(value) * decimalMultiplier) / decimalMultiplier;
+  return Math.round(value * decimalMultiplier) / decimalMultiplier;
 };
 
 export const formatDisplayValue = (value: number | undefined, precision: number, unit: string): string =>
