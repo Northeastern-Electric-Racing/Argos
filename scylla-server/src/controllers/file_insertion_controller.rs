@@ -1,7 +1,6 @@
 use axum::{
     Extension,
     extract::{Multipart, State},
-    http::StatusCode,
 };
 use axum_macros::debug_handler;
 use chrono::DateTime;
@@ -56,6 +55,7 @@ pub async fn insert_logger_file(
             continue;
         };
         let mut count_bad_run = 0usize;
+        let mut count_no_value = 0usize;
         let mut insertable_data: Vec<ClientData> = Vec::new();
         {
             // this cannot be used across an await, hence scoped
@@ -64,15 +64,10 @@ pub async fn insert_logger_file(
                 match stream.read_message::<playback_data::PlaybackData>() {
                     Ok(f) => {
                         trace!("Decoded file msg: {}", f);
-                        // every logger file is in the typed format, so a message without a value is a bad file
+                        // a message without a value is skipped and counted, rather than failing the whole file
                         let Some(value) = f.data.map(DataValue::from) else {
-                            return Err(ScyllaError::HttpError(
-                                StatusCode::UNPROCESSABLE_ENTITY,
-                                format!(
-                                    "Logger file message on {} at {}us has no value, so the file is not in the typed format",
-                                    f.topic, f.time_us
-                                ),
-                            ));
+                            count_no_value += 1;
+                            continue;
                         };
                         let f = if let Some(a) = run_rng.get(&f.time_us) {
                             ClientData {
@@ -101,6 +96,12 @@ pub async fn insert_logger_file(
             insertable_data.len(),
             count_bad_run
         );
+        if count_no_value > 0 {
+            warn!(
+                "Skipped {} points with no value; the file may not be in the typed format.",
+                count_no_value
+            );
+        }
         if let Err(err) = batcher.send(insertable_data).await {
             warn!("Error sending logger file insert data to batcher! {}", err);
         }

@@ -13,10 +13,6 @@ export const convertUTCtoLocal = (utcTimeInMs: number): number => {
   return localTimeInMs;
 };
 
-export const floatPipe = (value: number): number => {
-  return Math.round(value);
-};
-
 //rounds number to specified number of decimal places (defaults to 1)
 export const decimalPipe = (value: number, places: number = 1): number => {
   const decimalMultiplier = 10 ** places;

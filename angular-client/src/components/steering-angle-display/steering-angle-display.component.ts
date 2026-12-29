@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, DestroyRef } from '
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
-import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../info-background/info-background.component';
 import TypographyComponent from '../typography/typography.component';
 
@@ -27,7 +26,7 @@ export class SteeringAngleDisplayComponent implements OnInit {
       .get(topics.steeringAngle())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.steeringAngle = floatPipe(value.value);
+        this.steeringAngle = Math.round(value.value);
       });
   }
 }

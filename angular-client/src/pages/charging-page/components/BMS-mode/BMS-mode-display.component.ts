@@ -2,7 +2,6 @@ import { ChangeDetectionStrategy, Component, OnInit, inject, DestroyRef } from '
 import Storage from 'src/services/storage.service';
 import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
-import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
 import TypographyComponent from 'src/components/typography/typography.component';
 import VStackComponent from 'src/components/vstack/vstack.component';
@@ -28,7 +27,7 @@ export default class BMSModeDisplayComponent implements OnInit {
     {
       topic: topics.bmsMode(),
       onValue: (value) => {
-        this.bmsMode = floatPipe(value.value) as BMSMODE;
+        this.bmsMode = Math.round(value.value) as BMSMODE;
       }
     }
   ];
