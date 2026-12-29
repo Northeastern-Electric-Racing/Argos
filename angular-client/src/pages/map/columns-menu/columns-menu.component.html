@@ -1,0 +1,38 @@
+@if (shown()) {
+  <button
+    type="button"
+    uiIconButton
+    size="sm"
+    aria-label="Topics"
+    title="Topics"
+    aria-haspopup="dialog"
+    [attr.aria-expanded]="popover.isOpen()"
+    (click)="popover.toggle($event)"
+  >
+    <ui-icon name="view_column" />
+  </button>
+  <ui-popover #popover ariaLabel="Topics">
+    <!-- Wide enough that every name stays on one line, with room to spare -->
+    <div class="flex w-54 flex-col p-1">
+      <!-- Buttons, not labels: Firefox ignores a click on a label that slips over 2px, as a trackpad's often does. Argos's
+           checkbox draws the box; inert, so the button is the one control and takes a click on the box too -->
+      @for (column of columns(); track column.id) {
+        <button
+          type="button"
+          role="checkbox"
+          [attr.aria-checked]="column.shown"
+          [class]="itemClass"
+          class="border-0 bg-transparent"
+          (click)="toggle(column.id)"
+        >
+          <input type="checkbox" inert [class]="checkboxClass" [checked]="column.shown" />{{ column.name }}
+        </button>
+      }
+      <div role="separator" [class]="separatorClass"></div>
+      <!-- Small and bold, so it reads as an action on the columns, not as one more of them -->
+      <button type="button" [class]="itemClass" class="border-0 bg-transparent" (click)="reset(); popover.hide()">
+        <span class="text-xs font-bold">Reset to default</span>
+      </button>
+    </div>
+  </ui-popover>
+}

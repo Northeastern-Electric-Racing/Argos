@@ -33,7 +33,7 @@ describe('EfuseCardComponent', () => {
     const fixture = TestBed.createComponent(EfuseCardComponent);
     fixture.componentRef.setInput('efuseName', name);
     fixture.componentRef.setInput('efuseTopicKey', name);
-    fixture.componentRef.setInput('commandKey', name);
+    fixture.componentRef.setInput('commandKey', `eFuse_${name}`);
     fixture.componentRef.setInput('maxCurrent', '1');
     fixture.componentRef.setInput('lockMode', lockMode);
     fixture.autoDetectChanges();
@@ -55,7 +55,7 @@ describe('EfuseCardComponent', () => {
 
   it("follows Calypso's state", async () => {
     const { fixture, pressed } = await setup(EfuseLockMode.Unlocked, 'Brake');
-    storage.publish('CMD_STATE/eFuses/Brake', 0);
+    storage.publish('CMD_STATE/eFuse_Brake/state', 0);
     await fixture.whenStable();
     expect(pressed()).toEqual(['ON']);
   });
@@ -81,7 +81,7 @@ describe('EfuseCardComponent', () => {
       await fixture.whenStable();
 
       expect(fetchSpy).toHaveBeenCalledTimes(1);
-      expect(String(fetchSpy.mock.calls[0][0])).toContain('/config/set/Shutdown?data=0');
+      expect(String(fetchSpy.mock.calls[0][0])).toContain('/config/set/eFuse_Shutdown?data=0');
       expect(lock()!.getAttribute('aria-pressed')).toBe('true');
       expect(position('OFF').disabled).toBe(true);
       // The pressed button is disabled under it: focus goes to the lock, never to <body>.
@@ -95,7 +95,7 @@ describe('EfuseCardComponent', () => {
       expect(lock()).toBeNull();
       position('ON').click();
       await fixture.whenStable();
-      expect(String(fetchSpy.mock.calls[0][0])).toContain('/config/set/Brake?data=0');
+      expect(String(fetchSpy.mock.calls[0][0])).toContain('/config/set/eFuse_Brake?data=0');
       expect(position('ON').disabled).toBe(false);
     });
 

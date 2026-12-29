@@ -1,40 +1,88 @@
 import { GeoJSONSource, LayerSpecification, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import Theme from 'src/services/theme.service';
-import { Coordinate, Fix, Track } from './types.utils';
+import { Coordinate, Fix, TimingLine, Track } from './types.utils';
 
 export const LINES = [
   { kind: 'start', field: 'startLine', color: Theme.battteryHigh, label: 'Start line' },
   { kind: 'finish', field: 'finishLine', color: Theme.accent, label: 'Finish line' }
 ] as const;
 export type LineSpec = (typeof LINES)[number];
+export const LINE_ENDS: (keyof TimingLine)[] = ['a', 'b'];
 
 const toLngLat = (point: Coordinate): [number, number] => [point.lon, point.lat];
 
 export const fromLngLat = ({ lng, lat }: { lng: number; lat: number }): Coordinate => ({ lat, lon: lng });
 
-// Don't draw a straight line across missing GPS, e.g. a dropout. A long Run's stored trace comes back as every nth fix,
-// so a gap only counts as missing GPS if it is well over its neighbours.
-const MIN_MISSING_GPS_MS = 2_000;
-const MISSING_GPS_SPACINGS = 3;
+// Fixes come 10 times a second. Any further apart than this, and the car's way between them is unknown: a straight line
+// across would cut a corner or the infield. scylla leaves a lap untimed for as long a gap (DROPOUT_MS), if the car also
+// moved over 10 m in it.
+const MISSING_GPS_MS = 2_000;
+
+/** Whether GPS is missing between the fix at `index` and the one before it */
+const missingGpsBefore = (trace: Fix[], index: number) => trace[index].timeMs - trace[index - 1].timeMs > MISSING_GPS_MS;
 
 export const traceGeoJson = (trace: Fix[]) => {
-  const gapsMs = trace.slice(1).map((fix, index) => fix.timeMs - trace[index].timeMs);
   const lines: [number, number][][] = [];
   trace.forEach((fix, index) => {
-    const neighbourGapMs = Math.min(gapsMs[index - 2] ?? Infinity, gapsMs[index] ?? Infinity);
-    if (index === 0 || gapsMs[index - 1] > Math.max(MIN_MISSING_GPS_MS, MISSING_GPS_SPACINGS * neighbourGapMs))
-      lines.push([]);
+    if (index === 0 || missingGpsBefore(trace, index)) lines.push([]);
     lines.at(-1)?.push(toLngLat(fix));
   });
   return { type: 'Feature' as const, properties: {}, geometry: { type: 'MultiLineString' as const, coordinates: lines } };
 };
 
-export const pointGeoJson = (point: Coordinate | null) => ({
-  type: 'FeatureCollection' as const,
-  features: point
-    ? [{ type: 'Feature' as const, properties: {}, geometry: { type: 'Point' as const, coordinates: toLngLat(point) } }]
-    : []
+/**
+ * A trace as one line, gaps and all, for a line-gradient: along a line in several parts, MapLibre measures each part
+ * from its own start. traceGeoJson leaves a GPS gap out; here gradientStops clears it instead.
+ */
+export const lineGeoJson = (trace: Fix[]) => ({
+  type: 'Feature' as const,
+  properties: {},
+  geometry: { type: 'LineString' as const, coordinates: trace.map(toLngLat) }
 });
+
+// The share of the line's length over which a GPS gap's ends fade to clear: too short to see
+const GAP_EDGE = 1e-6;
+const CLEAR = 'rgba(0, 0, 0, 0)';
+
+/**
+ * The stops of a line-gradient along lineGeoJson's line, as MapLibre takes them: how far along the line (0 to 1) then a
+ * color, for each fix, and clear across a GPS gap. They must rise, so a fix no further along than the last (a car
+ * standing still) adds none. None for a line with no length.
+ */
+export const gradientStops = (trace: Fix[], color: (fix: Fix) => string): (number | string)[] => {
+  const along = [0];
+  trace.slice(1).forEach((fix, index) => along.push(along[index] + distanceMetres(fix, trace[index])));
+  const length = along[along.length - 1];
+  if (!length) return [];
+  const stops: (number | string)[] = [];
+  let last = -Infinity;
+  const stop = (at: number, css: string) => {
+    if (at <= last) return;
+    stops.push(at, css);
+    last = at;
+  };
+  trace.forEach((fix, index) => {
+    if (index > 0 && missingGpsBefore(trace, index)) {
+      stop(along[index - 1] / length + GAP_EDGE, CLEAR);
+      stop(along[index] / length - GAP_EDGE, CLEAR);
+    }
+    stop(along[index] / length, color(fix));
+  });
+  return stops;
+};
+
+/** The points, each with the properties their layer's paint reads */
+export const pointsGeoJson = (points: Coordinate[], properties = {}) => ({
+  type: 'FeatureCollection' as const,
+  features: points.map((point) => ({
+    type: 'Feature' as const,
+    properties,
+    geometry: { type: 'Point' as const, coordinates: toLngLat(point) }
+  }))
+});
+
+/** The point, if there is one, with the properties its layer's paint reads */
+export const pointGeoJson = (point: Coordinate | null, properties = {}) => pointsGeoJson(point ? [point] : [], properties);
 
 export const linesGeoJson = (track: Track | null) => ({
   type: 'FeatureCollection' as const,
@@ -84,75 +132,132 @@ const EARTH_RADIUS_M = 6371000;
 const HOVER_RADIUS_PX = 10;
 const metresPerDegree = (EARTH_RADIUS_M * Math.PI) / 180;
 
-const distanceMetres = (point: Coordinate, origin: Coordinate) =>
-  Math.hypot(
-    (point.lon - origin.lon) * Math.cos((origin.lat * Math.PI) / 180) * metresPerDegree,
-    (point.lat - origin.lat) * metresPerDegree
-  );
+type ToScreen = (point: Coordinate) => { x: number; y: number };
+
+/** Metres east and north of `origin` */
+const metresFrom = (point: Coordinate, origin: Coordinate) => [
+  (point.lon - origin.lon) * Math.cos((origin.lat * Math.PI) / 180) * metresPerDegree,
+  (point.lat - origin.lat) * metresPerDegree
+];
+
+const distanceMetres = (point: Coordinate, origin: Coordinate) => Math.hypot(...metresFrom(point, origin));
+
+/** Whether `point` is drawn within a few pixels of the cursor */
+const underCursor = (point: Coordinate, cursor: Coordinate, toScreen: ToScreen) => {
+  const [pointPx, cursorPx] = [toScreen(point), toScreen(cursor)];
+  return Math.hypot(pointPx.x - cursorPx.x, pointPx.y - cursorPx.y) <= HOVER_RADIUS_PX;
+};
+
+// A fix counts as driving only once the car is this far from the last one that did, as scylla measures laps: a parked
+// car's GPS wanders, which would soon add up to kilometers
+const MIN_MOVE_M = 5;
+
+// How many fixes are drawn of where the car stands, 10 seconds of them: the rest only wander around it, and would slow
+// down every redraw while it's parked
+const STANDING_FIXES = 100;
+
+/** The end of the trace: the last `metres` the car drove, and the first fixes of where it has stood since */
+export const lastDriven = (trace: Fix[], metres: number): Fix[] => {
+  let start = trace.length - 1;
+  let counted = trace[start];
+  let left = metres;
+  // The last fix before it came to stand where it is now
+  let stopped = -1;
+  while (start > 0 && left > 0) {
+    start--;
+    const moved = distanceMetres(trace[start], counted);
+    if (moved < MIN_MOVE_M) continue;
+    if (stopped < 0) stopped = start;
+    left -= moved;
+    counted = trace[start];
+  }
+  return trace.slice(Math.max(start, 0), stopped + 1 + STANDING_FIXES);
+};
 
 /** The trace fix under the cursor, if one is drawn within a few pixels of it */
-export const fixAt = <T extends Coordinate>(
-  trace: T[],
-  cursor: Coordinate,
-  toScreen: (point: Coordinate) => { x: number; y: number }
-): T | null => {
+export const fixAt = <T extends Coordinate>(trace: T[], cursor: Coordinate, toScreen: ToScreen): T | null => {
   const fix = trace.reduce<T | null>(
     (nearest, fix) => (!nearest || distanceMetres(fix, cursor) < distanceMetres(nearest, cursor) ? fix : nearest),
     null
   );
-  if (!fix) return null;
-  const [fixPx, cursorPx] = [toScreen(fix), toScreen(cursor)];
-  return Math.hypot(fixPx.x - cursorPx.x, fixPx.y - cursorPx.y) <= HOVER_RADIUS_PX ? fix : null;
+  return fix && underCursor(fix, cursor, toScreen) ? fix : null;
 };
 
-const OVERLAY_SOURCES = ['trace', 'lines', 'car', 'draft'] as const;
-type OverlaySource = (typeof OVERLAY_SOURCES)[number];
+/**
+ * The point on the lines nearest the cursor, if it's drawn within a few pixels of it: between two fixes, its time as
+ * far between theirs. None in a GPS gap, where no line is drawn.
+ */
+export const pointOnLines = (lines: Fix[][], cursor: Coordinate, toScreen: ToScreen): Fix | null => {
+  let nearest: { fix: Fix; metres: number } | null = null;
+  for (const line of lines)
+    for (let index = 1; index < line.length; index++) {
+      if (missingGpsBefore(line, index)) continue;
+      const [from, to] = [line[index - 1], line[index]];
+      const [[fromX, fromY], [toX, toY]] = [metresFrom(from, cursor), metresFrom(to, cursor)];
+      const [stepX, stepY] = [toX - fromX, toY - fromY];
+      // How far from `from` to `to` the point nearest the cursor is, from 0 to 1
+      const along = Math.min(Math.max(-(fromX * stepX + fromY * stepY) / (stepX ** 2 + stepY ** 2 || 1), 0), 1);
+      const metres = Math.hypot(fromX + along * stepX, fromY + along * stepY);
+      if (nearest && metres >= nearest.metres) continue;
+      const between = (start: number, end: number) => start + (end - start) * along;
+      nearest = {
+        metres,
+        fix: { lat: between(from.lat, to.lat), lon: between(from.lon, to.lon), timeMs: between(from.timeMs, to.timeMs) }
+      };
+    }
+  return nearest && underCursor(nearest.fix, cursor, toScreen) ? nearest.fix : null;
+};
 
-export const setOverlay = (
+/** The index of the trace's first fix after `timeMs`: a binary search, as the trace holds 6,000 fixes */
+const firstAfter = (trace: Fix[], timeMs: number) => {
+  let [low, high] = [0, trace.length];
+  while (low < high) {
+    const middle = Math.floor((low + high) / 2);
+    if (trace[middle].timeMs <= timeMs) low = middle + 1;
+    else high = middle;
+  }
+  return low;
+};
+
+/**
+ * Where the car was at `timeMs`: on the straight line between the fixes either side, as far along as the time is. Nothing
+ * in a GPS gap, where the trace draws no line, or past the trace's ends
+ */
+const traceAt = (trace: Fix[], timeMs: number): Fix[] => {
+  const index = firstAfter(trace, timeMs);
+  const [before, after] = [trace[index - 1], trace[index]];
+  if (before?.timeMs === timeMs) return [before];
+  if (!before || !after || missingGpsBefore(trace, index)) return [];
+  const along = (timeMs - before.timeMs) / (after.timeMs - before.timeMs);
+  const between = (start: number, end: number) => start + (end - start) * along;
+  return [{ lat: between(before.lat, after.lat), lon: between(before.lon, after.lon), timeMs }];
+};
+
+/** The trace from `fromMs` to `toMs`, its ends where the car was then, as a lap starts and ends between two fixes */
+export const traceBetween = (trace: Fix[], fromMs: number, toMs: number): Fix[] => [
+  ...traceAt(trace, fromMs),
+  ...trace.slice(firstAfter(trace, fromMs), firstAfter(trace, toMs)),
+  ...traceAt(trace, toMs)
+];
+
+/** Whether two sets of lines run through the same points: checked on every fix, so cheaper than comparing their JSON */
+export const sameLines = (left: Fix[][], right: Fix[][]) =>
+  left.length === right.length &&
+  left.every(
+    (line, index) =>
+      line.length === right[index].length &&
+      line.every(({ lat, lon, timeMs }, at) => {
+        const other = right[index][at];
+        return lat === other.lat && lon === other.lon && timeMs === other.timeMs;
+      })
+  );
+
+/** Fills one of the map's GeoJSON sources, if the map has loaded */
+export const setOverlay = <S extends string>(
   map: MapLibreMap | undefined,
-  source: OverlaySource,
+  source: S,
   data: Parameters<GeoJSONSource['setData']>[0]
 ) => map?.getSource<GeoJSONSource>(source)?.setData(data);
-
-const OVERLAY_LAYERS: LayerSpecification[] = [
-  {
-    id: 'trace',
-    type: 'line',
-    source: 'trace',
-    layout: { 'line-join': 'round', 'line-cap': 'round' },
-    paint: { 'line-color': Theme.fgMuted, 'line-width': 7 }
-  },
-  ...LINES.map(
-    ({ kind, color }): LayerSpecification => ({
-      id: `${kind}-line`,
-      type: 'line',
-      source: 'lines',
-      filter: ['==', ['get', 'kind'], kind],
-      layout: { 'line-cap': 'round' },
-      paint: { 'line-color': color, 'line-width': 4 }
-    })
-  ),
-  {
-    id: 'draft-line',
-    type: 'line',
-    source: 'draft',
-    filter: ['==', ['geometry-type'], 'LineString'],
-    paint: { 'line-color': Theme.fg, 'line-width': 2, 'line-dasharray': [2, 2] }
-  },
-  {
-    id: 'draft-end',
-    type: 'circle',
-    source: 'draft',
-    filter: ['==', ['geometry-type'], 'Point'],
-    paint: { 'circle-radius': 6, 'circle-color': Theme.fg, 'circle-stroke-color': Theme.page, 'circle-stroke-width': 2 }
-  },
-  {
-    id: 'car',
-    type: 'circle',
-    source: 'car',
-    paint: { 'circle-radius': 7, 'circle-color': Theme.accent, 'circle-stroke-color': Theme.fg, 'circle-stroke-width': 2 }
-  }
-];
 
 const BASEMAP_COLORS = {
   earth: '#1b1b1b',
@@ -218,19 +323,39 @@ const BASEMAP_LAYERS: LayerSpecification[] = [
   }
 ];
 
-// The overlays start empty and setOverlay fills them; the basemap is fetched by utils/fetch-basemap.sh and built into
-// the client, so the map needs no internet.
-export const MAP_STYLE: StyleSpecification = {
+/**
+ * What a map page draws over the basemap: GeoJSON sources, empty until setOverlay fills them, and their style layers.
+ * `lineMetrics` names the source whose lines are measured, how far along each point is, which a line-gradient needs. It
+ * keeps every point of them (tolerance 0): a gradient's colors are placed by the whole line's length, and MapLibre would
+ * otherwise drop the wander of a stopped car's GPS, which sets the colors after a stop many meters off.
+ */
+export type OverlayStyle<S extends string = string> = {
+  sources: readonly S[];
+  layers: LayerSpecification[];
+  lineMetrics?: S;
+};
+
+// The basemap is fetched by utils/fetch-basemap.sh and built into the client, so the map needs no internet.
+export const mapStyle = (overlays: OverlayStyle[]): StyleSpecification => ({
   version: 8,
   sources: {
     basemap: { type: 'vector', url: 'pmtiles:///assets/map/basemap.pmtiles' },
     ...Object.fromEntries(
-      OVERLAY_SOURCES.map((source) => [source, { type: 'geojson', data: { type: 'FeatureCollection', features: [] } }])
+      overlays.flatMap(({ sources, lineMetrics }) =>
+        sources.map((source) => [
+          source,
+          {
+            type: 'geojson',
+            data: { type: 'FeatureCollection', features: [] },
+            ...(source === lineMetrics && { lineMetrics: true, tolerance: 0 })
+          }
+        ])
+      )
     )
   },
   layers: [
     { id: 'background', type: 'background', paint: { 'background-color': Theme.page } },
     ...BASEMAP_LAYERS,
-    ...OVERLAY_LAYERS
+    ...overlays.flatMap(({ layers }) => layers)
   ]
-};
+});

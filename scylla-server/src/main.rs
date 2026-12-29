@@ -22,7 +22,7 @@ use scylla_server::{
     controllers::{
         self, OutputDirectory, VideoSuffix,
         car_command_controller::{self},
-        data_type_controller, file_insertion_controller,
+        data_type_controller, file_insertion_controller, lap_controller,
         rule_controller::rule_router,
         run_controller, scylla_config_controller, trace_controller, track_controller,
         video_streamer_controller::{self},
@@ -41,6 +41,7 @@ use tokio::{
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use tower::ServiceBuilder;
 use tower_http::{
+    compression::CompressionLayer,
     cors::{Any, CorsLayer},
     trace::TraceLayer,
 };
@@ -292,6 +293,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             siren_receive_socket,
             rules_manager.clone(),
             argos_inserter.clone(),
+            live_run.clone(),
             io,
         );
         task_tracker.spawn(async move {
@@ -370,6 +372,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 )
                 .route("/tracks/delete/{id}", post(track_controller::delete_track))
                 .route("/trace/{runId}", get(trace_controller::get_trace))
+                .route(
+                    "/laps/{runId}/{startMs}/{endMs}",
+                    get(lap_controller::get_lap),
+                )
+                // zipped, as 10 minutes of fixes are nearly half a MB, sent again each time a laptop's Wi-Fi drops
+                .layer(CompressionLayer::new())
                 .layer(Extension(argos_pool))
                 .layer(Extension(tracks_changed))
                 .layer(Extension(live_run)),

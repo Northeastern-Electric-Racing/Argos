@@ -81,8 +81,9 @@ async fn test_a_runs_laps_are_saved_when_the_next_run_starts() -> Result<(), Scy
     // the handler loads the tracks as it starts
     tokio::time::sleep(Duration::from_millis(200)).await;
 
-    // run 3 crosses the start line at 3.5 s and 7.5 s, one 4 s lap; then run 4 starts
-    for second in 0..=8 {
+    // run 3 crosses the start line at 3.5 s and 7.5 s, one 4 s lap, then again in 4 s without GPS, a lap that isn't saved;
+    // then run 4 starts
+    for second in (0..=8).chain([12]) {
         for half in gps(3, second) {
             data_send.send(half).unwrap();
         }

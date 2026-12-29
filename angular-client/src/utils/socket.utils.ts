@@ -15,6 +15,25 @@ export type DataValue = {
 };
 
 /**
+ * How the server downsampled the points of a run data response
+ */
+export type DownsamplingInfo = {
+  isDownsampled: boolean;
+  samplingRate: number;
+  originalCount: number;
+  returnedCount: number;
+};
+
+/**
+ * The response of the run data endpoint: a data type's points in one run,
+ * with the downsampling applied to them
+ */
+export type RunData = {
+  downsampling: DownsamplingInfo;
+  points: DataValue[];
+};
+
+/**
  * The format of a message sent from the server
  */
 export type ServerData = {

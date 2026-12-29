@@ -2,7 +2,7 @@ import { cx, tw } from './tw';
 
 /*
  * The tile grid that replaces 814's 6-column mat-grid-list (15px gutters): `tileGridClass()` on the grid,
- * `gridTileClass(cols, rows)` on each tile. Rows are 1.5rem (`md`, the lap timer, BMS and landing) or 1.2rem
+ * `gridTileClass(cols, rows)` on each tile. Rows are 1.5rem (`md`, BMS and landing) or 1.2rem
  * (`{ rows: 'sm' }`, the charging page's rowHeight). A tile spans whole columns and rows and centres its content;
  * it clips anything larger, as mat-grid-tile did, unless `{ clip: false }` (the BMS pages' tiles let their
  * content spill). The span lists are complete literal classes, so Tailwind sees each one: a span no page uses
@@ -30,16 +30,13 @@ const colSpans = {
 } as const;
 const rowSpans = {
   3: tw('row-span-3'),
-  4: tw('row-span-4'),
   5: tw('row-span-5'),
   6: tw('row-span-6'),
   7: tw('row-span-7'),
   8: tw('row-span-8'),
-  9: tw('row-span-9'),
   10: tw('row-span-10'),
   12: tw('row-span-12'),
-  14: tw('row-span-14'),
-  22: tw('row-span-22')
+  14: tw('row-span-14')
 } as const;
 
 export type GridColSpan = keyof typeof colSpans;

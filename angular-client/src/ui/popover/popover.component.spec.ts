@@ -1,3 +1,4 @@
+import { OverlayRef } from '@angular/cdk/overlay';
 import { Component, viewChild } from '@angular/core';
 import { TestBed } from '@angular/core/testing';
 import { UiPopoverComponent } from './popover.component';
@@ -98,5 +99,19 @@ describe('UiPopoverComponent', () => {
     const { open } = await setup(false);
     await open();
     expect(document.activeElement).toBe(document.querySelector('[role="dialog"]'));
+  });
+
+  // A trigger that moves without a scroll, as a pin on a panned map, leaves the panel behind until it is asked to follow
+  it('moves the open panel back beside its trigger on reposition(), and does nothing while closed', async () => {
+    const { fixture, open } = await setup();
+    const updatePosition = vi.spyOn(OverlayRef.prototype, 'updatePosition');
+    fixture.componentInstance.pop().reposition();
+    expect(updatePosition).not.toHaveBeenCalled();
+
+    await open();
+    updatePosition.mockClear();
+    fixture.componentInstance.pop().reposition();
+
+    expect(updatePosition).toHaveBeenCalledTimes(1);
   });
 });

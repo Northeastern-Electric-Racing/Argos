@@ -15,7 +15,7 @@
     <efuse-card
       efuseName="Dashboard"
       [efuseTopicKey]="'Dashboard'"
-      commandKey="Dashboard"
+      commandKey="eFuse_Dashboard"
       [maxCurrent]="'3'"
       [lockMode]="EfuseLockMode.Unlocked"
     />
@@ -24,7 +24,7 @@
     <efuse-card
       efuseName="Brake"
       [efuseTopicKey]="'Brake'"
-      commandKey="Brake"
+      commandKey="eFuse_Brake"
       [maxCurrent]="'0.6'"
       [autoDataType]="topics.VCU.Echo.Brake_State"
       [autoLabel]="'Brake State'"
@@ -38,7 +38,7 @@
     <efuse-card
       efuseName="Radfan"
       [efuseTopicKey]="'Radfan'"
-      commandKey="Radfan"
+      commandKey="eFuse_Radfan"
       [maxCurrent]="'2'"
       [autoDataType]="topics.VCU.Echo.Motor_Temp"
       [autoLabel]="'Motor Temp'"
@@ -50,7 +50,7 @@
     <efuse-card
       efuseName="Fanbatt"
       [efuseTopicKey]="'Fanbatt'"
-      commandKey="Fanbatt"
+      commandKey="eFuse_Fanbatt"
       [maxCurrent]="'4'"
       [autoDataType]="topics.VCU.Echo.Battbox_Temp"
       [autoLabel]="'Battbox Temp'"
@@ -62,7 +62,7 @@
     <efuse-card
       efuseName="Pump One"
       [efuseTopicKey]="'PumpOne'"
-      commandKey="PumpOne"
+      commandKey="eFuse_PumpOne"
       [maxCurrent]="'2.5'"
       [autoDataType]="topics.VCU.Echo.Controller_Temp"
       [autoLabel]="'Controller Temp'"
@@ -74,7 +74,7 @@
     <efuse-card
       efuseName="Pump Two"
       [efuseTopicKey]="'PumpTwo'"
-      commandKey="PumpTwo"
+      commandKey="eFuse_PumpTwo"
       [maxCurrent]="'2.5'"
       [autoDataType]="topics.VCU.Echo.Motor_Temp"
       [autoLabel]="'Motor Temp'"
@@ -86,7 +86,7 @@
     <efuse-card
       efuseName="Spare"
       [efuseTopicKey]="'Spare'"
-      commandKey="Spare"
+      commandKey="eFuse_Spare"
       [maxCurrent]="'2'"
       [autoDataType]="topics.VCU.Echo.Controller_Temp"
       [autoLabel]="'Controller Temp'"
@@ -106,7 +106,7 @@
     <efuse-card
       efuseName="Shutdown"
       [efuseTopicKey]="'Shutdown'"
-      commandKey="Shutdown"
+      commandKey="eFuse_Shutdown"
       [maxCurrent]="'1'"
       [notice]="'Warning: Disabling this eFuse will literally turn the car off.'"
       [lockMode]="EfuseLockMode.UnlockToEdit"
@@ -116,7 +116,7 @@
     <efuse-card
       efuseName="LV"
       [efuseTopicKey]="'LV'"
-      commandKey="LV"
+      commandKey="eFuse_LV"
       [maxCurrent]="'3'"
       [notice]="'Warning: Disabling this eFuse will literally turn off the car\'s entire low-voltage system.'"
       [lockMode]="EfuseLockMode.UnlockToEdit"
@@ -126,7 +126,7 @@
     <efuse-card
       efuseName="Battbox"
       [efuseTopicKey]="'Battbox'"
-      commandKey="Battbox"
+      commandKey="eFuse_Battbox"
       [maxCurrent]="'2'"
       [lockMode]="EfuseLockMode.UnlockToEdit"
     />
@@ -135,7 +135,7 @@
     <efuse-card
       efuseName="Motor Controller"
       [efuseTopicKey]="'MC'"
-      commandKey="MC"
+      commandKey="eFuse_MC"
       [maxCurrent]="'2'"
       [lockMode]="EfuseLockMode.UnlockToEdit"
     />

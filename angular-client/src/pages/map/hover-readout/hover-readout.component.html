@@ -1,0 +1,36 @@
+<div #point [class]="pointClass">
+  <div #panel [class]="panelClass">
+    @if (readout(); as readout) {
+      @if (readout.laps; as laps) {
+        <table [class]="classes.table">
+          <thead>
+            <tr>
+              <th scope="col" [class]="classes.distanceHeader">{{ readout.distance }}</th>
+              <th scope="col" [class]="classes.lapHeader"><map-lap-label [ticked]="laps.focus" swatch="focus" /></th>
+              <th scope="col" [class]="classes.lapHeader"><map-lap-label [ticked]="laps.ghost" swatch="ghost" /></th>
+              <th scope="col" [class]="classes.deltaHeader">Δ {{ laps.focus.number }} − {{ laps.ghost.number }}</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of readout.rows; track row.title) {
+              <tr>
+                <th scope="row" [class]="classes.name" [attr.data-bold]="row.bold || null">{{ row.title }}</th>
+                @for (cell of row.cells; track $index) {
+                  <td [class]="classes.value" [attr.data-bold]="row.bold || null">{{ cell }}</td>
+                }
+              </tr>
+            }
+          </tbody>
+        </table>
+      } @else {
+        <p [class]="classes.distance">{{ readout.distance }}</p>
+        <dl [class]="classes.rows">
+          @for (row of readout.rows; track row.title) {
+            <dt [class]="classes.name" [attr.data-bold]="row.bold || null">{{ row.title }}</dt>
+            <dd [class]="classes.value" [attr.data-bold]="row.bold || null">{{ row.cells[0] }}</dd>
+          }
+        </dl>
+      }
+    }
+  </div>
+</div>

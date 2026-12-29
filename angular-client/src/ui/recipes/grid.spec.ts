@@ -28,8 +28,8 @@ describe('grid recipe', () => {
     expect(classes(gridTileClass(3, 3, { clip: false }))).not.toContain('overflow-hidden');
   });
 
-  it('lists the spans the pages use: the lap timer, BMS, landing and charging', () => {
+  it('lists the spans the pages use: BMS, landing and charging', () => {
     expect(GRID_COL_SPANS).toEqual([1, 2, 3, 4, 5, 6]);
-    expect(GRID_ROW_SPANS).toEqual([3, 4, 5, 6, 7, 8, 9, 10, 12, 14, 22]);
+    expect(GRID_ROW_SPANS).toEqual([3, 5, 6, 7, 8, 10, 12, 14]);
   });
 });

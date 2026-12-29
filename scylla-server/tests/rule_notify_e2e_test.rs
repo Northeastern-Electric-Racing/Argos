@@ -14,7 +14,7 @@ use axum::{
 use scylla_server::{
     ClientData, DataValue, argos_inserter::ArgosInserter,
     controllers::rule_controller::rule_router, rule_structs::RuleManager,
-    socket_handler::socket_handler_with_metadata,
+    socket_handler::socket_handler_with_metadata, track_handler::LiveRunHandle,
 };
 use serde_json::json;
 use socketioxide::SocketIo;
@@ -58,6 +58,7 @@ impl TestServer {
             data_recv,
             rules_manager.clone(),
             ArgosInserter::new(db_send),
+            LiveRunHandle::default(),
             io.clone(),
         ));
         // the handler registers the "/" namespace (and its clientId mapping) once it starts;

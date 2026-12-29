@@ -21,11 +21,12 @@ use tracing::{debug, info, trace, warn};
 use crate::argos_inserter::ArgosInserter;
 use crate::metadata_structs::{
     DATA_SOCKET_KEY, FAULT_BINS, FAULT_MIN_REG_GAP, FAULT_SOCKET_KEY, FaultData,
-    METADATA_SOCKET_KEY, Node, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData, TotalTimerData,
-    map_dti_flt,
+    METADATA_SOCKET_KEY, Node, PlacedFault, TIMER_SOCKET_KEY, TIMERS_TOPICS, TimerData,
+    TotalTimerData, map_dti_flt,
 };
 use crate::rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, RULE_SOCKET_KEY, RuleManager};
 use crate::socket_subscriptions::{SubscribesTopics, Subscriptions};
+use crate::track_handler::{LiveRun, LiveRunHandle};
 
 /// How often the delivery loop checks which subscribed clients are without a socket.
 const CLIENT_GRACE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
@@ -120,6 +121,7 @@ pub async fn socket_handler_with_metadata(
     mut data_channel: broadcast::Receiver<ClientData>,
     rules_manager: Arc<RuleManager>,
     argos_inserter: ArgosInserter,
+    LiveRunHandle(live_run): LiveRunHandle,
     io: SocketIo,
 ) {
     info!(task = "socket_handler_with_metadata", "starting");
@@ -228,8 +230,9 @@ pub async fn socket_handler_with_metadata(
             }
             _ = recent_faults_interval.tick() => {
                 expire_quiet_faults(&mut fault_ringbuffer, Instant::now());
+                let faults = place_faults(&fault_ringbuffer, &*live_run.lock().await);
                 send_socket_msg(
-                    &fault_ringbuffer.to_vec(),
+                    &faults,
                     &mut upload_counter,
                         &io,
                         FAULT_SOCKET_KEY,
@@ -451,6 +454,19 @@ fn expire_quiet_faults(fault_ringbuffer: &mut AllocRingBuffer<FaultData>, now: I
     }
 }
 
+fn place_faults<'a>(
+    fault_ringbuffer: &'a AllocRingBuffer<FaultData>,
+    live_run: &LiveRun,
+) -> Vec<PlacedFault<'a>> {
+    fault_ringbuffer
+        .iter()
+        .map(|fault| PlacedFault {
+            fault,
+            place: live_run.place_at(fault.occured_at.timestamp_millis() as f64),
+        })
+        .collect()
+}
+
 /// Handles parsing and creating metadata for a newly received socket message,
 /// `received_at` being when scylla received it.
 fn handle_socket_msg(
@@ -497,6 +513,11 @@ fn handle_socket_msg(
         return;
     }
 
+    // Only says that some critical fault is active, which the BMS also sends by name
+    if data.name == "BMS/Faults/Critically_Faulted" {
+        return;
+    }
+
     // check to see if this is a fault, and return the fault name and node
     // each bring is the logic to get a node, note the difference in DTI
     let (flt_txt, node) = match fault_regex_bms.captures_iter(&data.name).next() {
@@ -523,6 +544,12 @@ fn handle_socket_msg(
             },
         },
     };
+
+    // fault flags are published continuously as 0 (not faulted) or non-zero (faulted),
+    // so only a non-zero value raises or refreshes a fault
+    if data.value.as_f32() == 0f32 {
+        return;
+    }
 
     // flt_text is the fault text name
     trace!("Matched on {}, {:?}", flt_txt, node);
@@ -617,6 +644,10 @@ fn log_broadcast_err(err: &socketioxide::BroadcastError) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{
+        lap_timing::{GeoPoint, GpsFix},
+        track_handler::Place,
+    };
 
     #[test]
     fn client_is_unmapped_only_from_its_current_socket() {
@@ -627,6 +658,97 @@ mod tests {
         assert_eq!(map.get("client"), Some(&new));
         unmap_if_current(&mut map, "client", new);
         assert!(map.is_empty());
+    }
+
+    /// Feeds one message on `topic` through `handle_socket_msg` with the
+    /// production fault regexes, updating the fault feed `ring`.
+    fn feed_fault(
+        ring: &mut AllocRingBuffer<FaultData>,
+        topic: &str,
+        value: f32,
+        timestamp: chrono::DateTime<Utc>,
+    ) {
+        let data = ClientData {
+            run_id: 0,
+            name: topic.to_string(),
+            unit: String::new(),
+            value: DataValue::Float(value),
+            timestamp,
+        };
+        handle_socket_msg(
+            &data,
+            Instant::now(),
+            &Regex::new(r"MPU\/Fault\/Critical\/(.*)").unwrap(),
+            &Regex::new(r"BMS\/Faults\/(.*)").unwrap(),
+            &Regex::new(r"Charger\/Box\/F_(.*)").unwrap(),
+            &mut FxHashMap::default(),
+            ring,
+        );
+    }
+
+    const FAULT_TOPICS: [(&str, &str, Node); 3] = [
+        (
+            "BMS/Faults/Critical/Cell_Voltage_Low",
+            "Critical/Cell_Voltage_Low",
+            Node::Bms,
+        ),
+        ("Charger/Box/F_OverTemp", "OverTemp", Node::Charger),
+        ("MPU/Fault/Critical/Some_Fault", "Some_Fault", Node::Mpu),
+    ];
+
+    #[test]
+    fn zero_value_on_a_fault_topic_raises_no_fault() {
+        for (topic, _, _) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            feed_fault(&mut ring, topic, 0.0, Utc::now());
+            assert!(ring.is_empty(), "{topic} with value 0 raised a fault");
+        }
+    }
+
+    #[test]
+    fn non_zero_value_on_a_fault_topic_raises_a_fault() {
+        for (topic, name, node) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            feed_fault(&mut ring, topic, 1.0, Utc::now());
+            let faults = ring.to_vec();
+            assert_eq!(faults.len(), 1, "{topic} with value 1 raised no fault");
+            assert_eq!(faults[0].name, name);
+            assert_eq!(faults[0].node, node);
+            assert!(!faults[0].expired);
+        }
+    }
+
+    #[test]
+    fn zero_value_does_not_refresh_an_existing_fault() {
+        for (topic, _, _) in FAULT_TOPICS {
+            let mut ring = AllocRingBuffer::<FaultData>::new(100);
+            let raised = Utc::now();
+            feed_fault(&mut ring, topic, 1.0, raised);
+            feed_fault(
+                &mut ring,
+                topic,
+                0.0,
+                raised + chrono::TimeDelta::seconds(1),
+            );
+            let faults = ring.to_vec();
+            assert_eq!(faults.len(), 1);
+            assert_eq!(
+                faults[0].last_seen, raised,
+                "{topic} value 0 refreshed last_seen"
+            );
+        }
+    }
+
+    #[test]
+    fn dti_fault_code_zero_is_no_fault_and_non_zero_is_mapped() {
+        let mut ring = AllocRingBuffer::<FaultData>::new(100);
+        feed_fault(&mut ring, FAULT_BINS[0], 0.0, Utc::now());
+        assert!(ring.is_empty());
+        feed_fault(&mut ring, FAULT_BINS[0], 1.0, Utc::now());
+        let faults = ring.to_vec();
+        assert_eq!(faults.len(), 1);
+        assert_eq!(faults[0].name, "Overvoltage");
+        assert_eq!(faults[0].node, Node::Dti);
     }
 
     /// Feeds fault messages through [`handle_socket_msg`] and sweeps with [`expire_quiet_faults`],
@@ -775,5 +897,37 @@ mod tests {
                 false
             )]
         );
+    }
+
+    #[test]
+    fn the_bms_flag_for_any_critical_fault_is_not_a_fault_of_its_own() {
+        let mut feed = FaultFeed::new();
+        feed.receive(OVERCURRENT, 0.0);
+        feed.receive("BMS/Faults/Critically_Faulted", 0.0);
+
+        assert_eq!(feed.faults().len(), 1);
+    }
+
+    #[test]
+    fn a_fault_is_placed_where_it_began_not_where_it_was_last_seen() {
+        let mut feed = FaultFeed::new();
+        feed.receive("BMS/Faults/Critical/Overcurrent", 1.0);
+        feed.receive("BMS/Faults/Critical/Overcurrent", 2.0);
+        let fixes = [0.0, 1.0, 2.0].map(|secs| GpsFix {
+            point: GeoPoint {
+                lat: 42.0 + secs * 1e-5,
+                lon: -71.0,
+            },
+            time_ms: feed.car_time(secs).timestamp_millis() as f64,
+        });
+        let mut live_run = LiveRun::default();
+        for fix in fixes {
+            live_run.push(1, fix);
+        }
+
+        let placed = place_faults(&feed.faults, &live_run);
+
+        let point = fixes[1].point;
+        assert_eq!(placed[0].place, Some(Place { point, gps: true }));
     }
 }

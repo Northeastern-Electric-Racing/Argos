@@ -12,6 +12,7 @@ use scylla_server::{
     argos_inserter::ArgosInserter,
     rule_structs::{CLIENT_GRACE_PERIOD, ClientGrace, ClientId, Rule, RuleId, RuleManager, Topic},
     socket_handler::socket_handler_with_metadata,
+    track_handler::LiveRunHandle,
 };
 use socketioxide::SocketIo;
 use tokio::{sync::broadcast, time::Instant};
@@ -68,6 +69,7 @@ async fn client_that_reconnects_after_a_missed_firing_is_still_notified() {
         data_recv,
         rules_manager.clone(),
         ArgosInserter::new(db_send),
+        LiveRunHandle::default(),
         io.clone(),
     ));
     let wait_for = |what: &'static str, done: Box<dyn Fn() -> bool + Send>| async move {
@@ -150,6 +152,7 @@ async fn rule_firing_for_disconnected_client_keeps_its_subscriptions() {
         data_recv,
         rules_manager.clone(),
         ArgosInserter::new(db_send),
+        LiveRunHandle::default(),
         io,
     ));
 
@@ -196,6 +199,7 @@ async fn client_away_past_grace_period_loses_its_subscriptions() {
         data_recv,
         rules_manager.clone(),
         ArgosInserter::new(db_send),
+        LiveRunHandle::default(),
         io,
     ));
 

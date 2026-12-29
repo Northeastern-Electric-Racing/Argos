@@ -13,6 +13,8 @@ process.env['TZ'] = 'America/New_York';
 // builder runs spec files in one shared environment, so restore them here to keep specs isolated.
 afterEach(() => {
   vi.restoreAllMocks();
+  // Pages save to it, and the next spec would open on what this one left
+  localStorage.clear();
 });
 
 // jsdom has no ResizeObserver, which Chart.js uses to follow its container's size.

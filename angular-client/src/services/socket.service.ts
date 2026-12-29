@@ -134,6 +134,12 @@ export default class SocketService {
       storage.addLiveFix(fix);
     });
 
+    // Only the laps being driven, while the completed ones, which can be large, are as last sent
+    this.socket.on('live_laps', (live: Pick<RunLaps, 'runId' | 'live'>) => {
+      const laps = storage.getLiveLaps().value;
+      if (laps) storage.setLiveLaps({ ...laps, ...live });
+    });
+
     this.socket.on('rule_notify', (message: RuleNotification) => {
       try {
         notificationLogService.addNotification(message);

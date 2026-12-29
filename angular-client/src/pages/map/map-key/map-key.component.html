@@ -1,0 +1,47 @@
+@if (scale(); as scale) {
+  <div [class]="scaleKeyClass">
+    <div class="flex items-center justify-between gap-4">
+      <span class="text-base leading-5 font-bold text-fg">{{ scale.title }}</span>
+      @if (brakingPoints()) {
+        <span class="flex items-center gap-1.5 text-xs text-fg-label">
+          <ui-icon svg="braking_point" [class]="brakingPointClass" />
+          Braking point
+        </span>
+      }
+    </div>
+    <!-- Narrower on a phone's map, to keep off the zoom buttons at its right -->
+    <div class="relative h-9 w-80 max-w-[calc(100cqw-5.25rem)]">
+      <!-- forced-color-adjust-none: the gradient is the key, so forced colors mustn't clear it -->
+      <div
+        class="absolute inset-x-0 top-1 h-3 rounded-sm forced-color-adjust-none"
+        [style.background-image]="scale.bar"
+        aria-hidden="true"
+      ></div>
+      @for (tick of scale.ticks; track $index) {
+        <div
+          class="absolute top-4.25 h-1 w-px bg-fg-dim"
+          [class]="tick.shift"
+          [style.left.%]="tick.percent"
+          aria-hidden="true"
+        ></div>
+        <span
+          class="absolute top-5.5 text-xs leading-3.5 text-fg-label"
+          [class]="tick.shift"
+          [style.left.%]="tick.percent"
+          >{{ tick.label }}</span
+        >
+      }
+    </div>
+    @if (scale.ends; as ends) {
+      <div class="flex justify-between text-xs text-fg-muted">
+        <span>{{ ends[0] }}</span>
+        <span>{{ ends[1] }}</span>
+      </div>
+    }
+  </div>
+} @else if (brakingPoints()) {
+  <div [class]="keyClass">
+    <ui-icon svg="braking_point" [class]="brakingPointClass" />
+    Braking point
+  </div>
+}
