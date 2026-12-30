@@ -344,11 +344,6 @@
       "count": 1
     }
   },
-  "src/pages/charging-page/components/fault-display/fault-display.component.ts": {
-    "@angular-eslint/prefer-on-push-component-change-detection": {
-      "count": 1
-    }
-  },
   "src/pages/charging-page/components/faulted-status/faulted-status.component.ts": {
     "@angular-eslint/prefer-on-push-component-change-detection": {
       "count": 1
