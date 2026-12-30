@@ -8,13 +8,13 @@ import { cx, tw } from 'src/ui/recipes/tw';
 export const chargingGridClass = tileGridClass({ rows: 'sm' });
 
 /**
- * A fault row: faults alternate between an orange fill (two shades under 814's #d4760b, as dark as white text
- * needs) with white text (5.06:1) and a dim orange tint with the label grey, and each fault keeps its fill as new
- * ones arrive. Both pairs pass AA.
+ * A fault row: an active Fault takes the orange fill (two shades under 814's #d4760b, as dark as white text
+ * needs) with white text (5.06:1); an expired one is dimmed to a faint orange tint with the label grey. Both
+ * pairs pass AA, and rows read as active or expired by the fill's lightness, not its hue.
  */
 export const faultRowClasses = {
-  lit: tw('w-full rounded-xs bg-fault text-on-fault'),
-  dim: tw('w-full rounded-xs bg-fault/10 text-fg-label')
+  active: tw('w-full rounded-xs bg-fault text-on-fault'),
+  expired: tw('w-full rounded-xs bg-fault/10 text-fg-label')
 } as const;
 
 /** A status card's light: an outlined ring while off, filled with the state's colour (3:1 on the card) while on. */

@@ -1,146 +1,82 @@
-import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy, signal } from '@angular/core';
-import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import Storage from 'src/services/storage.service';
-import { topics } from 'src/utils/topic.utils';
+import { Component, inject, ChangeDetectionStrategy, computed } from '@angular/core';
+import { toSignal } from '@angular/core/rxjs-interop';
+import { DatePipe } from '@angular/common';
+import { FaultService } from 'src/services/fault.service';
+import { FaultData } from 'src/utils/types.utils';
 import { faultRowClasses } from '../../charging.classes';
+import { HiddenFaultsService } from './hidden-faults.service';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
 import TypographyComponent from 'src/components/typography/typography.component';
 import VStackComponent from 'src/components/vstack/vstack.component';
 
-enum FaultType {
-  BMS = 'BMS',
-  Charger = 'Charger'
-}
+/** The CAN nodes whose Faults the charging page shows, with the label each row gives its node. */
+const chargingNodes: Record<string, string> = { Bms: 'BMS', Charger: 'Charger' };
+
+/** One Fault: a recurrence after it expired is a new Fault with its own first-seen time. */
+const faultKey = (fault: FaultData) => `${fault.node}/${fault.name}/${fault.occurredAt.getTime()}`;
+
+/**
+ * A Fault's name in words: the last part of its topic, without the BMS's severity ("Critical/"),
+ * split at underscores and camel case, each word capitalised ("Critical/Pack_too_hot" → "Pack Too Hot",
+ * "CommTimeout" → "Comm Timeout", "CCL_Enforce" → "CCL Enforce").
+ */
+export const faultDisplayName = (name: string): string =>
+  (name.split('/').pop() ?? name)
+    .replace(/_/g, ' ')
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(' ');
 
 @Component({
   selector: 'fault-display',
   templateUrl: './fault-display.component.html',
-  changeDetection: ChangeDetectionStrategy.Eager,
-  imports: [InfoBackgroundComponent, TypographyComponent, VStackComponent]
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  imports: [InfoBackgroundComponent, TypographyComponent, VStackComponent, DatePipe]
 })
-export default class FaultDisplayComponent implements OnInit {
-  private destroyRef = inject(DestroyRef);
-  private storage = inject(Storage);
-  faults = signal<{ type: string; name: string; time: string }[]>([]);
-  faultsShifted = signal(false);
+export default class FaultDisplayComponent {
+  private feed = toSignal(inject(FaultService).getFaults(), { initialValue: [] });
+
+  /**
+   * The expired Faults the reset button hid. The feed resends its whole list every second, so the display
+   * keeps filtering them out; an active Fault is never hidden, and shows dimmed once it expires.
+   */
+  private hidden = inject(HiddenFaultsService).keys;
+
+  /** The feed's BMS and charger Faults, newest first, without the hidden ones. */
+  readonly faults = computed(() =>
+    this.feed()
+      .filter((fault) => Object.hasOwn(chargingNodes, fault.node) && !this.hidden().has(faultKey(fault)))
+      .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || a.name.localeCompare(b.name))
+      .map((fault) => ({
+        key: faultKey(fault),
+        type: chargingNodes[fault.node],
+        name: faultDisplayName(fault.name),
+        occurredAt: fault.occurredAt,
+        active: !fault.expired
+      }))
+  );
+
   resetButton = {
-    onClick: () => {
-      this.faults.set([]);
-    },
+    onClick: () => this.hideExpired(),
     icon: 'restart_alt',
-    ariaLabel: 'Clear the faults'
+    ariaLabel: 'Hide the expired faults'
   };
 
-  /** Rows alternate fills; flipping the parity with each new fault keeps every fault's fill as the list grows. */
-  isLit(index: number): boolean {
-    return (index % 2 === 0) === this.faultsShifted();
-  }
+  protected readonly rowClasses = faultRowClasses;
 
-  rowClass(index: number): string {
-    return this.isLit(index) ? faultRowClasses.lit : faultRowClasses.dim;
-  }
-
-  ngOnInit() {
-    const chargerFaultAndDisplayNames = [
-      {
-        displayName: 'Comm Timeout',
-        faultIdentifier: topics.commTimeoutFault()
-      },
-      {
-        displayName: 'Hardware Failure',
-        faultIdentifier: topics.hardwareFailureFault()
-      },
-      {
-        displayName: 'Over Temp',
-        faultIdentifier: topics.overTempFault()
-      },
-      {
-        displayName: 'Over Voltage Fault',
-        faultIdentifier: topics.overVoltageFault()
-      },
-      {
-        displayName: 'Wrong Battery Connect',
-        faultIdentifier: topics.wrongBatConnectFault()
-      }
-    ];
-    chargerFaultAndDisplayNames.forEach((faultAndDisplayName) => {
-      this.faultSubcribe(faultAndDisplayName.displayName, faultAndDisplayName.faultIdentifier, FaultType.Charger);
-    });
-
-    const bmsFaultAndDisplayNames = [
-      {
-        displayName: 'Charger Limit Enforcement',
-        faultIdentifier: topics.chargerLimitEnforcementFault()
-      },
-      {
-        displayName: 'Discharge Limit Enforcement',
-        faultIdentifier: topics.dischargeLimitEnforcementFault()
-      },
-      {
-        displayName: 'Cell Voltage Low',
-        faultIdentifier: topics.cellVoltageLow()
-      },
-      {
-        displayName: 'Cell Voltage High',
-        faultIdentifier: topics.cellVoltageHigh()
-      },
-      {
-        displayName: 'Charging Voltage High',
-        faultIdentifier: topics.chargingVoltageHigh()
-      },
-      {
-        displayName: 'Pack Too Hot',
-        faultIdentifier: topics.packTooHot()
-      },
-      {
-        displayName: 'High Die Temp',
-        faultIdentifier: topics.highDieTemp()
-      },
-      {
-        displayName: 'Cell Open Wire',
-        faultIdentifier: topics.cellOpenWire()
-      }
-    ];
-
-    bmsFaultAndDisplayNames.forEach((faultAndDisplayName) => {
-      this.faultSubcribe(faultAndDisplayName.displayName, faultAndDisplayName.faultIdentifier, FaultType.BMS);
-    });
-  }
-
-  /**
-   * Subscribes to the the {@link faultIdentifier} as key in {@link this.storage} given and
-   * checks each message to see if it is a fault using {@link addFault}.
-   *
-   * @param displayName the name of the fault to be displayed.
-   * @param faultIdentifier the identifier for the fault.
-   * @param faultType the type of the fault.
-   */
-  private faultSubcribe(displayName: string, faultIdentifier: string, faultType: FaultType) {
-    let lastFaultValue = 0;
-    this.storage
-      .get(faultIdentifier)
-      .pipe(takeUntilDestroyed(this.destroyRef))
-      .subscribe((value) => {
-        const newValue = parseInt(value.values[0]);
-        this.addFault(newValue, displayName, faultType, lastFaultValue);
-        lastFaultValue = newValue;
-      });
-  }
-
-  /**
-   * Adds the fault name, with the current time to the faults array, if the faultValue is NOT 0 and
-   * the last message was a positive for the fault (lastFaultValue is 0).
-   * Shifts through the fault array to keep only the most recent 50 faults.
-   *
-   * @param faultValue an string with an integer value.
-   * @param faultName the name of the fault, to be displayed.
-   */
-  private addFault(faultValue: number, faultName: string, faultType: FaultType, lastFaultValue: number) {
-    if (faultValue !== 0 && lastFaultValue === 0) {
-      this.faultsShifted.update((shifted) => !shifted);
-      this.faults.update((faults) =>
-        [{ type: faultType, name: faultName, time: new Date().toLocaleTimeString() }, ...faults].slice(0, 50)
-      );
-    }
+  /** Hides the Faults expired now; keys for Faults the feed has since dropped are let go. */
+  private hideExpired() {
+    const shown = this.feed();
+    const stillListed = new Set(shown.map(faultKey));
+    this.hidden.update(
+      (hidden) =>
+        new Set([
+          ...[...hidden].filter((key) => stillListed.has(key)),
+          ...shown.filter((fault) => fault.expired).map(faultKey)
+        ])
+    );
   }
 }

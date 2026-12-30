@@ -114,26 +114,6 @@ export const bmsMode = () => `BMS/Status/State`;
 export const charging = () => `BMS/Charging/Control`;
 export const packVoltage = () => `BMS/Pack/Voltage`;
 
-// Charger Faults
-export const commTimeoutFault = () => `Charger/Box/F_CommTimeout`;
-export const hardwareFailureFault = () => `Charger/Box/F_HardwareFailure`;
-export const overTempFault = () => `Charger/Box/F_OverTemp`;
-// charger.json renamed F_OverVoltage → F_VoltageWrong and F_WrongBatConnect → F_WrongBatConnection.
-export const overVoltageFault = () => `Charger/Box/F_VoltageWrong`; // was Charger/Box/F_OverVoltage
-export const wrongBatConnectFault = () => `Charger/Box/F_WrongBatConnection`; // was Charger/Box/F_WrongBatConnect
-
-// BMS Faults
-// The critical faults the car publishes, as defined in Odyssey-Definitions'
-// can-messages/bms.json.
-export const chargerLimitEnforcementFault = () => `BMS/Faults/Critical/CCL_Enforce`;
-export const dischargeLimitEnforcementFault = () => `BMS/Faults/Critical/DCL_Enforce`;
-export const cellVoltageLow = () => `BMS/Faults/Critical/Cell_Voltage_Low`;
-export const cellVoltageHigh = () => `BMS/Faults/Critical/Cell_Voltage_High`;
-export const chargingVoltageHigh = () => `BMS/Faults/Critical/Charging_Voltage_High`;
-export const packTooHot = () => `BMS/Faults/Critical/Pack_too_hot`;
-export const highDieTemp = () => `BMS/Faults/Critical/High_die_temp`;
-export const cellOpenWire = () => `BMS/Faults/Critical/Cell_open_wire`;
-
 // Fake / Mock Data
 // These placeholder names were never real CAN/MQTT topics and will remain blank
 // until real source topics are identified. Leaving strings untouched. Only
@@ -219,19 +199,6 @@ export const topics = {
   bmsMode,
   charging,
   packVoltage,
-  commTimeoutFault,
-  hardwareFailureFault,
-  overTempFault,
-  overVoltageFault,
-  wrongBatConnectFault,
-  chargerLimitEnforcementFault,
-  dischargeLimitEnforcementFault,
-  cellVoltageLow,
-  cellVoltageHigh,
-  chargingVoltageHigh,
-  packTooHot,
-  highDieTemp,
-  cellOpenWire,
   perCellOverflowId,
   motorUsage,
   coolingUsage,
