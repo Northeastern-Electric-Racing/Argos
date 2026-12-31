@@ -1,22 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import Storage from 'src/services/storage.service';
-import { DataValue } from 'src/utils/socket.utils';
-import { topics } from 'src/utils/topic.utils';
+import { FaultService } from 'src/services/fault.service';
+import { FaultData } from 'src/utils/types.utils';
 import FaultDisplayComponent from './fault-display.component';
-
-// The BMS critical faults the car publishes (Odyssey-Definitions can-messages/bms.json).
-const liveBmsCriticalFaults = [
-  { topic: 'BMS/Faults/Critical/DCL_Enforce', name: 'Discharge Limit Enforcement' },
-  { topic: 'BMS/Faults/Critical/CCL_Enforce', name: 'Charger Limit Enforcement' },
-  { topic: 'BMS/Faults/Critical/Cell_Voltage_Low', name: 'Cell Voltage Low' },
-  { topic: 'BMS/Faults/Critical/Cell_Voltage_High', name: 'Cell Voltage High' },
-  { topic: 'BMS/Faults/Critical/Charging_Voltage_High', name: 'Charging Voltage High' },
-  { topic: 'BMS/Faults/Critical/Pack_too_hot', name: 'Pack Too Hot' },
-  { topic: 'BMS/Faults/Critical/High_die_temp', name: 'High Die Temp' },
-  { topic: 'BMS/Faults/Critical/Cell_open_wire', name: 'Cell Open Wire' }
-];
 
 /** A colour token's #rrggbb value, read from the theme (jsdom loads no CSS). */
 const theme = readFileSync(resolve(process.cwd(), 'src/styles/theme.css'), 'utf8');
@@ -37,79 +24,134 @@ const contrast = (a: string, b: string): number => {
   return (hi + 0.05) / (lo + 0.05);
 };
 
+/** A Fault as the feed sends it, raised `at` seconds into the run. */
+const fault = (node: string, name: string, at: number, expired = false): FaultData => ({
+  node,
+  name,
+  occurredAt: new Date(2026, 0, 1, 12, 0, at),
+  lastSeen: new Date(2026, 0, 1, 12, 0, at),
+  expired
+});
+
 describe('FaultDisplayComponent', () => {
   let fixture: ComponentFixture<FaultDisplayComponent>;
-  let component: FaultDisplayComponent;
-  let storage: Storage;
+  let faultService: FaultService;
 
-  const push = (key: string, value: string) => {
-    storage.addValue(key, { values: [value], time: '0', unit: '' } as DataValue);
+  /** The feed sends its whole list of recent Faults, as scylla-server does every second. */
+  const send = (...faults: FaultData[]) => {
+    faultService.addFault(faults);
     fixture.detectChanges();
   };
-  const shown = () => component.faults().map(({ type, name }) => ({ type, name }));
   const rows = (): HTMLElement[] => [...fixture.nativeElement.querySelectorAll('[data-fault]')];
-  const clear = (): HTMLButtonElement => fixture.nativeElement.querySelector('button[aria-label="Clear the faults"]');
+  const names = () => rows().map((r) => r.dataset['fault']);
+  const reset = (): HTMLButtonElement => fixture.nativeElement.querySelector('button[aria-label="Hide the expired faults"]');
 
   beforeEach(() => {
+    faultService = TestBed.inject(FaultService);
     fixture = TestBed.createComponent(FaultDisplayComponent);
-    component = fixture.componentInstance;
-    storage = TestBed.inject(Storage);
-    fixture.detectChanges(); // ngOnInit subscribes to the fault topics
+    fixture.detectChanges();
   });
 
-  liveBmsCriticalFaults.forEach(({ topic, name }) => {
-    it(`shows ${topic} when it is raised`, () => {
-      push(topic, '1');
+  it('shows the BMS and charger Faults from the fault feed, and no other CAN node', () => {
+    send(
+      fault('Bms', 'Critical/Cell_Voltage_Low', 1),
+      fault('Dti', 'Overvoltage', 2),
+      fault('Charger', 'OverTemp', 3),
+      fault('Mpu', 'Brake_Fault', 4)
+    );
 
-      expect(shown()).toEqual([{ type: 'BMS', name }]);
-    });
+    expect(rows().map((r) => [...r.querySelectorAll('typography, span')].map((el) => el.textContent?.trim()))).toEqual([
+      ['Charger', 'Over Temp', '12:00:03', 'Active'],
+      ['BMS', 'Cell Voltage Low', '12:00:01', 'Active']
+    ]);
   });
 
-  it('shows nothing for a topic it does not watch', () => {
-    push('BMS/Faults/Critical/Not_A_Real_Fault', '1');
+  it('shows a BMS or charger Fault the client has never heard of', () => {
+    send(fault('Bms', 'Critical/Some_New_Fault', 1), fault('Charger', 'BrandNewThing', 2));
 
-    expect(component.faults()).toEqual([]);
+    expect(names()).toEqual(['Brand New Thing', 'Some New Fault']);
   });
 
-  it('still shows a charger fault when it is raised', () => {
-    push('Charger/Box/F_OverTemp', '1');
+  it('names each Fault in words, without its severity', () => {
+    send(
+      fault('Bms', 'Critical/Pack_too_hot', 1),
+      fault('Bms', 'Critical/CCL_Enforce', 2),
+      fault('Charger', 'CommTimeout', 3),
+      fault('Charger', 'WrongBatConnection', 4)
+    );
 
-    expect(shown()).toEqual([{ type: 'Charger', name: 'Over Temp' }]);
+    expect(names()).toEqual(['Wrong Bat Connection', 'Comm Timeout', 'CCL Enforce', 'Pack Too Hot']);
   });
 
-  it('logs a fault once when it is raised, and again only after it clears', () => {
-    ['1', '1', '0', '1'].forEach((value) => push('BMS/Faults/Critical/Pack_too_hot', value));
+  it('lists the newest Fault first, whatever order the feed sends', () => {
+    send(fault('Bms', 'Critical/A_Fault', 5), fault('Bms', 'Critical/B_Fault', 9), fault('Charger', 'CFault', 1));
 
-    expect(component.faults().length).toBe(2);
+    expect(names()).toEqual(['B Fault', 'A Fault', 'C Fault']);
   });
 
-  it('lists a fault when its value turns non-zero, newest first, each keeping its fill', () => {
-    push(topics.commTimeoutFault(), '1');
-    expect(rows().map((r) => r.dataset['fault'])).toEqual(['Comm Timeout']);
-    expect(rows()[0].dataset['lit']).toBe('true');
+  it('highlights active Faults and keeps expired ones listed, dimmed', () => {
+    send(fault('Bms', 'Critical/Pack_too_hot', 1, true), fault('Charger', 'OverTemp', 2));
 
-    push(topics.commTimeoutFault(), '1');
-    expect(rows().length).toBe(1);
-
-    push(topics.overTempFault(), '2');
-    expect(rows().map((r) => r.dataset['fault'])).toEqual(['Over Temp', 'Comm Timeout']);
-    expect(rows().map((r) => r.dataset['lit'])).toEqual(['false', 'true']);
-    expect(rows()[0].textContent).toContain('Charger');
+    expect(rows().map((r) => [r.dataset['fault'], r.dataset['active']])).toEqual([
+      ['Over Temp', 'true'],
+      ['Pack Too Hot', 'false']
+    ]);
+    expect(rows()[0].textContent).toContain('Active');
+    expect(rows()[1].textContent).toContain('Expired');
   });
 
-  it('puts white text only on a fill at least as dark as accent-strong (CONTEXT.md), so a lit row reads at AA', () => {
+  it('puts white text only on a fill at least as dark as accent-strong (CONTEXT.md), so an active row reads at AA', () => {
     expect(token('on-fault')).toBe('#ffffff');
     expect(contrast(token('on-fault'), token('fault'))).toBeGreaterThanOrEqual(
       contrast(token('on-accent'), token('accent-strong'))
     );
   });
 
-  it('clears the list with a named button', () => {
-    push(topics.cellOpenWire(), '1');
-    expect(rows().length).toBe(1);
+  it('hides the expired Faults with a named button, keeping the active ones', () => {
+    send(fault('Bms', 'Critical/Pack_too_hot', 1, true), fault('Charger', 'OverTemp', 2));
 
-    clear().click();
+    reset().click();
     fixture.detectChanges();
-    expect(rows().length).toBe(0);
+
+    expect(names()).toEqual(['Over Temp']);
+  });
+
+  it('keeps hidden Faults hidden when the feed resends them', () => {
+    const expired = fault('Bms', 'Critical/Pack_too_hot', 1, true);
+    send(expired, fault('Charger', 'OverTemp', 2));
+    reset().click();
+
+    send({ ...expired }, fault('Charger', 'OverTemp', 2));
+
+    expect(names()).toEqual(['Over Temp']);
+  });
+
+  it('shows, dimmed, an active Fault that expires after the reset', () => {
+    send(fault('Charger', 'OverTemp', 2));
+    reset().click();
+
+    send(fault('Charger', 'OverTemp', 2, true));
+
+    expect(rows().map((r) => [r.dataset['fault'], r.dataset['active']])).toEqual([['Over Temp', 'false']]);
+  });
+
+  it('shows a Fault that recurs after it was hidden, as a new Fault', () => {
+    send(fault('Bms', 'Critical/Pack_too_hot', 1, true));
+    reset().click();
+
+    send(fault('Bms', 'Critical/Pack_too_hot', 1, true), fault('Bms', 'Critical/Pack_too_hot', 20));
+
+    expect(rows().map((r) => [r.dataset['fault'], r.dataset['active']])).toEqual([['Pack Too Hot', 'true']]);
+  });
+
+  it('keeps hidden Faults hidden in a new panel, as when the page switches layout or is opened again', () => {
+    send(fault('Bms', 'Critical/Pack_too_hot', 1, true), fault('Charger', 'OverTemp', 2));
+    reset().click();
+    fixture.destroy();
+
+    fixture = TestBed.createComponent(FaultDisplayComponent);
+    fixture.detectChanges();
+
+    expect(names()).toEqual(['Over Temp']);
   });
 });

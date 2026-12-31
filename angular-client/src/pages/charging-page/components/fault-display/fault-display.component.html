@@ -2,17 +2,27 @@
   <div class="flex h-19/20 w-full overflow-y-auto pr-1.25">
     <vstack class="w-full">
       <div class="pb-2.5"></div>
-      @for (fault of faults(); track fault; let i = $index) {
-        <div [attr.data-fault]="fault.name" [attr.data-lit]="isLit(i)" [class]="rowClass(i)">
-          <div class="flex min-h-11.25 flex-row justify-between p-2.5">
+      @for (fault of faults(); track fault.key) {
+        <div
+          [attr.data-fault]="fault.name"
+          [attr.data-active]="fault.active"
+          [class]="fault.active ? rowClasses.active : rowClasses.expired"
+        >
+          <div class="flex min-h-11.25 flex-row justify-between gap-2.5 p-2.5">
             <typography class="self-center" variant="info-subtitle" textClass="text-inherit" [content]="fault.type" />
             <typography
-              class="self-center pl-1.25"
+              class="self-center text-center"
               variant="info-subtitle"
               textClass="text-inherit font-bold"
               [content]="fault.name"
             />
-            <typography class="self-center" variant="info-subtitle" textClass="text-inherit" [content]="fault.time" />
+            <typography
+              class="self-center"
+              variant="info-subtitle"
+              textClass="text-inherit"
+              [content]="fault.occurredAt | date: 'HH:mm:ss'"
+            />
+            <span class="sr-only">{{ fault.active ? 'Active' : 'Expired' }}</span>
           </div>
         </div>
         <div class="pb-0.5"></div>
