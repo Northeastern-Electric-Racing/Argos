@@ -28,7 +28,10 @@ import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
+import { graphFileName, SavedGraph } from 'src/utils/saved-graph.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
+import { SaveGraphDialogComponent, SaveGraphDialogData } from '../save-graph-dialog/save-graph-dialog.component';
 import {
   buildBaseOptions,
   buildCsv,
@@ -50,9 +53,7 @@ Tooltip.positioners.cursor = cursorPositioner;
 function download(href: string, extension: string): void {
   const link = document.createElement('a');
   link.href = href;
-  // Joined rather than a template literal: tw-lint reads "graph-${" as a built h-* class
-  const time = new Date().toISOString().replace(/[:.]/g, '-');
-  link.download = 'argos-graph-' + time + '.' + extension;
+  link.download = graphFileName(extension);
   link.click();
 }
 
@@ -72,6 +73,7 @@ function download(href: string, extension: string): void {
 })
 export default class CustomGraphComponent implements OnDestroy {
   private destroyRef = inject(DestroyRef);
+  private dialogs = inject(UiDialogService);
   /** Emits when the topics change, ending the subscriptions made for the previous ones. */
   private valuesChange$ = new Subject<void>();
   private chartDirective = viewChild<BaseChartDirective<'line', GraphData[]>>(BaseChartDirective);
@@ -88,6 +90,8 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** What the graph shows, such as "Run #12", kept in a saved graph. */
+  title = input('');
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -298,32 +302,62 @@ export default class CustomGraphComponent implements OnDestroy {
     this.chart?.zoom({ x: factor }, 'none');
   }
 
-  /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
-  saveCsv = () => {
+  /** The series shown (not hidden from the legend), at full resolution, not the decimated points drawn. */
+  private shownSeries(): Map<string, GraphData[]> {
     const { chart } = this;
     // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
-    const shown = new Map(
+    return new Map(
       Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
     );
-    const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
+  }
+
+  /** Opens the ways to save the graph so it can be opened again. */
+  openSaveDialog = () => {
+    const data: SaveGraphDialogData = { graph: () => this.savedGraph(), image: () => this.chartImage() };
+    this.dialogs.open(SaveGraphDialogComponent, { header: 'Save Graph', width: '520px', data });
+  };
+
+  private savedGraph(): SavedGraph {
+    const { yMin, yMax } = this.graphConfig();
+    return {
+      title: this.title(),
+      savedAt: Date.now(),
+      multipleYAxes: this.showMultipleYAxes(),
+      yMin,
+      yMax,
+      // Keyed as graphInfoCallback keys them: "<topic> <value index>"
+      lines: Array.from(this.shownSeries(), ([key, points]) => {
+        const split = key.lastIndexOf(' ');
+        return { topic: key.slice(0, split), index: Number(key.slice(split + 1)), points };
+      })
+    };
+  }
+
+  /** Downloads the series shown as CSV. */
+  saveCsv = () => {
+    const url = URL.createObjectURL(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }));
     download(url, 'csv');
     // Released once the click has handed the file to the browser's download
     setTimeout(() => URL.revokeObjectURL(url));
   };
 
-  /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
+  /** Downloads the chart as a PNG. */
   savePng = () => {
-    const { chart } = this;
-    if (!chart) return;
+    if (this.chart) download(this.chartImage().toDataURL('image/png'), 'png');
+  };
+
+  /** The chart as drawn, on the page's background (the canvas itself is transparent). */
+  private chartImage(): HTMLCanvasElement {
+    const { canvas } = this.chart!;
     const image = document.createElement('canvas');
-    image.width = chart.canvas.width;
-    image.height = chart.canvas.height;
+    image.width = canvas.width;
+    image.height = canvas.height;
     const context = image.getContext('2d')!;
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
-    context.drawImage(chart.canvas, 0, 0);
-    download(image.toDataURL('image/png'), 'png');
-  };
+    context.drawImage(canvas, 0, 0);
+    return image;
+  }
 
   resetRange() {
     this.timeRangeMs = undefined;

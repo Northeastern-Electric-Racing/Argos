@@ -1,0 +1,32 @@
+<div class="flex flex-col gap-4 font-sans text-fg">
+  <div class="flex items-center gap-4">
+    <p class="m-0 min-w-0 flex-1">A file or picture saved from Argos</p>
+    <input #file type="file" accept=".json,.png" class="hidden" aria-hidden="true" (change)="openFile(file)" />
+    <button uiButton type="button" (click)="file.click()">Choose file</button>
+  </div>
+
+  <section class="border-t border-solid border-border pt-3">
+    <h3 class="m-0 mb-2 text-base font-semibold">On this server</h3>
+    @if (list.hasValue()) {
+      <ul class="m-0 flex max-h-64 list-none flex-col overflow-auto p-0" role="list">
+        @for (graph of list.value(); track graph.id) {
+          <li class="relative flex items-center gap-4 py-1">
+            <span class="min-w-0 flex-1 truncate" [title]="graph.name">{{ graph.name }}</span>
+            <span class="text-ctrl-sm text-fg-muted">{{ graph.savedAt | date: 'M/d/yy, h:mm a' }}</span>
+            <button uiButton variant="neutral" size="sm" type="button" (click)="openListed(graph)">
+              Open<span class="sr-only"> {{ graph.name }}</span>
+            </button>
+          </li>
+        } @empty {
+          <li class="text-fg-muted">No graphs saved yet</li>
+        }
+      </ul>
+    } @else {
+      <p class="m-0 text-fg-muted">{{ list.error() ? "This server can't list saved graphs" : 'Loading' }}</p>
+    }
+  </section>
+
+  <div class="flex justify-end">
+    <button uiButton variant="text" type="button" (click)="ref.close()">Close</button>
+  </div>
+</div>
