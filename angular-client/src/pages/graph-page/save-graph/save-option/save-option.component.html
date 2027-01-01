@@ -1,0 +1,8 @@
+<div class="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+  <div class="min-w-0 flex-[1_1_260px]">
+    <h3 class="m-0 text-base font-semibold text-fg">{{ name() }}</h3>
+    <p class="m-0 text-ctrl-sm text-fg-muted">{{ hint() }}</p>
+  </div>
+  <div class="flex flex-wrap gap-2 empty:hidden"><ng-content select="button" /></div>
+</div>
+<ng-content />

@@ -1,4 +1,4 @@
-export function downloadAsFile(filename: string, content: string, mimeType: string): void {
+export function downloadAsFile(filename: string, content: BlobPart, mimeType: string): void {
   const blob = new Blob([content], { type: mimeType });
   const url = URL.createObjectURL(blob);
 
@@ -6,8 +6,8 @@ export function downloadAsFile(filename: string, content: string, mimeType: stri
   link.href = url;
   link.download = filename;
   link.click();
-
-  URL.revokeObjectURL(url);
+  // Released once the click has handed the file to the browser's download
+  setTimeout(() => URL.revokeObjectURL(url));
 }
 
 export type FileReadErrorKind = 'invalid-extension' | 'read-error';

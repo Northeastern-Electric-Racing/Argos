@@ -1,0 +1,26 @@
+<argos-button label="Save / Open" size="sm" variant="tonal" ariaHaspopup="dialog" [onClick]="openDialog" />
+
+<!--
+  Fetched once the page is idle and never shown here (when false): the dialog then finds the options switched on already
+  loaded, even if the connection has dropped since. A switched-off one has no block, so nothing fetches it.
+-->
+@if (flags.isOn('save-link')) {
+  @defer (when false; prefetch on idle) {
+    <save-link [graph]="graph()" />
+  } @error {}
+}
+@if (flags.isOn('save-file')) {
+  @defer (when false; prefetch on idle) {
+    <save-file [graph]="graph()" />
+  } @error {}
+}
+@if (flags.isOn('save-image')) {
+  @defer (when false; prefetch on idle) {
+    <save-image [graph]="graph()" />
+  } @error {}
+}
+@if (flags.isOn('save-server')) {
+  @defer (when false; prefetch on idle) {
+    <save-server [graph]="graph()" />
+  } @error {}
+}

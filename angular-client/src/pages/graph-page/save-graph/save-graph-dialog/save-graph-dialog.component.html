@@ -1,0 +1,99 @@
+<div class="flex flex-col gap-3 font-sans text-fg">
+  <!-- Above the options, so a switch stays under the pointer while its option appears -->
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <p class="m-0 text-ctrl-sm text-fg-muted" role="status">
+      {{ summary() }}
+    </p>
+    <button
+      uiButton
+      variant="neutral"
+      size="sm"
+      type="button"
+      [attr.aria-expanded]="choosing()"
+      (click)="choosing.set(!choosing())"
+    >
+      Choose Options
+    </button>
+  </div>
+
+  @if (choosing()) {
+    <div class="flex flex-col gap-2 rounded-md bg-surface-1 p-3" role="group" aria-label="Ways to save">
+      <div class="grid grid-cols-4 gap-2 max-[520px]:grid-cols-2">
+        @for (option of options; track option.flag) {
+          <div class="flex items-center gap-2">
+            <ui-switch
+              [inputId]="'switch-' + option.flag"
+              [checked]="flags.isOn(option.flag)"
+              (checkedChange)="toggle(option.flag, $event)"
+            />
+            <label class="cursor-pointer text-ctrl-sm" [for]="'switch-' + option.flag">{{ option.name }}</label>
+          </div>
+        }
+      </div>
+      @if (!flags.kept()) {
+        <p class="m-0 text-ctrl-sm text-warn" role="alert">
+          This browser can't keep these choices, so they last until you reload the page.
+        </p>
+      }
+    </div>
+  }
+
+  @if (onCount() === 0) {
+    <p class="m-0 border-t border-solid border-border py-6 text-center text-fg-muted">
+      Every way to save is switched off. Choose Options switches them back on.
+    </p>
+  } @else if (!graph.hasData()) {
+    <p class="m-0 text-ctrl-sm text-fg-muted">There is no data on the graph to save yet.</p>
+  }
+
+  @if (flags.isOn('save-link')) {
+    @defer (on immediate) {
+      <save-link [graph]="graph" />
+    } @loading (after 100ms; minimum 200ms) {
+      <ng-container [ngTemplateOutlet]="loading" [ngTemplateOutletContext]="{ $implicit: 'Link' }" />
+    } @error {
+      <ng-container [ngTemplateOutlet]="failed" [ngTemplateOutletContext]="{ $implicit: 'Link' }" />
+    }
+  }
+  @if (flags.isOn('save-file')) {
+    @defer (on immediate) {
+      <save-file [graph]="graph" (opened)="close($event)" />
+    } @loading (after 100ms; minimum 200ms) {
+      <ng-container [ngTemplateOutlet]="loading" [ngTemplateOutletContext]="{ $implicit: 'File' }" />
+    } @error {
+      <ng-container [ngTemplateOutlet]="failed" [ngTemplateOutletContext]="{ $implicit: 'File' }" />
+    }
+  }
+  @if (flags.isOn('save-image')) {
+    @defer (on immediate) {
+      <save-image [graph]="graph" (opened)="close($event)" />
+    } @loading (after 100ms; minimum 200ms) {
+      <ng-container [ngTemplateOutlet]="loading" [ngTemplateOutletContext]="{ $implicit: 'Image' }" />
+    } @error {
+      <ng-container [ngTemplateOutlet]="failed" [ngTemplateOutletContext]="{ $implicit: 'Image' }" />
+    }
+  }
+  @if (flags.isOn('save-server')) {
+    @defer (on immediate) {
+      <save-server [graph]="graph" (opened)="close($event)" />
+    } @loading (after 100ms; minimum 200ms) {
+      <ng-container [ngTemplateOutlet]="loading" [ngTemplateOutletContext]="{ $implicit: 'Server' }" />
+    } @error {
+      <ng-container [ngTemplateOutlet]="failed" [ngTemplateOutletContext]="{ $implicit: 'Server' }" />
+    }
+  }
+</div>
+
+<ng-template #loading let-name>
+  <save-option role="status" [name]="name" hint="Loading…" />
+</ng-template>
+
+<ng-template #failed let-name>
+  <save-option
+    role="alert"
+    [name]="name"
+    hint="This option couldn't load. Once you're connected, reload the page to try again."
+  >
+    <button uiButton variant="neutral" type="button" (click)="reload()">Reload Page</button>
+  </save-option>
+</ng-template>

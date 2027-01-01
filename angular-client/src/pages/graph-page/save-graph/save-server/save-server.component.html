@@ -1,0 +1,53 @@
+<save-option name="Server" hint="Keep the graph on this scylla-server, for everyone who uses it">
+  <div [class]="field.field" class="mt-2">
+    <label uiLabel for="saved-graph-name">Name</label>
+    <div class="flex gap-2">
+      <input
+        uiInput
+        class="min-w-0 flex-auto"
+        id="saved-graph-name"
+        [ngModel]="newName()"
+        (ngModelChange)="newName.set($event)"
+        placeholder="Graph name…"
+        (keyup.enter)="save()"
+      />
+      <button
+        uiButton
+        type="button"
+        (click)="save()"
+        [disabled]="newName().trim().length === 0 || saving() || !graph().hasData()"
+      >
+        Save
+      </button>
+    </div>
+  </div>
+  @if (graphs()?.length) {
+    <table [class]="table.table" class="mt-3">
+      <thead>
+        <tr>
+          <th [class]="table.nameHead">Name</th>
+          <th [class]="table.savedHead">Saved</th>
+          <th [class]="table.actionsHead">Actions</th>
+        </tr>
+      </thead>
+      <tbody>
+        @for (graph of graphs(); track graph.id) {
+          <tr>
+            <td [class]="table.cell" [title]="graph.name">
+              <span class="block truncate">{{ graph.name }}</span>
+            </td>
+            <td [class]="table.cell">{{ formatSavedAt(graph.savedAt) }}</td>
+            <td [class]="table.cell">
+              <div class="flex flex-wrap justify-end gap-1">
+                <button uiButton size="sm" type="button" (click)="open(graph)">Open</button>
+                <button uiButton size="sm" variant="danger-text" type="button" (click)="delete(graph)">Delete</button>
+              </div>
+            </td>
+          </tr>
+        }
+      </tbody>
+    </table>
+  } @else if (graphs()) {
+    <p class="mt-3 mb-0 text-ctrl-sm text-fg-muted">No saved graphs on this server yet</p>
+  }
+</save-option>

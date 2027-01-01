@@ -16,6 +16,8 @@ export interface UiDialogOptions<D = unknown> {
   ariaDescribedBy?: string;
   data?: D;
   width?: string;
+  /** How far below the top of the window the dialog stays, for one whose height changes. Default centred. */
+  top?: string;
   /** Close when the backdrop is clicked. Default false. */
   dismissableMask?: boolean;
   /** Let the user drag the dialog by its header. Default false. */
@@ -56,6 +58,9 @@ export class UiDialogService {
       data: options.data,
       width: options.width,
       maxWidth: 'calc(100vw - 32px)',
+      positionStrategy: options.top
+        ? createGlobalPositionStrategy(this.injector).centerHorizontally().top(options.top)
+        : undefined,
       backdropClass: dialogBackdropClass,
       // We decide ourselves when Escape / backdrop clicks close (PrimeNG-compatible defaults).
       disableClose: true,

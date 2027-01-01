@@ -1,0 +1,10 @@
+<save-option name="Link" hint="Copy a link that holds the graph's data, to paste to someone">
+  <button uiButton type="button" [disabled]="!graph().hasData()" (click)="copyLink()">Copy Link</button>
+  @if (linkToCopy(); as link) {
+    <!-- Where the clipboard failed (plain HTTP has none): the link, selected, to copy by hand -->
+    <div class="mt-2 flex items-center gap-2">
+      <label uiLabel for="graph-link-to-copy">Link</label>
+      <input #linkField uiInput id="graph-link-to-copy" class="min-w-0 flex-auto" readonly [value]="link" />
+    </div>
+  }
+</save-option>
