@@ -44,7 +44,7 @@ serde_with = "3.21.0"
 derive_more = { version = "2.1.1", features = ["as_ref", "display"] }
 zenoh = "1.9.0"
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
-tikv-jemallocator = "0.7"
+tikv-jemallocator = "0.8"
 
 
 [features]
@@ -53,7 +53,7 @@ top = ["dep:console-subscriber"]
 [dev-dependencies]
 # __test_harness: dummy sockets for testing room delivery without a network
 socketioxide = { version = "0.18.3", features = ["tracing", "extensions", "__test_harness"] }
-engineioxide = "0.17"
+engineioxide = "0.18"
 # a plain websocket client for the end-to-end Socket.IO tests in tests/support (no TLS)
 tokio-tungstenite = "0.30"
 futures-util = "0.3"
