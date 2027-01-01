@@ -24,7 +24,7 @@ export class CRCComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
         if (parseFloat(value.time) > Date.now() - 4000) {
-          this.pecErrorChip = parseInt(value.values[0]);
+          this.pecErrorChip = Math.trunc(value.value);
         } else {
           this.pecErrorChip = undefined;
         }

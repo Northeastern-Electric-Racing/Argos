@@ -2,7 +2,6 @@ import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '
 import Storage from 'src/services/storage.service';
 import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { topics } from 'src/utils/topic.utils';
-import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../../components/info-background/info-background.component';
 import { BatteryPercentageComponent } from '../../../../../components/battery-percentage/battery-percentage.component';
 import TypographyComponent from 'src/components/typography/typography.component';
@@ -22,7 +21,7 @@ export default class StateOfChargeDisplayComponent implements OnInit {
     {
       topic: topics.stateOfCharge(),
       onValue: (value) => {
-        this.stateOfCharge = floatPipe(value.values[0]);
+        this.stateOfCharge = Math.round(value.value);
       }
     }
   ];

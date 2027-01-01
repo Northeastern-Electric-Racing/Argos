@@ -13,8 +13,8 @@ class FakeStorage {
     if (!this.subjects.has(key)) this.subjects.set(key, new Subject<DataValue>());
     return this.subjects.get(key)!;
   };
-  publish(key: string, value: string) {
-    this.get(key).next({ values: [value], time: '0', unit: '' } as unknown as DataValue);
+  publish(key: string, value: number) {
+    this.get(key).next({ value, time: '0', unit: '' });
   }
 }
 
@@ -55,7 +55,7 @@ describe('EfuseCardComponent', () => {
 
   it("follows Calypso's state", async () => {
     const { fixture, pressed } = await setup(EfuseLockMode.Unlocked, 'Brake');
-    storage.publish('CMD_STATE/eFuse_Brake/state', '0');
+    storage.publish('CMD_STATE/eFuse_Brake/state', 0);
     await fixture.whenStable();
     expect(pressed()).toEqual(['ON']);
   });

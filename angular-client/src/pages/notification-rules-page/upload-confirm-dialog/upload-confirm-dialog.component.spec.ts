@@ -4,8 +4,8 @@ import { UploadConfirmDialogComponent } from './upload-confirm-dialog.component'
 
 describe('UploadConfirmDialogComponent', () => {
   const rules = [
-    { id: 'hot', topic: 'BMS/Pack/Voltage', expr: 'a > 400', debounce_time: 5 },
-    { id: 'cold', topic: 'BMS/Status/Temp_Average', expr: 'a < 0', debounce_time: 60 }
+    { id: 'hot', topic: 'BMS/Pack/Voltage', expr: 'value > 400', debounce_time: 5 },
+    { id: 'cold', topic: 'BMS/Status/Temp_Average', expr: 'value < 0', debounce_time: 60 }
   ];
 
   const setup = async () => {
@@ -37,8 +37,8 @@ describe('UploadConfirmDialogComponent', () => {
       Array.from(tr.querySelectorAll('td')).map((td) => td.textContent?.trim())
     );
     expect(rows).toEqual([
-      ['hot', 'BMS/Pack/Voltage', 'a > 400', '5'],
-      ['cold', 'BMS/Status/Temp_Average', 'a < 0', '60']
+      ['hot', 'BMS/Pack/Voltage', 'value > 400', '5'],
+      ['cold', 'BMS/Status/Temp_Average', 'value < 0', '60']
     ]);
     expect(fixture.nativeElement.textContent).toContain('The following 2 rule(s) will be added');
   });

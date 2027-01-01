@@ -1,5 +1,9 @@
-use scylla_server::lap_timing::{
-    GeoPoint, GpsFix, Lap, LapTimer, METRES_PER_DEGREE, ProjectedLine, TimingLine,
+use scylla_server::{
+    DataValue,
+    lap_timing::{
+        GPS_LATITUDE_TOPIC, GPS_LONGITUDE_TOPIC, GeoPoint, GpsFix, GpsFixPairer, Lap, LapTimer,
+        METRES_PER_DEGREE, ProjectedLine, TimingLine,
+    },
 };
 
 const REFERENCE: GeoPoint = GeoPoint {
@@ -439,4 +443,95 @@ fn a_point_is_in_range_up_to_the_poles_and_the_antimeridian() {
     ] {
         assert!(!GeoPoint { lat, lon }.is_in_range(), "({lat}, {lon})");
     }
+}
+
+/// Pushes `(data type, degrees, time in us)` datapoints, returning the fixes they complete
+fn pair(datapoints: &[(&str, f32, i64)]) -> Vec<GpsFix> {
+    let mut pairer = GpsFixPairer::default();
+    datapoints
+        .iter()
+        .filter_map(|&(data_type, degrees, time_us)| {
+            pairer.push(data_type, DataValue::Float(degrees), time_us)
+        })
+        .collect()
+}
+
+#[test]
+fn a_latitude_and_longitude_with_the_same_time_make_a_fix() {
+    assert_eq!(
+        pair(&[
+            (GPS_LATITUDE_TOPIC, 42.5, 1_000),
+            (GPS_LONGITUDE_TOPIC, -71.25, 1_000)
+        ]),
+        [GpsFix::new(42.5, -71.25, 1_000)]
+    );
+}
+
+#[test]
+fn a_fix_pairs_in_either_order() {
+    assert_eq!(
+        pair(&[
+            (GPS_LONGITUDE_TOPIC, -71.25, 1_000),
+            (GPS_LATITUDE_TOPIC, 42.5, 1_000)
+        ]),
+        [GpsFix::new(42.5, -71.25, 1_000)]
+    );
+}
+
+#[test]
+fn halves_of_different_fixes_do_not_pair() {
+    // the first fix lost its longitude, the second its latitude
+    assert_eq!(
+        pair(&[
+            (GPS_LATITUDE_TOPIC, 42.5, 1_000),
+            (GPS_LONGITUDE_TOPIC, -71.0, 2_000)
+        ]),
+        []
+    );
+}
+
+#[test]
+fn a_fix_missing_a_half_does_not_hold_up_the_next() {
+    assert_eq!(
+        pair(&[
+            (GPS_LATITUDE_TOPIC, 42.5, 1_000),
+            (GPS_LATITUDE_TOPIC, 42.6, 2_000),
+            (GPS_LONGITUDE_TOPIC, -71.0, 2_000),
+        ]),
+        [GpsFix::new(42.6, -71.0, 2_000)]
+    );
+}
+
+#[test]
+fn each_half_pairs_once() {
+    // a repeated longitude waits for a new latitude rather than reusing the paired one
+    assert_eq!(
+        pair(&[
+            (GPS_LATITUDE_TOPIC, 42.5, 1_000),
+            (GPS_LONGITUDE_TOPIC, -71.0, 1_000),
+            (GPS_LONGITUDE_TOPIC, -71.0, 1_000),
+        ]),
+        [GpsFix::new(42.5, -71.0, 1_000)]
+    );
+}
+
+#[test]
+fn other_data_types_are_ignored() {
+    let mut pairer = GpsFixPairer::default();
+    assert_eq!(
+        pairer.push("TPU/GPS/Altitude", DataValue::Float(30.0), 1_000),
+        None
+    );
+    assert_eq!(
+        pairer.push(GPS_LATITUDE_TOPIC, DataValue::Float(42.5), 1_000),
+        None
+    );
+    assert_eq!(
+        pairer.push("TPU/GPS/Altitude", DataValue::Float(30.0), 1_000),
+        None
+    );
+    assert_eq!(
+        pairer.push(GPS_LONGITUDE_TOPIC, DataValue::Float(-71.0), 1_000),
+        Some(GpsFix::new(42.5, -71.0, 1_000))
+    );
 }

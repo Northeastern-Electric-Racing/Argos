@@ -54,12 +54,8 @@ export const answerLaps = (laps: DrivenLap[]) => (url: string) => {
   const lap = laps.find(({ startMs, endMs }) => url.endsWith(`/laps/1/${startMs}/${endMs}`));
   return lap ? Promise.resolve(json({ ...lapDetail(), ...lap })) : pending;
 };
-/** A GPS fix as the socket sends it */
-export const liveFix = (lat: number, timeMs: number) => ({
-  values: [String(lat), '-84'],
-  time: String(timeMs),
-  unit: 'deg'
-});
+/** A GPS fix as scylla sends it on the socket, once its trace keeps it */
+export const liveFix = (lat: number, timeMs: number): Fix => ({ lat, lon: -84, timeMs });
 /**
  * A BMS fault that began at `occurredAtMs`, with the car then 0.0001° further north each second from 42° at 1 s, and was
  * seen for 2.1 s before it expired, unless `more` says otherwise; scylla names the nodes Bms, Dti, Mpu and Charger

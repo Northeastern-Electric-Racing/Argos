@@ -29,13 +29,13 @@ export default class LatencyDisplayComponent implements OnInit {
       .get(topics.latency())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.latency = parseInt(value.values[0]);
+        this.latency = Math.trunc(value.value);
       });
     this.storage
       .get(topics.newLatency())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.newLatency = parseInt(value.values[0]);
+        this.newLatency = Math.trunc(value.value);
       });
   }
 

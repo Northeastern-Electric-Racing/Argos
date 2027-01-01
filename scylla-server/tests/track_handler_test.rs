@@ -3,11 +3,12 @@ use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use diesel_async::pooled_connection::AsyncDieselConnectionManager;
 use engineioxide::Packet;
 use scylla_server::{
-    ArgosPoolHandle, ClientData, PoolHandle,
+    ArgosPoolHandle, ClientData, DataValue, PoolHandle,
     braking::BRAKE_PRESSURE_TOPIC,
     lap_energy::{DC_CURRENT_TOPIC, INPUT_VOLTAGE_TOPIC},
     lap_timing::{
-        GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS, METRES_PER_DEGREE, TimingLine,
+        GPS_LATITUDE_TOPIC, GPS_LONGITUDE_TOPIC, GeoPoint, GpsFix, Lap, MAX_LAP_MS,
+        METRES_PER_DEGREE, TimingLine,
     },
     track_handler::{
         LapRanges, LiveLap, LiveRun, LiveRunHandle, PACK_TEMP_TOPIC, Place, SOC_TOPIC, SPEED_TOPIC,
@@ -904,6 +905,17 @@ fn the_trace_is_the_live_runs_fixes_so_far() {
 }
 
 #[test]
+fn a_push_says_whether_the_trace_kept_the_fix() {
+    let mut live_run = LiveRun::default();
+
+    assert!(live_run.push(3, fix(2)));
+    // no newer than the last
+    assert!(!live_run.push(3, fix(0)));
+    assert!(!live_run.push(3, fix_at(GeoPoint { lat: 0.0, lon: 0.0 }, 3000.0)));
+    assert!(live_run.push(3, fix(4)));
+}
+
+#[test]
 fn a_laps_detail_is_its_profile_its_braking_points_and_its_fixes_with_the_one_either_side() {
     let mut live_run = LiveRun::default();
     live_run.set_tracks(&[track(7, Some(start_line(LINE_LON)))]);
@@ -959,24 +971,23 @@ fn a_long_runs_trace_is_its_last_10_minutes() {
     assert_eq!(live_run.trace(3), last_10_minutes);
 }
 
-fn client_data(name: &str, values: Vec<f32>, time_ms: i64) -> ClientData {
+fn client_data(name: &str, value: f32, time_ms: i64) -> ClientData {
     ClientData {
         run_id: 3,
         name: name.to_owned(),
         unit: String::new(),
-        values,
+        value: DataValue::Float(value),
         timestamp: chrono::DateTime::from_timestamp_millis(time_ms).unwrap(),
     }
 }
 
-/// `fix(second)` as the car sends it; its degrees survive the f32 exactly
-fn gps_data(second: i64) -> ClientData {
+/// `fix(second)` as the car sends it, a latitude and a longitude datapoint; its degrees survive the f32 exactly
+fn gps_data(second: i64) -> [ClientData; 2] {
     let fix = fix(second);
-    client_data(
-        GPS_LOCATION_TOPIC,
-        vec![fix.point.lat as f32, fix.point.lon as f32],
-        second * 1000,
-    )
+    [
+        client_data(GPS_LATITUDE_TOPIC, fix.point.lat as f32, second * 1000),
+        client_data(GPS_LONGITUDE_TOPIC, fix.point.lon as f32, second * 1000),
+    ]
 }
 
 /// The live run once the track handler, with `argos_pool` for its tracks, has read `data`
@@ -1012,10 +1023,10 @@ async fn live_run_after(
 /// The live run's trace once the track handler has read one GPS fix behind a burst of other data, as busy as the car,
 /// with `argos_pool` for its tracks
 async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
-    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", vec![400.0]), 5_000);
+    let other_data = std::iter::repeat_n(("BMS/Pack/Voltage", 400.0), 5_000);
     let data = other_data
-        .chain([(GPS_LOCATION_TOPIC, vec![42.5, -71.25])])
-        .map(|(name, values)| client_data(name, values, 1_000));
+        .chain([(GPS_LATITUDE_TOPIC, 42.5), (GPS_LONGITUDE_TOPIC, -71.25)])
+        .map(|(name, value)| client_data(name, value, 1_000));
     live_run_after(argos_pool, data)
         .await
         .0
@@ -1028,7 +1039,7 @@ async fn trace_after_one_fix(argos_pool: ArgosPoolHandle) -> Vec<GpsFix> {
 async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
     let power = (0..=4000).step_by(READING_MS).flat_map(|time_ms| {
         [(INPUT_VOLTAGE_TOPIC, VOLTS), (DC_CURRENT_TOPIC, AMPS)]
-            .map(|(topic, value)| client_data(topic, vec![value as f32], time_ms))
+            .map(|(topic, value)| client_data(topic, value as f32, time_ms))
     });
     let others = [
         (PACK_TEMP_TOPIC, 36.5, 1500),
@@ -1037,8 +1048,10 @@ async fn the_track_handler_takes_every_reading_a_lap_is_measured_by() {
         (BRAKE_PRESSURE_TOPIC, 125.0, 1450),
         (BRAKE_PRESSURE_TOPIC, 500.0, 1550),
     ]
-    .map(|(topic, value, time_ms)| client_data(topic, vec![value], time_ms));
-    let data = power.chain(others).chain([0, 2, 4].map(gps_data));
+    .map(|(topic, value, time_ms)| client_data(topic, value, time_ms));
+    let data = power
+        .chain(others)
+        .chain([0, 2, 4].into_iter().flat_map(gps_data));
 
     let live_run = live_run_after(ArgosPoolHandle::default(), data).await;
 
@@ -1136,11 +1149,11 @@ fn laps_on_7(sent: &serde_json::Value) -> Option<usize> {
 #[tokio::test(start_paused = true)]
 async fn a_datapoint_stamped_far_ahead_hides_the_live_lap_only_until_the_next() {
     let (io, data_send) = track_handler_on_7().await;
-    let other = |time_ms: f64| client_data("BMS/Pack/Voltage", vec![400.0], time_ms as i64);
+    let other = |time_ms: f64| client_data("BMS/Pack/Voltage", 400.0, time_ms as i64);
 
     // laps from 1 to 3 s and 3 to 5 s, and one open since 5 s, then a datapoint a lap and more ahead
-    let gps = [0, 2, 4, 6].map(gps_data);
-    for datum in gps.into_iter().chain([other(6000.0 + MAX_LAP_MS)]) {
+    let gps = [0, 2, 4, 6].into_iter().flat_map(gps_data);
+    for datum in gps.chain([other(6000.0 + MAX_LAP_MS)]) {
         data_send.send(datum).unwrap();
     }
     let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
@@ -1162,7 +1175,9 @@ async fn completed_laps_are_sent_again_only_once_one_changes_or_a_client_connect
     let (io, data_send) = track_handler_on_7().await;
     // a lap from 1 to 3 s, and one open since
     for second in [0, 2, 4] {
-        data_send.send(gps_data(second)).unwrap();
+        for datum in gps_data(second) {
+            data_send.send(datum).unwrap();
+        }
     }
     let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
     let (event, sent) = laps_sent(&mut rx).await;
@@ -1181,7 +1196,9 @@ async fn completed_laps_are_sent_again_only_once_one_changes_or_a_client_connect
     assert_eq!(laps_on_7(&sent), Some(1));
     assert_eq!(laps_sent(&mut later).await.0, "live_laps");
 
-    data_send.send(gps_data(6)).unwrap();
+    for datum in gps_data(6) {
+        data_send.send(datum).unwrap();
+    }
     let (event, sent) = laps_sent(&mut later).await;
     assert_eq!(event, "laps");
     assert_eq!(laps_on_7(&sent), Some(2));
@@ -1192,11 +1209,15 @@ async fn completed_laps_a_client_had_no_room_for_are_sent_again() {
     let (io, data_send) = track_handler_on_7().await;
     let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
     for second in [0, 2, 4] {
-        data_send.send(gps_data(second)).unwrap();
+        for datum in gps_data(second) {
+            data_send.send(datum).unwrap();
+        }
     }
     // unread for long enough to fill the socket's queue before the next lap completes
     tokio::time::sleep(Duration::from_secs(200)).await;
-    data_send.send(gps_data(6)).unwrap();
+    for datum in gps_data(6) {
+        data_send.send(datum).unwrap();
+    }
     tokio::time::sleep(Duration::from_secs(5)).await;
 
     let resent = async { while laps_on_7(&laps_sent(&mut rx).await.1) != Some(2) {} };
@@ -1211,13 +1232,17 @@ async fn a_client_with_no_room_for_the_completed_laps_doesnt_have_them_sent_to_t
     let (_stuck_tx, _stuck) = io.new_dummy_sock("/", ()).await;
     let (_tx, mut rx) = io.new_dummy_sock("/", ()).await;
     for second in [0, 2, 4] {
-        data_send.send(gps_data(second)).unwrap();
+        for datum in gps_data(second) {
+            data_send.send(datum).unwrap();
+        }
     }
     // long enough to fill the unread socket's queue before the next lap completes
     for _ in 0..200 {
         laps_sent(&mut rx).await;
     }
-    data_send.send(gps_data(6)).unwrap();
+    for datum in gps_data(6) {
+        data_send.send(datum).unwrap();
+    }
 
     let mut times_sent = 0;
     for _ in 0..10 {

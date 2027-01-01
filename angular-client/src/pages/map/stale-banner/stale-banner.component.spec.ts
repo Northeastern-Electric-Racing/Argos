@@ -1,7 +1,6 @@
 import { LiveAnnouncer } from '@angular/cdk/a11y';
 import { TestBed } from '@angular/core/testing';
 import Storage from 'src/services/storage.service';
-import { topics } from 'src/utils/topic.utils';
 import { MapPageService } from '../map-page.service';
 import { laps, liveFix, liveLap, pending, placed } from '../map.testing';
 import StaleBannerComponent from './stale-banner.component';
@@ -32,7 +31,7 @@ describe('StaleBannerComponent', () => {
       await fixture.whenStable();
     };
     const sendFix = async () => {
-      storage.addValue(topics.gpsLocation(), liveFix(42, 1000));
+      storage.addLiveFix(liveFix(42, 1000));
       await fixture.whenStable();
     };
     // Its words, after its icon's name

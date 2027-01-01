@@ -37,7 +37,7 @@ describe('EfusesPageComponent', () => {
     ]);
     expect(position('ON').getAttribute('aria-pressed')).toBe('true');
 
-    TestBed.inject(Storage).addValue(stateTopic, { values: ['2'], time: '0', unit: '' });
+    TestBed.inject(Storage).addValue(stateTopic, { value: 2, time: '0', unit: '' });
     await fixture.whenStable();
     expect(position('OFF').getAttribute('aria-pressed')).toBe('true');
   });

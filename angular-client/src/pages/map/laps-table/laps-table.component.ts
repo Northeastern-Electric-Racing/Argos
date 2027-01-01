@@ -139,9 +139,7 @@ export default class LapsTableComponent {
 
   // The battery now, which the live lap's SoC reads until the lap ends. The BMS sends it from 0 to 1
   private soc = toSignal(
-    this.storage
-      .get(topics.stateOfCharge())
-      .pipe(map(({ values, time }) => ({ pct: parseFloat(values[0]) * 100, timeMs: Number(time) })))
+    this.storage.get(topics.stateOfCharge()).pipe(map(({ value, time }) => ({ pct: value * 100, timeMs: Number(time) })))
   );
   /** The live lap's cells so far: like its Δ best, over its time and distance at the newest fix, so they agree */
   private liveCells = computed(() => {

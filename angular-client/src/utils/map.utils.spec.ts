@@ -7,14 +7,10 @@ import {
   linesGeoJson,
   pointGeoJson,
   pointsGeoJson,
-  toFix,
   traceBetween,
   traceGeoJson
 } from './map.utils';
-import { DataValue } from './socket.utils';
 import { Coordinate, Track } from './types.utils';
-
-const point = (lat: string, lon: string, time: string): DataValue => ({ values: [lat, lon], time, unit: 'deg' });
 
 const track: Track = {
   id: 1,
@@ -22,12 +18,6 @@ const track: Track = {
   startLine: { a: { lat: 42, lon: -84 }, b: { lat: 42.1, lon: -84.1 } },
   finishLine: { a: { lat: 43, lon: -85 }, b: { lat: 43.1, lon: -85.1 } }
 };
-
-describe('toFix', () => {
-  it('reads latitude then longitude from the point values, and the time in ms', () => {
-    expect(toFix(point('42.5', '-84.25', '1712345678901'))).toEqual({ lat: 42.5, lon: -84.25, timeMs: 1712345678901 });
-  });
-});
 
 describe('traceGeoJson', () => {
   it('draws nothing without fixes', () => {

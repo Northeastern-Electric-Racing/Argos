@@ -22,8 +22,7 @@ export class MessagesPerSecondComponent {
       .get(topics.msgsPerSecond())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((data) => {
-        const [firstValue] = data.values;
-        this.messagesPerSecond = parseInt(firstValue);
+        this.messagesPerSecond = Math.trunc(data.value);
       });
   }
 

@@ -19,13 +19,11 @@ use tracing::info;
 use tracing::trace;
 use tracing::warn;
 
-use crate::ClientData;
 use crate::rule_structs::BiMapRemoveResult::{NothingToRemove, RemovedOnly, RemovedWithCleanUp};
+use crate::{ClientData, DataValue};
 
-static ASCII_LOWER: [char; 26] = [
-    'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm', 'n', 'o', 'p', 'q', 'r', 's',
-    't', 'u', 'v', 'w', 'x', 'y', 'z',
-];
+/// The variable a rule's expression reads the topic's value as, e.g. `value > 5.0`
+pub const VALUE_VARIABLE: &str = "value";
 
 #[derive(Debug, Clone)]
 pub enum BiMapRemoveResult<T> {
@@ -223,7 +221,7 @@ impl Borrow<String> for Topic {
 pub struct RuleNotification {
     pub id: RuleId,
     pub topic: Topic,
-    pub values: Vec<f32>,
+    pub value: DataValue,
     pub time: DateTime<Utc>,
 }
 
@@ -265,48 +263,49 @@ impl Rule {
         }
     }
 
-    /// Checks that an expression parses, only reads values `a`-`z`, and evaluates to a boolean,
+    /// Checks that an expression parses, only reads `value`, and evaluates to a boolean,
     /// so a rule that could never fire is rejected when it's added rather than failing on every message.
-    /// Which letters a topic actually has isn't known here, so `b` on a single-value topic still passes.
+    /// A topic's type isn't known here, so it passes if it works with either a float or an int `value`,
+    /// which allows int-only functions such as `bitand(value, 1) == 1`.
     pub fn validate_expr(expr: &str) -> Result<(), RuleManagerError> {
         let invalid = |reason: String| RuleManagerError::InvalidExpression(reason);
         let tree = build_operator_tree::<DefaultNumericTypes>(expr)
             .map_err(|err| invalid(format!("Could not parse expression {expr:?}: {err}")))?;
 
-        let mut context = HashMapContext::<DefaultNumericTypes>::new();
-        for identifier in tree.iter_variable_identifiers() {
-            let is_value_letter =
-                identifier.len() == 1 && identifier.chars().all(|c| ASCII_LOWER.contains(&c));
-            if !is_value_letter {
-                return Err(invalid(format!(
-                    "Unknown value {identifier:?} in {expr:?}; values are named a-z in order"
-                )));
-            }
-            context
-                .set_value(identifier.to_owned(), evalexpr::Value::from_float(1.0))
-                .map_err(|err| invalid(err.to_string()))?;
+        if let Some(identifier) = tree
+            .iter_variable_identifiers()
+            .find(|identifier| *identifier != VALUE_VARIABLE)
+        {
+            return Err(invalid(format!(
+                "Unknown variable {identifier:?} in {expr:?}; the topic's value is `{VALUE_VARIABLE}`"
+            )));
         }
 
-        tree.eval_boolean_with_context(&context)
-            .map(|_| ())
+        let evaluates_with = |sample: evalexpr::Value<DefaultNumericTypes>| {
+            let mut context = HashMapContext::<DefaultNumericTypes>::new();
+            context.set_value(VALUE_VARIABLE.to_owned(), sample)?;
+            tree.eval_boolean_with_context(&context).map(|_| ())
+        };
+        // report the float error, as most data types are floats
+        evaluates_with(evalexpr::Value::from_float(1.0))
+            .or_else(|float_err| {
+                evaluates_with(evalexpr::Value::from_int(1)).map_err(|_| float_err)
+            })
             .map_err(|err| invalid(format!("Expression {expr:?} must be true or false: {err}")))
     }
 
-    /// process an event of seeing this topic, with the given values
-    fn process_seen(&self, values: &[f32]) -> Option<bool> {
+    /// process an event of seeing this topic, with the given value as `value`
+    fn process_seen(&self, value: DataValue) -> Option<bool> {
         let mut context: HashMapContext<DefaultNumericTypes> =
             HashMapContext::<DefaultNumericTypes>::new();
-        for i in 0..values.len() {
-            if let Err(err) = context.set_value(
-                ASCII_LOWER
-                    .get(i)
-                    .expect("out of bounds alphabet")
-                    .to_string(),
-                evalexpr::Value::from_float(f64::from(*values.get(i).unwrap())),
-            ) {
-                warn!("Could not eval: {}", err);
-                return None;
-            }
+        // keep ints as ints: evalexpr's `==` is always false between an int and a float
+        let value = match value {
+            DataValue::Float(f) => evalexpr::Value::from_float(f64::from(f)),
+            DataValue::Int(i) => evalexpr::Value::from_int(i64::from(i)),
+        };
+        if let Err(err) = context.set_value(VALUE_VARIABLE.to_owned(), value) {
+            warn!("Could not eval: {}", err);
+            return None;
         }
         match eval_boolean_with_context(&self.expr, &context) {
             Ok(res) => Some(res),
@@ -319,7 +318,7 @@ impl Rule {
 
     /// process a tick (seeing this topic)
     /// returns a boolean of whether the rule was triggered, or None if err
-    pub fn tick(&mut self, values: &[f32]) -> Option<bool> {
+    pub fn tick(&mut self, value: DataValue) -> Option<bool> {
         if self.during_cooldown {
             // check cooldown should still be happening then bail if so
             let Some(last_seen) = self.last_seen else {
@@ -335,7 +334,7 @@ impl Rule {
             self.last_seen = None;
         }
         // process whether we have seen it, abort if error
-        let res = self.process_seen(values)?;
+        let res = self.process_seen(value)?;
 
         // if we have triggered and we arent during cooldown
         if res && !self.during_cooldown {
@@ -471,8 +470,8 @@ impl RuleManager {
         let mut notifications: Vec<(ClientId, RuleNotification)> = Vec::new();
 
         trace!(
-            "Handling rule processing for {} with values: {:?}",
-            data.name, data.values
+            "Handling rule processing for {} with value: {:?}",
+            data.name, data.value
         );
         for rule_id in rule_ids {
             let clients_op = self.subscriptions.read().await.get_left(&rule_id).cloned();
@@ -486,7 +485,7 @@ impl RuleManager {
                 .write()
                 .await
                 .get_mut(&rule_id)
-                .map(|rule| rule.tick(&data.values))
+                .map(|rule| rule.tick(data.value))
             {
                 Some(Some(val)) => val,
                 // Skip only this rule, so one bad rule can't stop the others on the topic
@@ -514,7 +513,7 @@ impl RuleManager {
                     RuleNotification {
                         id: rule_id.clone(),
                         topic: Topic(data.name.clone()),
-                        values: data.values.clone(),
+                        value: data.value,
                         time: data.timestamp,
                     },
                 ));

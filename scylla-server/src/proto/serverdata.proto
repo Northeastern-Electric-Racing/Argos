@@ -10,5 +10,13 @@ message ServerData {
    string unit = 2;
    // time since unix epoch in MICROSECONDS
    uint64 time_us = 3;
-   repeated float values = 4;
+
+   // ensure old non-oneof is reserved
+   reserved 4;
+   reserved "values";
+
+   oneof data {
+      float val_f = 5;
+      int32 val_i = 6;
+   }
 }

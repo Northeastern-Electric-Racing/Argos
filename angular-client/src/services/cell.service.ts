@@ -123,7 +123,7 @@ export class CellService {
     allAlphaThermValues.forEach((therm, thermIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaTemp(segmentNumber, therm)).subscribe((data) => {
-          const temp = parseFloat(data.values[0]);
+          const temp = data.value;
           const cellIndices = ALPHA_THERM_CELL_MAP[thermIndex] ?? [];
           for (const cellIdx of cellIndices) {
             if (cellIdx < segmentAlphaCells.length) {
@@ -138,7 +138,7 @@ export class CellService {
     allAlphaVoltValues.forEach((volt, voltIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaVolt(segmentNumber, volt)).subscribe((data) => {
-          segmentAlphaCells[voltIndex].voltage = parseFloat(data.values[0]);
+          segmentAlphaCells[voltIndex].voltage = data.value;
         })
       );
     });
@@ -147,7 +147,7 @@ export class CellService {
     allAlphaSVoltValues.forEach((sVolt, sVoltIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaSVolt(segmentNumber, sVolt)).subscribe((data) => {
-          segmentAlphaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
+          segmentAlphaCells[sVoltIndex].svolts = data.value;
         })
       );
     });
@@ -156,7 +156,7 @@ export class CellService {
     allAlphaBurnValues.forEach((burn, burnIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaBurning(segmentNumber, burn)).subscribe((data) => {
-          segmentAlphaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
+          segmentAlphaCells[burnIndex].balancing = Math.trunc(data.value) === 1;
         })
       );
     });
@@ -165,7 +165,7 @@ export class CellService {
     allAlphaCvsValues.forEach((cvs, cvsIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaCvs(segmentNumber, cvs)).subscribe((data) => {
-          segmentAlphaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
+          segmentAlphaCells[cvsIndex].cvs = Math.trunc(data.value) === 1;
         })
       );
     });
@@ -174,7 +174,7 @@ export class CellService {
     allAlphaOwValues.forEach((ow, owIndex) => {
       subscription.add(
         this.storageService.get(topics.alphaOw(segmentNumber, ow)).subscribe((data) => {
-          segmentAlphaCells[owIndex].ow = parseInt(data.values[0]) === 1;
+          segmentAlphaCells[owIndex].ow = Math.trunc(data.value) === 1;
         })
       );
     });
@@ -188,7 +188,7 @@ export class CellService {
     allBetaThermValues.map((therm, thermIndex) => {
       subscription.add(
         this.storageService.get(topics.betaTemp(segmentNumber, therm)).subscribe((data) => {
-          const temp = parseFloat(data.values[0]);
+          const temp = data.value;
           const cellIndices = BETA_THERM_CELL_MAP[thermIndex] ?? [];
           for (const cellIdx of cellIndices) {
             if (cellIdx < segmentBetaCells.length) {
@@ -203,7 +203,7 @@ export class CellService {
     allBetaVoltValues.map((volt, voltIndex) => {
       subscription.add(
         this.storageService.get(topics.betaVolt(segmentNumber, volt)).subscribe((data) => {
-          segmentBetaCells[voltIndex].voltage = parseFloat(data.values[0]);
+          segmentBetaCells[voltIndex].voltage = data.value;
         })
       );
     });
@@ -212,7 +212,7 @@ export class CellService {
     allBetaSVoltValues.map((sVolt, sVoltIndex) => {
       subscription.add(
         this.storageService.get(topics.betaSVolt(segmentNumber, sVolt)).subscribe((data) => {
-          segmentBetaCells[sVoltIndex].svolts = parseFloat(data.values[0]);
+          segmentBetaCells[sVoltIndex].svolts = data.value;
         })
       );
     });
@@ -221,7 +221,7 @@ export class CellService {
     allBetaBurnValues.map((burn, burnIndex) => {
       subscription.add(
         this.storageService.get(topics.betaBurning(segmentNumber, burn)).subscribe((data) => {
-          segmentBetaCells[burnIndex].balancing = parseInt(data.values[0]) === 1;
+          segmentBetaCells[burnIndex].balancing = Math.trunc(data.value) === 1;
         })
       );
     });
@@ -230,7 +230,7 @@ export class CellService {
     allBetaCvsValues.forEach((cvs, cvsIndex) => {
       subscription.add(
         this.storageService.get(topics.betaCvs(segmentNumber, cvs)).subscribe((data) => {
-          segmentBetaCells[cvsIndex].cvs = parseInt(data.values[0]) === 1;
+          segmentBetaCells[cvsIndex].cvs = Math.trunc(data.value) === 1;
         })
       );
     });
@@ -239,7 +239,7 @@ export class CellService {
     allBetaOwValues.forEach((ow, owIndex) => {
       subscription.add(
         this.storageService.get(topics.betaOw(segmentNumber, ow)).subscribe((data) => {
-          segmentBetaCells[owIndex].ow = parseInt(data.values[0]) === 1;
+          segmentBetaCells[owIndex].ow = Math.trunc(data.value) === 1;
         })
       );
     });

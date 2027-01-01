@@ -35,20 +35,7 @@ import { FaultService } from 'src/services/fault.service';
 import Storage from 'src/services/storage.service';
 import { ConfirmService } from 'src/ui/confirm/confirm.service';
 import { ToastService } from 'src/ui/toast/toast.service';
-import {
-  LineSpec,
-  continues,
-  fixAt,
-  isJump,
-  lastDriven,
-  linePoints,
-  plausible,
-  pointOnLines,
-  sameLines,
-  toFix,
-  traceBetween
-} from 'src/utils/map.utils';
-import { topics } from 'src/utils/topic.utils';
+import { LineSpec, fixAt, lastDriven, linePoints, pointOnLines, sameLines, traceBetween } from 'src/utils/map.utils';
 import { Coordinate, Fix, LapDetail, LiveLap, RunLaps, TimedLap, TimingLine, Track } from 'src/utils/types.utils';
 import { colorScale } from './color-by';
 import { LapColumn, OptionalColumn, SIDEBAR_PX, widthFor, withMoved } from './laps-columns';
@@ -549,25 +536,12 @@ export class MapPageService {
   }
 
   private liveTrace() {
-    let lastReceived: Fix | undefined;
-    let inJump = false;
-    return this.storage.get(topics.gpsLocation()).pipe(
-      tap((value) => {
-        const point = toFix(value);
-        // MapLibre throws on a fix off the globe or not a number, which would end this stream, and the stored history may
-        // already hold one; (0, 0) is where a receiver without a fix reports.
-        if (!(Math.abs(point.lat) <= 90 && Math.abs(point.lon) <= 180) || (point.lat === 0 && point.lon === 0)) return;
+    // scylla sends only the fixes its trace keeps, so a fix off the globe, at a receiver's (0, 0) or in a GPS jump is
+    // already dropped; a fix no newer than the trace's last is one the stored history already holds.
+    return this.storage.getLiveFixes().pipe(
+      tap((point) => {
         const last = this.trace().at(-1);
-        // One that arrives late says nothing of where the car is now, so it can't begin or end a jump
         if (last && point.timeMs <= last.timeMs) return;
-        const jumped = lastReceived && !plausible(lastReceived, point);
-        lastReceived = point;
-        // Judged as the jump begins, as a second later the car could have driven there
-        if (jumped) inJump = !!last && isJump(last, point);
-        if (jumped || (last && !continues(last, point, inJump))) return;
-        inJump = false;
-        // A fix the trace skips (a receiver's (0, 0), or one no newer than the last) doesn't move the car, so it doesn't
-        // count as GPS.
         this.lastFixAt = Date.now();
         this.staleFor.set(0);
         this.traceFixes.update((trace) => [...trace.filter((fix) => fix.timeMs >= point.timeMs - MAX_LAP_MS), point]);
@@ -596,7 +570,7 @@ export class MapPageService {
       );
     return load().pipe(
       switchMap((lastTimeMs) =>
-        this.storage.get(topics.gpsLocation()).pipe(
+        this.storage.getLiveFixes().pipe(
           map(() => this.trace().find((fix) => fix.timeMs > lastTimeMs)),
           first((next) => next !== undefined),
           filter((next) => next.timeMs - lastTimeMs > MISSED_FIXES_MS),

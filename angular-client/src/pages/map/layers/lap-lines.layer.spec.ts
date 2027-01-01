@@ -2,7 +2,6 @@ import { TestBed } from '@angular/core/testing';
 import { Map as MapLibreMap, Marker } from 'maplibre-gl';
 import Storage from 'src/services/storage.service';
 import { LINES } from 'src/utils/map.utils';
-import { topics } from 'src/utils/topic.utils';
 import { Coordinate } from 'src/utils/types.utils';
 import { setup as mapPage } from '../color-by.testing';
 import { fix, lap, liveLap, tick } from '../map.testing';
@@ -50,11 +49,7 @@ const setup = async (ticked: number[], more: Partial<Parameters<typeof mapPage>[
   const fills = (source: string) => fill.mock.calls.filter(([, filled]) => filled === source);
   const drawn = (source: string) => fills(source).at(-1)?.[2];
   const arrive = (second: number) => {
-    storage.addValue(topics.gpsLocation(), {
-      values: [String(fix(second).lat), '-84'],
-      time: String(second * 1000),
-      unit: 'deg'
-    });
+    storage.addLiveFix(fix(second));
     TestBed.tick();
   };
   return {

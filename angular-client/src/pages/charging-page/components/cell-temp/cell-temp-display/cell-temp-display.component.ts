@@ -1,7 +1,6 @@
 import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import Storage from 'src/services/storage.service';
 import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
-import { floatPipe } from 'src/utils/pipes.utils';
 import { GraphData } from 'src/utils/types.utils';
 import { topics } from 'src/utils/topic.utils';
 import { InfoBackgroundComponent } from '../../../../../components/info-background/info-background.component';
@@ -38,14 +37,14 @@ export default class CellTempDisplayComponent implements OnInit {
     {
       topic: topics.highTempValue(),
       onValue: (value) => {
-        this.maxTemp = floatPipe(value.values[0]);
+        this.maxTemp = Math.round(value.value);
         this.cellTempData.push({ x: +value.time, y: this.maxTemp });
       }
     },
     {
       topic: topics.tempAvgValue(),
       onValue: (value) => {
-        this.avgTemp = floatPipe(value.values[0]);
+        this.avgTemp = Math.round(value.value);
       }
     }
   ];

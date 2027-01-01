@@ -89,17 +89,19 @@ describe('NotificationRulesPageComponent', () => {
     };
 
     it('should import the optional description column', async () => {
-      const rules = await uploadedRules('id,topic,expr,debounce_time,description\nr1,BMS/Pack,a > 5,10,Pack overvoltage');
+      const rules = await uploadedRules(
+        'id,topic,expr,debounce_time,description\nr1,BMS/Pack,value > 5,10,Pack overvoltage'
+      );
 
       expect(rules).toEqual([
-        { id: 'r1', topic: 'BMS/Pack', expr: 'a > 5', debounce_time: 10, description: 'Pack overvoltage' }
+        { id: 'r1', topic: 'BMS/Pack', expr: 'value > 5', debounce_time: 10, description: 'Pack overvoltage' }
       ]);
     });
 
     it('should still import CSVs without a description column', async () => {
-      const rules = await uploadedRules('id,topic,expr,debounce_time\nr1,BMS/Pack,a > 5,10');
+      const rules = await uploadedRules('id,topic,expr,debounce_time\nr1,BMS/Pack,value > 5,10');
 
-      expect(rules).toEqual([{ id: 'r1', topic: 'BMS/Pack', expr: 'a > 5', debounce_time: 10 }]);
+      expect(rules).toEqual([{ id: 'r1', topic: 'BMS/Pack', expr: 'value > 5', debounce_time: 10 }]);
     });
   });
 
@@ -109,12 +111,12 @@ describe('NotificationRulesPageComponent', () => {
         {
           id: 'r1',
           topic: 'BMS/Pack',
-          expr: 'a > 5',
+          expr: 'value > 5',
           debounce_time: 10,
           description: 'Pack, overvoltage',
           uploaded_by: 'c'
         },
-        { id: 'r2', topic: 'BMS/Cell', expr: 'a < 2', debounce_time: 5, description: null, uploaded_by: 'c' }
+        { id: 'r2', topic: 'BMS/Cell', expr: 'value < 2', debounce_time: 5, description: null, uploaded_by: 'c' }
       ];
       vi.spyOn(globalThis, 'fetch').mockResolvedValue(
         new Response(JSON.stringify({ client_rules: clientRules, other_rules: [] }))
@@ -131,7 +133,7 @@ describe('NotificationRulesPageComponent', () => {
       await vi.waitFor(() => expect(blob).toBeDefined());
 
       expect(await blob?.text()).toBe(
-        'id,topic,expr,debounce_time,description\nr1,BMS/Pack,a > 5,10,"Pack, overvoltage"\nr2,BMS/Cell,a < 2,5,'
+        'id,topic,expr,debounce_time,description\nr1,BMS/Pack,value > 5,10,"Pack, overvoltage"\nr2,BMS/Cell,value < 2,5,'
       );
     });
   });
@@ -141,7 +143,7 @@ describe('NotificationRulesPageComponent', () => {
       {
         id: 'a',
         topic: 't',
-        expr: 'a > 1',
+        expr: 'value > 1',
         debounce_time: 1,
         description: null,
         uploaded_by: null,
@@ -151,7 +153,7 @@ describe('NotificationRulesPageComponent', () => {
       {
         id: 'b',
         topic: 't',
-        expr: 'a > 2',
+        expr: 'value > 2',
         debounce_time: 1,
         description: null,
         uploaded_by: null,
@@ -255,7 +257,7 @@ describe('NotificationRulesPageComponent', () => {
 
       component.onAddRule();
       expect(open).toHaveBeenCalledWith(AddRuleDialogComponent, expect.objectContaining({ header: 'Add New Rule' }));
-      closed.next({ id: 'hot', topic: 'BMS/Pack/Voltage', expr: 'a > 1', debounce_time: 5 });
+      closed.next({ id: 'hot', topic: 'BMS/Pack/Voltage', expr: 'value > 1', debounce_time: 5 });
       await new Promise((resolve) => setTimeout(resolve));
 
       const post = fetchMock.mock.calls.find(([, init]) => init?.method === 'PUT');

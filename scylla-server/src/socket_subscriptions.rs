@@ -444,7 +444,7 @@ mod tests {
             run_id: 1,
             name: name.to_string(),
             unit: String::new(),
-            values: vec![1.0],
+            value: crate::DataValue::Float(1.0),
             timestamp: chrono::DateTime::from_timestamp_millis(0).unwrap(),
         }
     }

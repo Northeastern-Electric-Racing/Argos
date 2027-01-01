@@ -24,7 +24,7 @@ export class BmsOverflowComponent implements OnInit {
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
         if (parseFloat(value.time) > Date.now() - 4000) {
-          this.overflowID = parseInt(value.values[0]);
+          this.overflowID = Math.trunc(value.value);
         } else {
           this.overflowID = undefined;
         }

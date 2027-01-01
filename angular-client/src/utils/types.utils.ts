@@ -190,6 +190,6 @@ export interface Timing {
 export interface RuleNotification {
   id: string;
   topic: string;
-  values: number[];
+  value: number;
   time: string;
 }

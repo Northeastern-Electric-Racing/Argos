@@ -1,7 +1,8 @@
 /* Prebuild script */
 fn main() {
     println!("cargo:rerun-if-changed=src/proto");
-    // embed_migrations! does not notice a new migration directory, and argos migrations are added as new ones
+    // embed_migrations! does not notice a new migration directory, so rebuild when either set of migrations changes
+    println!("cargo:rerun-if-changed=migrations");
     println!("cargo:rerun-if-changed=argos_migrations");
 
     protobuf_codegen::Codegen::new()

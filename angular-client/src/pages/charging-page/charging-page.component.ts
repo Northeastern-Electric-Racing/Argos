@@ -53,7 +53,7 @@ export default class ChargingPageComponent implements OnInit {
       .get(topics.location())
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        [this.location] = value.values || ['No Location Set'];
+        this.location = String(value.value);
       });
   }
 }

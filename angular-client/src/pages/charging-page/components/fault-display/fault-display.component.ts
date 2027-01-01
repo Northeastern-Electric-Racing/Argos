@@ -121,7 +121,7 @@ export default class FaultDisplayComponent implements OnInit {
       .get(faultIdentifier)
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        const newValue = parseInt(value.values[0]);
+        const newValue = Math.trunc(value.value);
         this.addFault(newValue, displayName, faultType, lastFaultValue);
         lastFaultValue = newValue;
       });

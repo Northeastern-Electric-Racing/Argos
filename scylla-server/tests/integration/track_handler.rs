@@ -4,10 +4,10 @@ use crate::test_utils::cleanup_and_prepare;
 use diesel::prelude::*;
 use diesel_async::RunQueryDsl;
 use scylla_server::{
-    ArgosPoolHandle, ClientData,
+    ArgosPoolHandle, ClientData, DataValue,
     argos_schema::lap,
     error::ScyllaError,
-    lap_timing::{GPS_LOCATION_TOPIC, GeoPoint, LineKind, TimingLine},
+    lap_timing::{GPS_LATITUDE_TOPIC, GPS_LONGITUDE_TOPIC, GeoPoint, LineKind, TimingLine},
     services::track_service,
     track_handler::{LiveRunHandle, TracksChanged, track_handler},
 };
@@ -15,16 +15,21 @@ use socketioxide::{SocketIo, extract::SocketRef};
 use tokio::sync::broadcast;
 use tokio_util::sync::CancellationToken;
 
-/// A fix of `run_id` each second, 10 m west of longitude -71 for 4 s, then 10 m east of it for 4 s, and so on
-fn gps(run_id: i32, second: i64) -> ClientData {
+/// A fix of `run_id` each second, 10 m west of longitude -71 for 4 s, then 10 m east of it for 4 s, and so on:
+/// its latitude and longitude datapoints, as the TPU sends them
+fn gps(run_id: i32, second: i64) -> [ClientData; 2] {
     let east = if (second / 4) % 2 == 0 { -1.0 } else { 1.0 };
-    ClientData {
+    let half = |name: &str, degrees: f32| ClientData {
         run_id,
-        name: GPS_LOCATION_TOPIC.to_owned(),
+        name: name.to_owned(),
         unit: String::new(),
-        values: vec![42.0, -71.0 + east * 0.000_12],
+        value: DataValue::Float(degrees),
         timestamp: chrono::DateTime::from_timestamp_millis(second * 1000).unwrap(),
-    }
+    };
+    [
+        half(GPS_LATITUDE_TOPIC, 42.0),
+        half(GPS_LONGITUDE_TOPIC, -71.0 + east * 0.000_12),
+    ]
 }
 
 /// The saved laps as (run, track, duration in ms), once there are any
@@ -79,9 +84,13 @@ async fn test_a_runs_laps_are_saved_when_the_next_run_starts() -> Result<(), Scy
     // run 3 crosses the start line at 3.5 s and 7.5 s, one 4 s lap, then again in 4 s without GPS, a lap that isn't saved;
     // then run 4 starts
     for second in (0..=8).chain([12]) {
-        data_send.send(gps(3, second)).unwrap();
+        for half in gps(3, second) {
+            data_send.send(half).unwrap();
+        }
     }
-    data_send.send(gps(4, 9)).unwrap();
+    for half in gps(4, 9) {
+        data_send.send(half).unwrap();
+    }
 
     assert_eq!(saved_laps(&argos_pool).await?, [(3, added.id, 4000.0)]);
     Ok(())

@@ -28,11 +28,11 @@ export class ChipDiagnosticsComponent implements OnInit {
     const segment = this.segment();
     const chip = this.chip();
     return [
-      { topic: topics.vref(segment, chip), onValue: (data) => (this.vRef = parseFloat(data.values[0])) },
-      { topic: topics.vres(segment, chip), onValue: (data) => (this.vRes = parseFloat(data.values[0])) },
-      { topic: topics.vAnalog(segment, chip), onValue: (data) => (this.vAnalog = parseFloat(data.values[0])) },
-      { topic: topics.vDigital(segment, chip), onValue: (data) => (this.vDigital = parseFloat(data.values[0])) },
-      { topic: topics.boardTemp(segment, chip), onValue: (data) => (this.boardTemp = parseFloat(data.values[0])) }
+      { topic: topics.vref(segment, chip), onValue: (data) => (this.vRef = data.value) },
+      { topic: topics.vres(segment, chip), onValue: (data) => (this.vRes = data.value) },
+      { topic: topics.vAnalog(segment, chip), onValue: (data) => (this.vAnalog = data.value) },
+      { topic: topics.vDigital(segment, chip), onValue: (data) => (this.vDigital = data.value) },
+      { topic: topics.boardTemp(segment, chip), onValue: (data) => (this.boardTemp = data.value) }
     ];
   });
   graphTopics = computed(() => graphTopicsOf(this.bindings()));

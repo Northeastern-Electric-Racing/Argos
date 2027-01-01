@@ -19,7 +19,7 @@ export default class CurrentDisplayComponent implements OnInit {
     {
       topic: topics.current(),
       onValue: (value) => {
-        this.amps = parseFloat(value.values[0]);
+        this.amps = value.value;
       }
     }
   ];

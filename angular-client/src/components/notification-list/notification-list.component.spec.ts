@@ -11,7 +11,7 @@ const entry = (id: number, read: boolean) => ({
     id: `rule-${id}`,
     topic: 'BMS/Pack/Voltage',
     time: new Date(Date.UTC(2026, 0, 15, 12, 0, id)).toISOString(),
-    values: [401, 402]
+    value: 401
   }
 });
 
@@ -79,7 +79,7 @@ describe('NotificationListComponent', () => {
       }).compileComponents();
       const log = TestBed.inject(NotificationLogService);
       for (const id of ['cold', 'warm', 'hot'])
-        log.addNotification({ id, topic: 'BMS/Pack/Voltage', values: [1, 2], time: new Date(0).toISOString() });
+        log.addNotification({ id, topic: 'BMS/Pack/Voltage', value: 1, time: new Date(0).toISOString() });
       const fixture = TestBed.createComponent(NotificationListComponent);
       fixture.componentRef.setInput('variant', variant);
       fixture.autoDetectChanges();

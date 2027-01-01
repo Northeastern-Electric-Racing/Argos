@@ -3,7 +3,6 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { take } from 'rxjs';
 import Storage from 'src/services/storage.service';
 import { topics } from 'src/utils/topic.utils';
-import { floatPipe } from 'src/utils/pipes.utils';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
 import TypographyComponent from 'src/components/typography/typography.component';
 
@@ -22,7 +21,7 @@ export default class StartingSocTimerComponent {
       .get(topics.stateOfCharge())
       .pipe(take(1), takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        this.startingSoc = floatPipe(value.values[0]);
+        this.startingSoc = Math.round(value.value);
       });
   }
 }

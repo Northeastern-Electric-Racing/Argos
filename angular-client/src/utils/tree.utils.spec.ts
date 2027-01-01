@@ -150,14 +150,13 @@ describe('mapNodesToTreeNodes', () => {
 });
 
 describe('formatLiveValue', () => {
-  it('formats the first value to the precision, with its unit', () => {
-    expect(formatLiveValue({ values: ['1.23456'], time: '0', unit: 'V' })).toBe('1.235V');
-    expect(formatLiveValue({ values: ['2'], time: '0', unit: '%' }, 1)).toBe('2.0%');
+  it('formats the value to the precision, with its unit', () => {
+    expect(formatLiveValue({ value: 1.23456, time: '0', unit: 'V' })).toBe('1.235V');
+    expect(formatLiveValue({ value: 2, time: '0', unit: '%' }, 1)).toBe('2.0%');
   });
 
   it('shows N/A for no value or a non-number', () => {
     expect(formatLiveValue(undefined)).toBe('N/A');
-    expect(formatLiveValue({ values: [], time: '0', unit: 'V' })).toBe('N/A');
-    expect(formatLiveValue({ values: ['abc'], time: '0', unit: 'V' })).toBe('N/A');
+    expect(formatLiveValue({ value: NaN, time: '0', unit: 'V' })).toBe('N/A');
   });
 });

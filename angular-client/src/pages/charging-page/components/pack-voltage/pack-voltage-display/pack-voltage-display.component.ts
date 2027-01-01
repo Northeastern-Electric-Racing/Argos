@@ -32,7 +32,7 @@ export default class PackVoltageDisplayComponent implements OnInit {
     {
       topic: topics.packVoltage(),
       onValue: (value) => {
-        this.voltage = parseFloat(value.values[0]);
+        this.voltage = value.value;
         this.packVoltData.push({ x: +value.time, y: this.voltage });
       }
     }

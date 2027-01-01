@@ -2,10 +2,11 @@
 
 diesel::table! {
     data (time, dataTypeName) {
-        values -> Array<Nullable<Float4>>,
         time -> Int8,
         dataTypeName -> Text,
         runId -> Int4,
+        float_value -> Nullable<Float4>,
+        int_value -> Nullable<Int4>,
     }
 }
 

@@ -4,7 +4,7 @@ import { DataValue } from 'src/utils/socket.utils';
 import Storage from 'src/services/storage.service';
 import { graphTopicsOf, subscribeToBindings, TopicBinding } from './topic-bindings';
 
-const value = (v: string): DataValue => ({ values: [v], time: 0 }) as unknown as DataValue;
+const value = (v: number): DataValue => ({ value: v, time: '0', unit: '' });
 const destroyRef = { onDestroy: () => () => undefined } as unknown as DestroyRef;
 
 describe('topic bindings', () => {
@@ -38,17 +38,17 @@ describe('topic bindings', () => {
   });
 
   it('subscribes to each topic in the list and hands its values to that topic only', () => {
-    const seen: Record<string, string> = {};
+    const seen: Record<string, number> = {};
     const bindings: TopicBinding[] = [
-      { topic: 'a', onValue: ({ values: [first] }) => (seen['a'] = first) },
-      { topic: 'b', onValue: ({ values: [first] }) => (seen['b'] = first) }
+      { topic: 'a', onValue: ({ value }) => (seen['a'] = value) },
+      { topic: 'b', onValue: ({ value }) => (seen['b'] = value) }
     ];
     subscribeToBindings(storage, destroyRef, bindings);
 
     expect(get.mock.calls.map(([t]) => t)).toEqual(['a', 'b']);
-    streams.get('a')!.next(value('1'));
-    streams.get('b')!.next(value('2'));
-    expect(seen).toEqual({ a: '1', b: '2' });
+    streams.get('a')!.next(value(1));
+    streams.get('b')!.next(value(2));
+    expect(seen).toEqual({ a: 1, b: 2 });
   });
 
   it('subscribes to a topic that is shown but not graphable', () => {
@@ -57,13 +57,13 @@ describe('topic bindings', () => {
   });
 
   it('stops handing values over once the stop stream emits, so a card can swap its list', () => {
-    const seen: string[] = [];
+    const seen: number[] = [];
     const stop = new Subject<void>();
-    subscribeToBindings(storage, destroyRef, [{ topic: 'a', onValue: (v) => seen.push(v.values[0]) }], stop);
+    subscribeToBindings(storage, destroyRef, [{ topic: 'a', onValue: (v) => seen.push(v.value) }], stop);
 
-    streams.get('a')!.next(value('1'));
+    streams.get('a')!.next(value(1));
     stop.next();
-    streams.get('a')!.next(value('2'));
-    expect(seen).toEqual(['1']);
+    streams.get('a')!.next(value(2));
+    expect(seen).toEqual([1]);
   });
 });

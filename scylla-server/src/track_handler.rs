@@ -19,7 +19,7 @@ use crate::{
     lap_profile::{LapPath, LapProfile},
     lap_readings::Readings,
     lap_timing::{
-        DROPOUT_MS, GPS_LOCATION_TOPIC, GeoPoint, GpsFix, Lap, LapTimer, MAX_LAP_MS, TimingLine,
+        DROPOUT_MS, GeoPoint, GpsFix, GpsFixPairer, Lap, LapTimer, MAX_LAP_MS, TimingLine,
     },
     models::NewLap,
     services::{lap_service, track_service},
@@ -28,6 +28,7 @@ use crate::{
 
 const TRACKS_SOCKET_KEY: &str = "tracks";
 const LAPS_SOCKET_KEY: &str = "laps";
+const GPS_FIX_SOCKET_KEY: &str = "gps_fix";
 /// `laps` without its completed laps
 const LIVE_LAPS_SOCKET_KEY: &str = "live_laps";
 /// The pack temperature in °C, for each lap's Max pack °C. A placeholder: the electrical team may want the hottest cell,
@@ -206,19 +207,19 @@ pub struct LiveRun {
 }
 
 impl LiveRun {
-    /// Times a fix of `run_id`, starting over when a new run begins. A fix off the globe, at (0, 0) where a receiver
-    /// without a fix reports, no newer than the last, or implausible after the fix before it is dropped, as is every fix of
-    /// a GPS jump that lasts, though each can follow the one before it. After a dropout's time the jump is kept, as the car
-    /// may really be there, and the lap is left untimed as for a dropout
-    pub fn push(&mut self, run_id: i32, fix: GpsFix) {
+    /// Times a fix of `run_id`, starting over when a new run begins, and returns whether it was kept. A fix off the
+    /// globe, at (0, 0) where a receiver without a fix reports, no newer than the last, or implausible after the fix
+    /// before it is dropped, as is every fix of a GPS jump that lasts, though each can follow the one before it. After a
+    /// dropout's time the jump is kept, as the car may really be there, and the lap is left untimed as for a dropout
+    pub fn push(&mut self, run_id: i32, fix: GpsFix) -> bool {
         self.follow(run_id, fix.time_ms);
         if !fix.point.is_in_range() || fix.point == (GeoPoint { lat: 0.0, lon: 0.0 }) {
-            return;
+            return false;
         }
         let last = self.fixes.last().copied();
         // One that arrives late says nothing of where the car is now, so it can't begin or end a jump
         if last.is_some_and(|last| fix.time_ms <= last.time_ms) {
-            return;
+            return false;
         }
         if self
             .last_received
@@ -227,18 +228,19 @@ impl LiveRun {
         {
             // Judged as the jump begins, as a second later the car could have driven there
             self.in_jump = last.is_some_and(|last| is_jump(last, fix));
-            return;
+            return false;
         }
         if last.is_some_and(|last| {
             (self.in_jump || is_jump(last, fix)) && fix.time_ms - last.time_ms <= DROPOUT_MS
         }) {
-            return;
+            return false;
         }
         self.in_jump = false;
         self.fixes.push(fix);
         for timer in self.timers.values_mut() {
             timer.push(fix);
         }
+        true
     }
 
     /// Meters a motor controller DC current reading of `run_id`, starting over when a new run begins
@@ -479,7 +481,7 @@ fn out_of_reach_m(from: GpsFix, to: GpsFix) -> f64 {
     from.point.distance_m(to.point) - MAX_SPEED_M_PER_S * elapsed_s
 }
 
-/// Times the current run's laps on every track as GPS fixes arrive, meters the energy each uses from the motor
+/// Times the current run's laps on every track as GPS fixes arrive, sends every client each fix it keeps, meters the energy each uses from the motor
 /// controller's readings, finds where the driver braked from the front brake pressure, and sends the clients the tracks
 /// and the laps each second and whenever the tracks change (see [`send`])
 pub async fn track_handler(
@@ -493,6 +495,7 @@ pub async fn track_handler(
     info!(task = "track_handler", "starting");
     let mut tracks: Vec<PublicTrack> = Vec::new();
     let mut tracks_current = false;
+    let mut gps_fixes = GpsFixPairer::default();
     let mut send_interval = tokio::time::interval(Duration::from_secs(1));
     // The time of the last datapoint received, on any topic, to age out a live lap the car stopped driving. The last,
     // not the largest, so one datapoint stamped far ahead can't hide the live lap past the next one
@@ -517,17 +520,16 @@ pub async fn track_handler(
                         let (run_id, timestamp_us) = (data.run_id, data.timestamp.timestamp_micros());
                         let time_ms = timestamp_us as f64 / 1000.0;
                         latest_ms = time_ms;
-                        match (data.name.as_str(), &data.values[..]) {
-                            (GPS_LOCATION_TOPIC, &[lat, lon, ..]) => following(&live_run, run_id, &argos_pool)
-                                .await
-                                .push(run_id, GpsFix::new(lat, lon, timestamp_us)),
-                            (topic, &[value, ..]) => {
-                                if let Some(push) = push_reading(topic) {
-                                    let mut live_run = following(&live_run, run_id, &argos_pool).await;
-                                    push(&mut live_run, run_id, time_ms, f64::from(value));
-                                }
+                        // a fix arrives as a latitude and a longitude datapoint, paired back up here
+                        if let Some(fix) = gps_fixes.push(&data.name, data.value, timestamp_us) {
+                            let kept = following(&live_run, run_id, &argos_pool).await.push(run_id, fix);
+                            // only the fixes the trace keeps go to the client, so its live trace matches `/trace`
+                            if kept {
+                                emit(&io, GPS_FIX_SOCKET_KEY, &fix).await;
                             }
-                            _ => (),
+                        } else if let Some(push) = push_reading(&data.name) {
+                            let mut live_run = following(&live_run, run_id, &argos_pool).await;
+                            push(&mut live_run, run_id, time_ms, f64::from(data.value.as_f32()));
                         }
                     }
                     Err(broadcast::error::RecvError::Lagged(n)) => {

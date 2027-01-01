@@ -30,7 +30,7 @@ use crate::track_handler::{LiveRun, LiveRunHandle};
 
 /// How often the delivery loop checks which subscribed clients are without a socket.
 const CLIENT_GRACE_SWEEP_INTERVAL: Duration = Duration::from_secs(5);
-use crate::{ClientData, SOCKET_DISCARD_PERCENT};
+use crate::{ClientData, DataValue, SOCKET_DISCARD_PERCENT};
 
 pub async fn socket_handler(
     cancel_token: CancellationToken,
@@ -246,13 +246,13 @@ pub async fn socket_handler_with_metadata(
             },
             _ = view_interval.tick() => {
                     trace!("Updating viewership data!");
-                    let sockets_cnt = io.sockets().len() as f32;
+                    let sockets_cnt = i32::try_from(io.sockets().len()).unwrap_or(i32::MAX);
                     let item = ClientData {
                         name: "Argos/Viewers".to_string(),
                         unit: String::new(),
                         run_id: crate::RUN_ID.load(Ordering::Relaxed),
                         timestamp: chrono::offset::Utc::now(),
-                        values: vec![sockets_cnt]
+                        value: DataValue::Int(sockets_cnt)
                     };
                     send_socket_msg(
                         &item,
@@ -269,7 +269,7 @@ pub async fn socket_handler_with_metadata(
                     unit: String::new(),
                     run_id: crate::RUN_ID.load(Ordering::Relaxed),
                     timestamp: chrono::offset::Utc::now(),
-                    values: vec![rate]
+                    value: DataValue::Float(rate)
                 };
                 send_socket_msg(
                         &item,
@@ -285,7 +285,7 @@ pub async fn socket_handler_with_metadata(
                     unit: String::new(),
                     run_id: crate::RUN_ID.load(Ordering::Relaxed),
                     timestamp: chrono::offset::Utc::now(),
-                    values: vec![rate],
+                    value: DataValue::Float(rate),
                 });
                 msg_cnt = 0;
                 last_instant = tokio::time::Instant::now();
@@ -482,7 +482,7 @@ fn handle_socket_msg(
     // IMPORTANT: assumes a timer is never also a fault
     if let Some(time) = timer_map.get_mut(&data.name) {
         trace!("Triggering timer: {}", data.name);
-        let new_val = *data.values.first().unwrap_or(&-1f32);
+        let new_val = data.value.as_f32();
         if (time.last_value - new_val).abs() > 0.001 {
             // retrieves previous total time for the last value
             let prev_val = time
@@ -528,8 +528,12 @@ fn handle_socket_msg(
                 Some(mtch) => (mtch.get(1).map_or("", |m| m.as_str()), Node::Mpu),
                 _ => {
                     if FAULT_BINS[0] == data.name {
-                        let Some(flt) = map_dti_flt(*data.values.first().unwrap_or(&0f32) as usize)
-                        else {
+                        // the fault code is an int, but take a float one too rather than drop the fault
+                        let code = match data.value {
+                            DataValue::Int(i) => usize::try_from(i).unwrap_or(0),
+                            DataValue::Float(f) => f as usize,
+                        };
+                        let Some(flt) = map_dti_flt(code) else {
                             return;
                         };
                         (flt, Node::Dti)
@@ -543,7 +547,7 @@ fn handle_socket_msg(
 
     // fault flags are published continuously as 0 (not faulted) or non-zero (faulted),
     // so only a non-zero value raises or refreshes a fault
-    if data.values.first().is_none_or(|v| *v == 0f32) {
+    if data.value.as_f32() == 0f32 {
         return;
     }
 
@@ -668,7 +672,7 @@ mod tests {
             run_id: 0,
             name: topic.to_string(),
             unit: String::new(),
-            values: vec![value],
+            value: DataValue::Float(value),
             timestamp,
         };
         handle_socket_msg(
@@ -778,7 +782,7 @@ mod tests {
                 run_id: 1,
                 name: topic.to_string(),
                 unit: String::new(),
-                values: vec![1.0],
+                value: DataValue::Float(1.0),
                 timestamp: self.car_time(secs),
             };
             let (mpu, bms, charger) = &self.regexes;

@@ -1,6 +1,5 @@
 import { Component, OnInit, inject, DestroyRef, ChangeDetectionStrategy } from '@angular/core';
 import { topics } from 'src/utils/topic.utils';
-import { floatPipe } from 'src/utils/pipes.utils';
 import Storage from 'src/services/storage.service';
 import { graphTopicsOf, subscribeToBindings, TopicBinding } from 'src/utils/topic-bindings';
 import { InfoBackgroundComponent } from '../../../../components/info-background/info-background.component';
@@ -22,31 +21,31 @@ export class BatteryInfoDisplayComponent implements OnInit {
     {
       topic: topics.packTemp(),
       onValue: (value) => {
-        this.packTemp = floatPipe(value.values[0]);
+        this.packTemp = Math.round(value.value);
       }
     },
     {
       topic: topics.packVoltage(),
       onValue: (value) => {
-        this.voltage = parseFloat(value.values[0]);
+        this.voltage = value.value;
       }
     },
     {
       topic: topics.stateOfCharge(),
       onValue: (value) => {
-        this.stateOfCharge = floatPipe(value.values[0]);
+        this.stateOfCharge = Math.round(value.value);
       }
     },
     {
       topic: topics.chargeCurrentLimit(),
       onValue: (value) => {
-        this.chargeCurrentLimit = floatPipe(value.values[0]);
+        this.chargeCurrentLimit = Math.round(value.value);
       }
     },
     {
       topic: topics.dischargeCurrentLimit(),
       onValue: (value) => {
-        this.dischargeCurrentLimit = floatPipe(value.values[0]);
+        this.dischargeCurrentLimit = Math.round(value.value);
       }
     }
   ];

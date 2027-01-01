@@ -3,7 +3,7 @@ import { io } from 'socket.io-client';
 import { DataValue, ServerData, TimerData } from 'src/utils/socket.utils';
 import Storage from './storage.service';
 import { topics } from 'src/utils/topic.utils';
-import { FaultData, RuleNotification, RunLaps, Track } from 'src/utils/types.utils';
+import { FaultData, Fix, RuleNotification, RunLaps, Track } from 'src/utils/types.utils';
 import { FaultService } from './fault.service';
 import { NotificationLogService } from './notification-log.service';
 import { EnvService } from './env.service';
@@ -74,12 +74,12 @@ export default class SocketService {
         storage.setCurrentRunId(data.runId);
 
         const key = data.name;
-        const newValue: DataValue = { values: data.values, time: data.timestamp.toString(), unit: data.unit };
+        const newValue: DataValue = { value: data.value, time: data.timestamp.toString(), unit: data.unit };
         storage.addValue(key, newValue);
         if (Date.now() - this.lastLatencyTimestamp > 1000) {
           const latency = Date.now() - data.timestamp;
           storage.addValue(topics.latency(), {
-            values: [latency.toString()],
+            value: latency,
             time: data.timestamp.toString(),
             unit: 'ms'
           });
@@ -105,7 +105,7 @@ export default class SocketService {
         storage.setCurrentRunId(data.runId);
 
         const key = data.name;
-        const newValue: DataValue = { values: data.values, time: data.timestamp.toString(), unit: data.unit };
+        const newValue: DataValue = { value: data.value, time: data.timestamp.toString(), unit: data.unit };
         storage.addValue(key, newValue);
       } catch (error) {
         if (error instanceof Error) this.sendError(error.message);
@@ -128,6 +128,10 @@ export default class SocketService {
 
     this.socket.on('laps', (laps: RunLaps) => {
       storage.setLiveLaps(laps);
+    });
+
+    this.socket.on('gps_fix', (fix: Fix) => {
+      storage.addLiveFix(fix);
     });
 
     // Only the laps being driven, while the completed ones, which can be large, are as last sent

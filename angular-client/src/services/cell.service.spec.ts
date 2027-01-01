@@ -1,7 +1,6 @@
 import { TestBed } from '@angular/core/testing';
 import { CellService } from './cell.service';
 import Storage, { TOPIC_SWEEP_MS } from './storage.service';
-import { DataValue } from 'src/utils/socket.utils';
 import { topics } from 'src/utils/topic.utils';
 
 /** Ends the task, which adds the topics first read in it, then waits out the cell teardown's delay and the sweep after it. */
@@ -10,8 +9,8 @@ const flush = async () => {
   vi.advanceTimersByTime(2 * TOPIC_SWEEP_MS);
 };
 
-const push = (storage: Storage, key: string, value: string): void => {
-  storage.addValue(key, { values: [value], time: '0', unit: '' } as DataValue);
+const push = (storage: Storage, key: string, value: number): void => {
+  storage.addValue(key, { value, time: '0', unit: '' });
 };
 
 const isCellTopic = (topic: string) => topic.startsWith('BMS/PerCell/');
@@ -88,12 +87,12 @@ describe('CellService', () => {
 
   it('fills cell readings from their topics while retained', () => {
     retain();
-    push(storage, topics.alphaVolt(1, 3), '3.61');
-    push(storage, topics.betaSVolt(2, 4), '3.52');
-    push(storage, topics.alphaTemp(0, 2), '31.5'); // therm 2 covers cells 2 and 3
-    push(storage, topics.betaBurning(3, 5), '1');
-    push(storage, topics.alphaCvs(4, 6), '0');
-    push(storage, topics.betaOw(0, 7), '1');
+    push(storage, topics.alphaVolt(1, 3), 3.61);
+    push(storage, topics.betaSVolt(2, 4), 3.52);
+    push(storage, topics.alphaTemp(0, 2), 31.5); // therm 2 covers cells 2 and 3
+    push(storage, topics.betaBurning(3, 5), 1);
+    push(storage, topics.alphaCvs(4, 6), 0);
+    push(storage, topics.betaOw(0, 7), 1);
 
     expect(alphaCell(1, 3).voltage).toBeCloseTo(3.61);
     expect(betaCell(2, 4).svolts).toBeCloseTo(3.52);
@@ -121,7 +120,7 @@ describe('CellService', () => {
 
   it('keeps the readings when read again within the teardown delay, as on a BMS page switch', () => {
     const leaving = retain();
-    push(storage, topics.alphaVolt(0, 0), '3.40');
+    push(storage, topics.alphaVolt(0, 0), 3.4);
     leaving();
     vi.advanceTimersByTime(TOPIC_SWEEP_MS - 1);
     retain([0]);
@@ -131,7 +130,7 @@ describe('CellService', () => {
 
   it('shows no stale readings once the topics were released', () => {
     const release = retain();
-    push(storage, topics.alphaVolt(0, 0), '3.40');
+    push(storage, topics.alphaVolt(0, 0), 3.4);
     release();
     expect(alphaCell(0, 0).voltage).toBeCloseTo(3.4);
     vi.advanceTimersByTime(TOPIC_SWEEP_MS);
@@ -139,12 +138,12 @@ describe('CellService', () => {
 
     retain();
     expect(alphaCell(0, 0).voltage).toBeUndefined();
-    push(storage, topics.alphaVolt(0, 0), '3.45');
+    push(storage, topics.alphaVolt(0, 0), 3.45);
     expect(alphaCell(0, 0).voltage).toBeCloseTo(3.45);
   });
 
   it('ignores values that arrive while nothing retains it', () => {
-    push(storage, topics.alphaVolt(0, 0), '3.40');
+    push(storage, topics.alphaVolt(0, 0), 3.4);
     retain();
     expect(alphaCell(0, 0).voltage).toBeUndefined();
   });

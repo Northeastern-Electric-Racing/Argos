@@ -106,12 +106,12 @@ export default class RtdsDebugCardComponent implements OnInit {
   }
 
   private setState(field: 'pinState' | 'soundingState' | 'reverseState' | 'errorState', value: DataValue): void {
-    const raw = Number(value.values[0]);
+    const raw = value.value;
     if (!Number.isNaN(raw)) this[field] = raw;
   }
 
   private setShutdown(value: DataValue): void {
-    const raw = Number(value.values[0]);
+    const raw = value.value;
     if (!Number.isNaN(raw)) this.shutdown = raw !== 0;
   }
 }

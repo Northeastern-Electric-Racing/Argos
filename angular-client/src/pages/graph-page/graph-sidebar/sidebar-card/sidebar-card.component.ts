@@ -35,7 +35,7 @@ export default class SidebarCardComponent implements OnInit {
       .get(this.topicName().slice(0, -1))
       .pipe(takeUntilDestroyed(this.destroyRef))
       .subscribe((value) => {
-        const displayValue = decimalPipe(value.values[0], 3).toFixed(3) + value.unit;
+        const displayValue = decimalPipe(value.value, 3).toFixed(3) + value.unit;
         this.dataValue.set(displayValue);
       });
   }

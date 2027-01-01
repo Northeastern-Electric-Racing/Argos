@@ -2,7 +2,7 @@ import { Injectable } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { BehaviorSubject, defer, finalize, interval, Observable, ReplaySubject, share, Subject } from 'rxjs';
 import { DataValue, TimerData, TimerStorageMap } from 'src/utils/socket.utils';
-import { RunLaps, Track } from 'src/utils/types.utils';
+import { Fix, RunLaps, Track } from 'src/utils/types.utils';
 
 /** How often topics nothing reads any more leave the list the server sends this client. */
 export const TOPIC_SWEEP_MS = 2500;
@@ -32,6 +32,8 @@ export default class Storage {
   private currentRunId = new BehaviorSubject<number | undefined>(undefined);
   private tracks = new BehaviorSubject<Track[]>([]);
   private liveLaps = new BehaviorSubject<RunLaps | undefined>(undefined);
+  /** The live run's GPS fixes, as scylla keeps them for its trace. */
+  private liveFixes = new Subject<Fix>();
 
   private resolution: number = 100;
 
@@ -132,6 +134,14 @@ export default class Storage {
 
   public setLiveLaps = (laps: RunLaps) => {
     this.liveLaps.next(laps);
+  };
+
+  public getLiveFixes = (): Observable<Fix> => {
+    return this.liveFixes;
+  };
+
+  public addLiveFix = (fix: Fix) => {
+    this.liveFixes.next(fix);
   };
 
   public setResolution = (resolution: number) => {

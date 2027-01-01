@@ -488,13 +488,13 @@ describe('LapsTableComponent', () => {
       const cells = () => [...liveRow().cells].slice(3);
 
       // none yet, then one over 5 s old, which a completed lap has none for either
-      storage.addValue(topics.stateOfCharge(), { values: ['0.6'], time: '44999', unit: '%' });
+      storage.addValue(topics.stateOfCharge(), { value: 0.6, time: '44999', unit: '%' });
       fixture.detectChanges();
 
       expect(cells()[2].textContent?.trim()).toBe('—');
       expect(cells()[2].title).toBe('No recent state of charge.');
 
-      storage.addValue(topics.stateOfCharge(), { values: ['0.594'], time: '45000', unit: '%' });
+      storage.addValue(topics.stateOfCharge(), { value: 0.594, time: '45000', unit: '%' });
       fixture.detectChanges();
 
       expect(cells().map((cell) => cell.lastChild?.textContent?.trim())).toEqual(['200', '14.4 kW', '59%', '35.4°', '1']);

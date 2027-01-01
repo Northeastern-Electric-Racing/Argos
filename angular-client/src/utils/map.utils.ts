@@ -1,6 +1,5 @@
 import { GeoJSONSource, LayerSpecification, Map as MapLibreMap, StyleSpecification } from 'maplibre-gl';
 import Theme from 'src/services/theme.service';
-import { DataValue } from './socket.utils';
 import { Coordinate, Fix, TimingLine, Track } from './types.utils';
 
 export const LINES = [
@@ -13,12 +12,6 @@ export const LINE_ENDS: (keyof TimingLine)[] = ['a', 'b'];
 const toLngLat = (point: Coordinate): [number, number] => [point.lon, point.lat];
 
 export const fromLngLat = ({ lng, lat }: { lng: number; lat: number }): Coordinate => ({ lat, lon: lng });
-
-export const toFix = (point: DataValue): Fix => ({
-  lat: parseFloat(point.values[0]),
-  lon: parseFloat(point.values[1]),
-  timeMs: Number(point.time)
-});
 
 // Fixes come 10 times a second. Any further apart than this, and the car's way between them is unknown: a straight line
 // across would cut a corner or the infield. scylla leaves a lap untimed for as long a gap (DROPOUT_MS), if the car also
@@ -148,37 +141,6 @@ const metresFrom = (point: Coordinate, origin: Coordinate) => [
 ];
 
 const distanceMetres = (point: Coordinate, origin: Coordinate) => Math.hypot(...metresFrom(point, origin));
-
-// Faster than the car goes, and how far a stopped car's GPS wanders between fixes
-const MAX_SPEED_M_PER_S = 40;
-const GPS_JITTER_M = 2;
-// A shift this far out of the car's reach from the trace's last fix is a GPS jump. A smaller one can last as long, and
-// skipping it whole would cost seconds of fixes to spare a few meters
-const JUMP_M = 10;
-// A fix this far ahead of the one before it has a bad clock, and would hold back every fix after it
-const MAX_TIME_JUMP_MS = 60_000;
-
-// How much further `to` is from `from` than the car could have come; negative if it could have
-const outOfReachM = (from: Fix, to: Fix) =>
-  distanceMetres(to, from) - (MAX_SPEED_M_PER_S * Math.max(to.timeMs - from.timeMs, 0)) / 1000;
-
-/**
- * Whether `fix` can follow `previous`, the last received. scylla drops a GPS jump by the same limits (its `LiveRun`),
- * so the live trace has the fixes that the laps are timed on, and that a reload would show
- */
-export const plausible = (previous: Fix, fix: Fix) =>
-  fix.timeMs - previous.timeMs <= MAX_TIME_JUMP_MS && outOfReachM(previous, fix) <= GPS_JITTER_M;
-
-/** Whether `fix` is a GPS jump away from the trace, whose last fix is `last` */
-export const isJump = (last: Fix, fix: Fix) => outOfReachM(last, fix) > JUMP_M;
-
-/**
- * Whether the trace, whose last fix is `last`, goes on to the newer `fix`: one that isn't in a GPS jump. In a jump that
- * lasts, `inJump`, each fix can follow the one before it. Past MISSING_GPS_MS the car may really be there, so the trace
- * goes on, with a gap.
- */
-export const continues = (last: Fix, fix: Fix, inJump: boolean) =>
-  !(inJump || isJump(last, fix)) || fix.timeMs - last.timeMs > MISSING_GPS_MS;
 
 /** Whether `point` is drawn within a few pixels of the cursor */
 const underCursor = (point: Coordinate, cursor: Coordinate, toScreen: ToScreen) => {

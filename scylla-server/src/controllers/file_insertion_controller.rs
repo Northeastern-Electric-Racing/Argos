@@ -10,7 +10,8 @@ use tokio::{fs, sync::mpsc};
 use tracing::{debug, info, trace, warn};
 
 use crate::{
-    ClientData, PoolHandle, error::ScyllaError, proto::playback_data, services::run_service,
+    ClientData, DataValue, PoolHandle, error::ScyllaError, proto::playback_data,
+    services::run_service,
 };
 
 use super::OutputDirectory;
@@ -54,6 +55,7 @@ pub async fn insert_logger_file(
             continue;
         };
         let mut count_bad_run = 0usize;
+        let mut count_no_value = 0usize;
         let mut insertable_data: Vec<ClientData> = Vec::new();
         {
             // this cannot be used across an await, hence scoped
@@ -62,12 +64,17 @@ pub async fn insert_logger_file(
                 match stream.read_message::<playback_data::PlaybackData>() {
                     Ok(f) => {
                         trace!("Decoded file msg: {}", f);
+                        // a message without a value is skipped and counted, rather than failing the whole file
+                        let Some(value) = f.data.map(DataValue::from) else {
+                            count_no_value += 1;
+                            continue;
+                        };
                         let f = if let Some(a) = run_rng.get(&f.time_us) {
                             ClientData {
                                 run_id: *a,
-                                name: f.topic.clone(),
+                                name: f.topic,
                                 unit: f.unit,
-                                values: f.values,
+                                value,
                                 timestamp: DateTime::from_timestamp_micros(f.time_us.cast_signed())
                                     .unwrap(),
                             }
@@ -89,6 +96,12 @@ pub async fn insert_logger_file(
             insertable_data.len(),
             count_bad_run
         );
+        if count_no_value > 0 {
+            warn!(
+                "Skipped {} points with no value; the file may not be in the typed format.",
+                count_no_value
+            );
+        }
         if let Err(err) = batcher.send(insertable_data).await {
             warn!("Error sending logger file insert data to batcher! {}", err);
         }

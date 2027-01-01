@@ -1,6 +1,6 @@
 use chrono::Utc;
-use scylla_server::ClientData;
 use scylla_server::rule_structs::*;
+use scylla_server::{ClientData, DataValue};
 use tokio::task::JoinSet;
 
 #[tokio::test]
@@ -12,14 +12,14 @@ async fn test_add_multiple_rules_same_client() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("test/topic2".to_string()),
         core::time::Duration::from_secs(30),
-        "b < 5".to_owned(),
+        "value < 5".to_owned(),
     );
 
     rule_manager.add_rule(client.clone(), rule1).await?;
@@ -39,7 +39,7 @@ async fn test_delete_rule_success() -> Result<(), RuleManagerError> {
         rule_id.clone(),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(client.clone(), rule).await?;
@@ -60,14 +60,14 @@ async fn test_delete_client_success() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("test/topic2".to_string()),
         core::time::Duration::from_secs(30),
-        "b < 5".to_owned(),
+        "value < 5".to_owned(),
     );
 
     rule_manager.add_rule(client.clone(), rule1).await?;
@@ -91,7 +91,7 @@ async fn test_handle_msg_rule_triggered() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(1),
-        "a > 10".to_owned(), // First value (a) should be > 10
+        "value > 10".to_owned(), // First value (a) should be > 10
     );
 
     rule_manager.add_rule(client.clone(), rule).await?;
@@ -100,7 +100,7 @@ async fn test_handle_msg_rule_triggered() -> Result<(), RuleManagerError> {
         run_id: 1,
         name: "test/topic".to_string(),
         unit: "test_unit".to_string(),
-        values: vec![15.0], // a = 15.0 > 10, should trigger
+        value: DataValue::Float(15.0), // 15.0 > 10, should trigger
         timestamp: Utc::now(),
     };
 
@@ -128,14 +128,14 @@ async fn test_handle_msg_multiple_clients_same_rule() -> Result<(), RuleManagerE
         RuleId("rule_1".to_string()),
         Topic("shared/topic".to_string()),
         core::time::Duration::from_millis(100),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("shared/topic".to_string()),
         core::time::Duration::from_millis(100),
-        "a > 5".to_owned(), // Different condition but same topic
+        "value > 5".to_owned(), // Different condition but same topic
     );
 
     rule_manager.add_rule(client1.clone(), rule1).await?;
@@ -145,7 +145,7 @@ async fn test_handle_msg_multiple_clients_same_rule() -> Result<(), RuleManagerE
         run_id: 1,
         name: "shared/topic".to_string(),
         unit: "test_unit".to_string(),
-        values: vec![15.0],
+        value: DataValue::Float(15.0),
         timestamp: Utc::now(),
     };
 
@@ -178,19 +178,19 @@ async fn test_get_client_rules_returns_only_subscribed_rules() -> Result<(), Rul
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     let rule_2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("topic/2".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 20".to_owned(),
+        "value > 20".to_owned(),
     );
     let rule_3 = Rule::new(
         RuleId("rule_3".to_string()),
         Topic("topic/3".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 30".to_owned(),
+        "value > 30".to_owned(),
     );
 
     rule_manager.add_rule(owner.clone(), rule_1).await?;
@@ -222,7 +222,7 @@ async fn test_get_client_rules_empty_for_missing_client() -> Result<(), RuleMana
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(owner, rule).await?;
@@ -261,7 +261,7 @@ async fn test_rule_manager_concurrent_add_rule() -> Result<(), RuleManagerError>
                     RuleId(format!("rule_{}", i)),
                     Topic(format!("topic/{}", i)),
                     core::time::Duration::from_secs(60),
-                    "a > 5".to_owned(),
+                    "value > 5".to_owned(),
                 );
 
                 rm.add_rule(client, rule).await.unwrap();
@@ -294,7 +294,7 @@ async fn test_rule_manager_concurrent_delete_rule() -> Result<(), RuleManagerErr
                     RuleId(format!("rule_{}", i)),
                     Topic(format!("topic/{}", i)),
                     core::time::Duration::from_secs(60),
-                    "a > 5".to_owned(),
+                    "value > 5".to_owned(),
                 );
 
                 rm.add_rule(client, rule).await.unwrap();
@@ -354,7 +354,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
                     RuleId(format!("topic_rule_{}_{}", topic_idx, rule_idx)),
                     Topic(format!("topic/{}", topic_idx)),
                     core::time::Duration::from_millis(50),
-                    format!("a > {}", rule_idx),
+                    format!("value > {}", rule_idx),
                 );
                 rm.add_rule(client.clone(), rule)
                     .await
@@ -396,7 +396,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
                     run_id: 1,
                     name: format!("topic/{}", topic_idx),
                     unit: "test".to_string(),
-                    values: vec![10.0], // Should trigger rules with threshold < 10
+                    value: DataValue::Float(10.0), // Should trigger rules with threshold < 10
                     timestamp: Utc::now(),
                 };
                 (topic_idx, rm.handle_msg(&client_data).await)
@@ -420,7 +420,7 @@ async fn test_concurrent_topic_index_stress() -> Result<(), RuleManagerError> {
                     run_id: 1,
                     name: format!("topic/{}", topic_idx),
                     unit: "test".to_string(),
-                    values: vec![10.0],
+                    value: DataValue::Float(10.0),
                     timestamp: Utc::now(),
                 };
                 rm.handle_msg(&client_data).await
@@ -456,7 +456,7 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
             RuleId(format!("high_freq_rule_{}", i)),
             Topic("high_freq/topic".to_string()),
             core::time::Duration::from_millis(50),
-            format!("a > {}", i * 10), // Thresholds: 0, 10, 20, 30, 40
+            format!("value > {}", i * 10), // Thresholds: 0, 10, 20, 30, 40
         );
         rule_manager.add_rule(client, rule).await?;
     }
@@ -481,7 +481,7 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
                         run_id: task_id as i32,
                         name: "high_freq/topic".to_string(),
                         unit: "test".to_string(),
-                        values: vec![value],
+                        value: DataValue::Float(value),
                         timestamp: Utc::now(),
                     };
 
@@ -534,7 +534,7 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
                     run_id: 999,
                     name: "high_freq/topic".to_string(),
                     unit: "test".to_string(),
-                    values: vec![value],
+                    value: DataValue::Float(value),
                     timestamp: Utc::now(),
                 };
 
@@ -573,7 +573,7 @@ async fn test_concurrent_high_frequency_messages() -> Result<(), RuleManagerErro
                 for (client_id, notification) in notifications {
                     assert!(client_id.0.starts_with("high_freq_client_"));
                     assert_eq!(notification.topic.0, "high_freq/topic");
-                    assert_eq!(notification.values, vec![value]);
+                    assert_eq!(notification.value, DataValue::Float(value));
                 }
             }
         }
@@ -596,7 +596,7 @@ async fn test_check_rule_exists() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(client, rule).await?;
@@ -607,7 +607,7 @@ async fn test_check_rule_exists() -> Result<(), RuleManagerError> {
                 RuleId("rule_1".to_string()),
                 Topic("test/topic".to_string()),
                 core::time::Duration::from_secs(60),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ))
             .await
     );
@@ -623,7 +623,7 @@ async fn test_check_duplicate_wrong_expr() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule_manager.add_rule(client, rule).await?;
     assert!(
@@ -632,7 +632,7 @@ async fn test_check_duplicate_wrong_expr() -> Result<(), RuleManagerError> {
                 RuleId("rule_1".to_string()),
                 Topic("test/topic".to_string()),
                 core::time::Duration::from_secs(60),
-                "a > 20".to_owned(),
+                "value > 20".to_owned(),
             ))
             .await
     );
@@ -648,7 +648,7 @@ async fn test_check_duplicate_wrong_topic() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule_manager.add_rule(client, rule).await?;
     assert!(
@@ -657,7 +657,7 @@ async fn test_check_duplicate_wrong_topic() -> Result<(), RuleManagerError> {
                 RuleId("rule_1".to_string()),
                 Topic("wrong/topic".to_string()),
                 core::time::Duration::from_secs(60),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ))
             .await
     );
@@ -674,7 +674,7 @@ async fn test_check_duplicate_empty_manager() {
                 RuleId("rule_1".to_string()),
                 Topic("test/topic".to_string()),
                 core::time::Duration::from_secs(60),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ))
             .await
     );
@@ -697,7 +697,7 @@ async fn test_edit_rule_preserves_subscriptions_concurrent() -> Result<(), RuleM
                     rid,
                     Topic("shared/topic".to_string()),
                     core::time::Duration::from_millis(100),
-                    "a > 10".to_owned(),
+                    "value > 10".to_owned(),
                 );
                 rm.add_rule(client, rule).await
             });
@@ -717,7 +717,7 @@ async fn test_edit_rule_preserves_subscriptions_concurrent() -> Result<(), RuleM
             let rm = rule_manager.clone();
             let rid = rule_id.clone();
             set.spawn(async move {
-                let new_expr = format!("a > {}", 10 + i);
+                let new_expr = format!("value > {}", 10 + i);
                 let new_debounce = core::time::Duration::from_millis(100 + i * 10);
                 rm.edit_rule(rid, new_expr, new_debounce, None).await
             });
@@ -757,8 +757,8 @@ async fn test_edit_rule_preserves_subscriptions_concurrent() -> Result<(), RuleM
     assert_eq!(final_rule.id, rule_id);
     assert_eq!(final_rule.topic.0, "shared/topic");
 
-    // Expression should match one of the edits (a > 10..29)
-    assert!(final_rule.expr.starts_with("a > "));
+    // Expression should match one of the edits (value > 10..29)
+    assert!(final_rule.expr.starts_with("value > "));
 
     Ok(())
 }
@@ -774,21 +774,21 @@ async fn test_subscribe_rules_success() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("topic/2".to_string()),
         core::time::Duration::from_secs(30),
-        "b < 5".to_owned(),
+        "value < 5".to_owned(),
     );
 
     let rule3 = Rule::new(
         RuleId("rule_3".to_string()),
         Topic("topic/3".to_string()),
         core::time::Duration::from_secs(45),
-        "c == 7".to_owned(),
+        "value == 7".to_owned(),
     );
 
     rule_manager.add_rule(client1.clone(), rule1).await?;
@@ -833,14 +833,14 @@ async fn test_unsubscribe_rules_success() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("topic/2".to_string()),
         core::time::Duration::from_secs(30),
-        "b < 5".to_owned(),
+        "value < 5".to_owned(),
     );
 
     rule_manager.add_rule(client1.clone(), rule1).await?;
@@ -852,7 +852,7 @@ async fn test_unsubscribe_rules_success() -> Result<(), RuleManagerError> {
                 RuleId("rule_1".to_string()),
                 Topic("topic/1".to_string()),
                 core::time::Duration::from_secs(60),
-                "a > 10".to_owned(),
+                "value > 10".to_owned(),
             ),
         )
         .await?;
@@ -883,14 +883,14 @@ async fn test_unsubscribe_rules_keeps_orphaned() -> Result<(), RuleManagerError>
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     let rule2 = Rule::new(
         RuleId("rule_2".to_string()),
         Topic("topic/2".to_string()),
         core::time::Duration::from_secs(30),
-        "b < 5".to_owned(),
+        "value < 5".to_owned(),
     );
 
     rule_manager.add_rule(client.clone(), rule1).await?;
@@ -956,7 +956,7 @@ async fn test_orphaned_rule_resubscription() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(client1.clone(), rule).await?;
@@ -978,7 +978,7 @@ async fn test_orphaned_rule_resubscription() -> Result<(), RuleManagerError> {
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(client2.clone(), rule_reuse).await?;
@@ -999,7 +999,7 @@ async fn test_subscribe_rules_nonexistent_rule() -> Result<(), RuleManagerError>
         RuleId("rule_1".to_string()),
         Topic("topic/1".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
 
     rule_manager.add_rule(client.clone(), rule).await?;
@@ -1050,7 +1050,7 @@ async fn test_subscribe_rules_concurrent() -> Result<(), RuleManagerError> {
             RuleId(format!("rule_{}", i)),
             Topic(format!("topic/{}", i)),
             core::time::Duration::from_secs(60),
-            "a > 5".to_owned(),
+            "value > 5".to_owned(),
         );
         rule_manager.add_rule(initial_client.clone(), rule).await?;
     }
@@ -1094,14 +1094,14 @@ async fn test_handle_msg_failing_rule_does_not_block_others_on_topic()
     let client = ClientId("test_client".to_string());
     let topic = "test/topic".to_string();
 
-    // `b` is undefined for a single-value topic, so these fail to evaluate on every message.
+    // Int division by zero passes validation (which tries a float) but fails to evaluate on an int topic.
     // Several of them, so the good rule is not the first one evaluated.
     for i in 0..5 {
         let broken = Rule::new(
             RuleId(format!("broken_{i}")),
             Topic(topic.clone()),
             core::time::Duration::from_secs(0),
-            format!("b > {i}"),
+            format!("value / 0 > {i}"),
         );
         rule_manager.add_rule(client.clone(), broken).await?;
     }
@@ -1109,7 +1109,7 @@ async fn test_handle_msg_failing_rule_does_not_block_others_on_topic()
         RuleId("good".to_string()),
         Topic(topic.clone()),
         core::time::Duration::from_secs(0),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule_manager.add_rule(client.clone(), good).await?;
 
@@ -1117,7 +1117,7 @@ async fn test_handle_msg_failing_rule_does_not_block_others_on_topic()
         run_id: 1,
         name: topic,
         unit: "test_unit".to_string(),
-        values: vec![15.0],
+        value: DataValue::Int(15),
         timestamp: Utc::now(),
     };
 
@@ -1143,11 +1143,12 @@ async fn test_add_rule_rejects_invalid_expressions() {
     let client = ClientId("test_client".to_string());
 
     for expr in [
-        "a >",        // does not parse
+        "value >",    // does not parse
         "",           // empty
-        "speed > 10", // values are named a-z, not by name
-        "a + 1",      // not a boolean
-        "a = 5",      // assignment
+        "speed > 10", // the value is `value`, not the topic's name
+        "a > 10",     // the old a-z letters
+        "value + 1",  // not a boolean
+        "value = 5",  // assignment
     ] {
         let result = rule_manager
             .add_rule(client.clone(), rule_with_expr("rule", expr))
@@ -1165,15 +1166,21 @@ async fn test_add_rule_accepts_valid_expressions() -> Result<(), RuleManagerErro
     let rule_manager = RuleManager::new();
     let client = ClientId("test_client".to_string());
 
-    for (i, expr) in ["a > 10", "a > 10 && b < 5", "(a - b) >= 2.5 || z == 0"]
-        .iter()
-        .enumerate()
+    for (i, expr) in [
+        "value > 10",
+        "value > 10 && value < 50",
+        "(value - 1) >= 2.5 || value == 0",
+        // int-only functions, for int data types such as bit fields
+        "bitand(value, 1) == 1",
+    ]
+    .iter()
+    .enumerate()
     {
         rule_manager
             .add_rule(client.clone(), rule_with_expr(&format!("rule_{i}"), expr))
             .await?;
     }
-    assert_eq!(rule_manager.get_all_rules().await.len(), 3);
+    assert_eq!(rule_manager.get_all_rules().await.len(), 4);
     Ok(())
 }
 
@@ -1182,13 +1189,13 @@ async fn test_edit_rule_rejects_invalid_expression_and_keeps_old() -> Result<(),
     let rule_manager = RuleManager::new();
     let client = ClientId("test_client".to_string());
     rule_manager
-        .add_rule(client, rule_with_expr("rule", "a > 10"))
+        .add_rule(client, rule_with_expr("rule", "value > 10"))
         .await?;
 
     let result = rule_manager
         .edit_rule(
             RuleId("rule".to_string()),
-            "a >".to_owned(),
+            "value >".to_owned(),
             core::time::Duration::from_secs(0),
             None,
         )
@@ -1200,7 +1207,7 @@ async fn test_edit_rule_rejects_invalid_expression_and_keeps_old() -> Result<(),
 
     let rules = rule_manager.get_all_rules().await;
     assert_eq!(rules.len(), 1);
-    assert_eq!(rules[0].expr, "a > 10");
+    assert_eq!(rules[0].expr, "value > 10");
     Ok(())
 }
 
@@ -1213,7 +1220,7 @@ async fn test_add_rule_sets_uploaded_by_from_client() -> Result<(), RuleManagerE
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     // a client-supplied uploader is overwritten by the requesting client
     rule.uploaded_by = Some("spoofed".to_owned());
@@ -1237,7 +1244,7 @@ async fn test_edit_rule_keeps_description_and_uploaded_by() -> Result<(), RuleMa
         rule_id.clone(),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule.description = Some("Pack overvoltage".to_owned());
     rule_manager.add_rule(client, rule).await?;
@@ -1245,14 +1252,14 @@ async fn test_edit_rule_keeps_description_and_uploaded_by() -> Result<(), RuleMa
     rule_manager
         .edit_rule(
             rule_id,
-            "a > 20".to_owned(),
+            "value > 20".to_owned(),
             core::time::Duration::from_secs(30),
             None,
         )
         .await?;
 
     let rules = rule_manager.get_all_rules().await;
-    assert_eq!(rules[0].expr, "a > 20");
+    assert_eq!(rules[0].expr, "value > 20");
     assert_eq!(rules[0].description.as_deref(), Some("Pack overvoltage"));
     assert_eq!(rules[0].uploaded_by.as_deref(), Some("uploader_client"));
     Ok(())
@@ -1268,7 +1275,7 @@ async fn test_edit_rule_updates_description() -> Result<(), RuleManagerError> {
         rule_id.clone(),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule.description = Some("Old".to_owned());
     rule_manager.add_rule(client, rule).await?;
@@ -1276,7 +1283,7 @@ async fn test_edit_rule_updates_description() -> Result<(), RuleManagerError> {
     rule_manager
         .edit_rule(
             rule_id,
-            "a > 10".to_owned(),
+            "value > 10".to_owned(),
             core::time::Duration::from_secs(60),
             Some("New".to_owned()),
         )
@@ -1298,7 +1305,7 @@ async fn test_edit_rule_empty_description_clears_it() -> Result<(), RuleManagerE
         rule_id.clone(),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule.description = Some("Old".to_owned());
     rule_manager.add_rule(client, rule).await?;
@@ -1306,7 +1313,7 @@ async fn test_edit_rule_empty_description_clears_it() -> Result<(), RuleManagerE
     rule_manager
         .edit_rule(
             rule_id,
-            "a > 10".to_owned(),
+            "value > 10".to_owned(),
             core::time::Duration::from_secs(60),
             Some(String::new()),
         )
@@ -1321,7 +1328,7 @@ async fn test_edit_rule_empty_description_clears_it() -> Result<(), RuleManagerE
 #[test]
 fn test_rule_json_ignores_incoming_uploaded_by() {
     let rule: Rule = serde_json::from_str(
-        r#"{"id":"r","topic":"t","debounce_time":5,"expr":"a > 1","description":"d","uploaded_by":"spoofed"}"#,
+        r#"{"id":"r","topic":"t","debounce_time":5,"expr":"value > 1","description":"d","uploaded_by":"spoofed"}"#,
     )
     .expect("rule should deserialize");
     assert_eq!(rule.description.as_deref(), Some("d"));
@@ -1329,7 +1336,7 @@ fn test_rule_json_ignores_incoming_uploaded_by() {
 
     // older clients omit description entirely
     let rule: Rule =
-        serde_json::from_str(r#"{"id":"r","topic":"t","debounce_time":5,"expr":"a > 1"}"#)
+        serde_json::from_str(r#"{"id":"r","topic":"t","debounce_time":5,"expr":"value > 1"}"#)
             .expect("rule without description should deserialize");
     assert_eq!(rule.description, None);
 }
@@ -1344,7 +1351,7 @@ async fn test_rules_response_includes_description_and_uploaded_by() -> Result<()
         RuleId("rule_1".to_string()),
         Topic("test/topic".to_string()),
         core::time::Duration::from_secs(60),
-        "a > 10".to_owned(),
+        "value > 10".to_owned(),
     );
     rule.description = Some("Pack overvoltage".to_owned());
     rule_manager.add_rule(client.clone(), rule).await?;
@@ -1357,4 +1364,29 @@ async fn test_rules_response_includes_description_and_uploaded_by() -> Result<()
     assert_eq!(client_rule["description"], "Pack overvoltage");
     assert_eq!(client_rule["uploaded_by"], "uploader_client");
     Ok(())
+}
+
+#[tokio::test]
+async fn rules_compare_int_values() {
+    // no debounce, so a matching value fires on its first tick
+    let rule = |expr: &str| {
+        Rule::new(
+            RuleId("int_rule".to_string()),
+            Topic("DTI/Fault/Fault_Code".to_string()),
+            core::time::Duration::ZERO,
+            expr.to_owned(),
+        )
+    };
+
+    assert_eq!(rule("value == 3").tick(DataValue::Int(3)), Some(true));
+    assert_eq!(rule("value == 3").tick(DataValue::Int(4)), Some(false));
+    // an int compares with a float literal too
+    assert_eq!(rule("value > 2.5").tick(DataValue::Int(3)), Some(true));
+    // and a float topic still compares as before
+    assert_eq!(rule("value > 10").tick(DataValue::Float(10.5)), Some(true));
+    // exactly, past where an f32 would round it
+    assert_eq!(
+        rule("value == 16777217").tick(DataValue::Int(16_777_217)),
+        Some(true)
+    );
 }

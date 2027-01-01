@@ -2,14 +2,14 @@ use std::cmp::Ordering;
 
 use serde::Serialize;
 
-use crate::ClientData;
+use crate::{ClientData, DataValue};
 
 /// The struct defining the data format sent to the client
 #[derive(Serialize, Debug)]
 pub struct PublicData {
     #[serde(rename = "time")]
     pub time_ms: i64,
-    pub values: Vec<f32>,
+    pub value: DataValue,
 }
 
 /// The response of the run data endpoint: the points of one data type in one run,
@@ -30,7 +30,7 @@ pub struct DownsamplingInfo {
     pub returned_count: u32,
 }
 
-// custom impls to avoid comparing values fields
+// custom impls to avoid comparing value fields
 impl Ord for PublicData {
     fn cmp(&self, other: &Self) -> Ordering {
         self.time_ms.cmp(&other.time_ms)
@@ -51,12 +51,15 @@ impl PartialEq for PublicData {
 
 impl Eq for PublicData {}
 
-/// convert the prisma type to the client type for JSON encoding
+/// convert the database type to the client type for JSON encoding.
+/// Panics on a row with no value, which the table's `data_one_value` check makes impossible.
 impl From<crate::models::Data> for PublicData {
-    fn from(value: crate::models::Data) -> Self {
+    fn from(data: crate::models::Data) -> Self {
         PublicData {
-            values: value.values.into_iter().flatten().collect(),
-            time_ms: chrono::DateTime::from_timestamp_micros(value.time)
+            value: data
+                .value()
+                .expect("data_one_value guarantees every row has exactly one value"),
+            time_ms: chrono::DateTime::from_timestamp_micros(data.time)
                 .unwrap()
                 .timestamp_millis(),
         }
@@ -68,7 +71,7 @@ impl From<ClientData> for PublicData {
     fn from(value: ClientData) -> Self {
         PublicData {
             time_ms: value.timestamp.timestamp_millis(),
-            values: value.values,
+            value: value.value,
         }
     }
 }

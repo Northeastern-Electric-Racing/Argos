@@ -35,7 +35,7 @@ export default class LiveValueStripComponent {
             const placeholder: LiveStripItem = { name: dt.name, shortName, value: '-', unit: dt.unit };
             return this.storage.get(dt.name).pipe(
               map((dv) => {
-                const num = dv?.values?.length ? decimalPipe(dv.values[0], 2) : NaN;
+                const num = dv ? decimalPipe(dv.value, 2) : NaN;
                 return {
                   name: dt.name,
                   shortName,

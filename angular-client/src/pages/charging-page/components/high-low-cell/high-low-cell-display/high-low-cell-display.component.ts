@@ -38,16 +38,16 @@ export default class HighLowCellDisplayComponent implements OnInit {
     {
       topic: topics.lowVoltsValue(),
       onValue: (value) => {
-        this.lowCellVoltage = decimalPipe(value.values[0], 3);
-        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
+        this.lowCellVoltage = decimalPipe(value.value, 3);
+        this.delta = decimalPipe(this.highCellVoltage - this.lowCellVoltage, 3);
         this.lowVoltsData.push({ x: +value.time, y: this.lowCellVoltage });
       }
     },
     {
       topic: topics.highVoltsValue(),
       onValue: (value) => {
-        this.highCellVoltage = decimalPipe(value.values[0], 3);
-        this.delta = decimalPipe((this.highCellVoltage - this.lowCellVoltage).toFixed(3), 3);
+        this.highCellVoltage = decimalPipe(value.value, 3);
+        this.delta = decimalPipe(this.highCellVoltage - this.lowCellVoltage, 3);
         this.highVoltsData.push({ x: +value.time, y: this.highCellVoltage });
       }
     }

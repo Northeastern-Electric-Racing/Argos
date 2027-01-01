@@ -1,7 +1,7 @@
 use crate::{
-    ClientData, Database,
+    ClientData, DataValue, Database,
     controllers::data_controller::Timing,
-    models::{Data, DataInsert},
+    models::Data,
     schema::data::dsl::{data, dataTypeName, runId, time},
 };
 use diesel::prelude::*;
@@ -58,7 +58,7 @@ pub async fn add_data(
     client_data: ClientData,
 ) -> Result<Data, diesel::result::Error> {
     diesel::insert_into(data)
-        .values(Into::<DataInsert>::into(client_data))
+        .values(Data::from(client_data))
         .get_result(db)
         .await
 }
@@ -71,8 +71,8 @@ pub async fn add_many(
         .values(
             client_data
                 .into_iter()
-                .map(Into::<DataInsert>::into)
-                .collect::<Vec<DataInsert>>(),
+                .map(Data::from)
+                .collect::<Vec<Data>>(),
         )
         .on_conflict_do_nothing()
         .execute(db)
@@ -112,31 +112,56 @@ pub async fn get_mean_downsampled_data_by_run_id(
         let sum_time: i128 = chunk.iter().map(|d| i128::from(d.time)).sum();
         let mean_time: i64 = (sum_time / chunk.len() as i128) as i64;
 
-        let min_values_len = chunk.iter().map(|d| d.values.len()).min().unwrap_or(0);
-        let mut sum_values: Vec<f32> = vec![0.0; min_values_len];
-        for d in chunk {
-            for (i, &v) in d.values.iter().take(min_values_len).enumerate() {
-                if let Some(value) = v {
-                    sum_values[i] += value;
-                } else {
-                    warn!("Encountered None value while downsampling data!");
-                }
-            }
-        }
-        let mean_values: Vec<Option<f32>> = sum_values
-            .iter()
-            .map(|&sum| Some(sum / chunk.len() as f32))
-            .collect();
+        let Some(mean) = mean_value(chunk) else {
+            warn!("Encountered a chunk with no values while downsampling data!");
+            continue;
+        };
+        let (float_value, int_value) = mean.into_columns();
 
         out.push(Data {
             runId: run_id,
             dataTypeName: type_name.clone(),
             time: mean_time,
-            values: mean_values,
+            float_value,
+            int_value,
         });
     }
 
     Ok(out)
+}
+
+/// The mean of a chunk's values, or `None` if it has none.
+/// An all-int chunk gives an int, rounded with halves up, so int data types stay ints when downsampled;
+/// any float in the chunk makes the mean a float.
+fn mean_value(chunk: &[Data]) -> Option<DataValue> {
+    let values: Vec<DataValue> = chunk.iter().filter_map(Data::value).collect();
+    if values.is_empty() {
+        return None;
+    }
+    let ints: Option<Vec<i32>> = values
+        .iter()
+        .map(|value| match value {
+            DataValue::Int(i) => Some(*i),
+            DataValue::Float(_) => None,
+        })
+        .collect();
+    Some(match ints {
+        Some(ints) => DataValue::Int(rounded_int_mean(&ints)),
+        None => DataValue::Float(
+            values.iter().map(|value| value.as_f32()).sum::<f32>() / values.len() as f32,
+        ),
+    })
+}
+
+/// The mean of a non-empty slice of ints, rounded with halves up.
+/// Summed as an `i64`, so it is exact where an `f32` sum would round large ints.
+fn rounded_int_mean(ints: &[i32]) -> i32 {
+    let sum: i64 = ints.iter().copied().map(i64::from).sum();
+    let count =
+        i64::try_from(ints.len()).expect("a chunk fits in memory, so its length fits an i64");
+    let rounded = sum.div_euclid(count) + i64::from(2 * sum.rem_euclid(count) >= count);
+    // a mean of i32s is within i32's range, and rounding up past the largest one needs a remainder it cannot have
+    i32::try_from(rounded).expect("the mean of i32s is an i32")
 }
 
 /// Calculate the total number of data points for a run and data type
@@ -207,4 +232,26 @@ pub async fn get_data_by_run_id_with_auto_downsampling(
         )
         .await?,
     ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_int_mean_rounds_halves_up() {
+        assert_eq!(rounded_int_mean(&[1, 2]), 2);
+        assert_eq!(rounded_int_mean(&[4, 8]), 6);
+        assert_eq!(rounded_int_mean(&[1, 1, 2]), 1);
+        assert_eq!(rounded_int_mean(&[-1, -2]), -1);
+        assert_eq!(rounded_int_mean(&[-1, -1, -2]), -1);
+    }
+
+    #[test]
+    fn an_int_mean_is_exact_past_f32_precision() {
+        // an f32 holds integers exactly only up to 2^24
+        assert_eq!(rounded_int_mean(&[16_777_217, 16_777_219]), 16_777_218);
+        assert_eq!(rounded_int_mean(&[i32::MAX, i32::MAX]), i32::MAX);
+        assert_eq!(rounded_int_mean(&[i32::MIN, i32::MIN]), i32::MIN);
+    }
 }
