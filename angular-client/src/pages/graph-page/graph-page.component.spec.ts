@@ -11,7 +11,11 @@ import { TopicSelectionService } from 'src/services/topic-selection.service';
 import { fakeViewport } from 'src/ui/layout/viewport.testing';
 import { QueryResponse } from 'src/utils/api.utils';
 import { DataType, Run } from 'src/utils/types.utils';
+import { FeatureOptionsService } from 'src/services/feature-options.service';
 import GraphPageComponent from './graph-page.component';
+import { encodeGraphToFit } from './save-graph/graph-link.utils';
+import { SAVE_GRAPH } from './save-graph/save-graph.feature';
+import { SavedGraph, savedGraphToJson } from './save-graph/saved-graph.utils';
 import GraphSidebarDesktopComponent from './graph-sidebar/graph-sidebar-desktop/graph-sidebar-desktop.component';
 
 describe('GraphPageComponent — URL/topic-selection sync', () => {
@@ -26,6 +30,7 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
 
   let dataTypesData: BehaviorSubject<DataType[] | null>;
   let queryParamMap: BehaviorSubject<ParamMap>;
+  let fragment: BehaviorSubject<string | null>;
   let viewport: ReturnType<typeof fakeViewport>;
 
   beforeEach(async () => {
@@ -56,8 +61,10 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     };
 
     queryParamMap = new BehaviorSubject<ParamMap>(convertToParamMap({}));
+    fragment = new BehaviorSubject<string | null>(null);
     const routeMock = {
       queryParamMap: queryParamMap.asObservable(),
+      fragment,
       snapshot: {
         get queryParamMap() {
           return queryParamMap.value;
@@ -135,6 +142,106 @@ describe('GraphPageComponent — URL/topic-selection sync', () => {
     fixture.detectChanges();
     await fixture.whenStable();
   }
+
+  describe('opening a saved graph', () => {
+    const SAVED: SavedGraph = {
+      source: 'Run #3',
+      multipleYAxes: true,
+      yMin: -1,
+      yMax: 9,
+      // A topic with two values, and one this server doesn't know
+      series: [
+        { topic: dataTypeC.name, index: 0, points: [{ x: 1000, y: 400 }] },
+        { topic: 'Old/Topic', index: 0, points: [{ x: 1000, y: 4 }] },
+        { topic: dataTypeC.name, index: 1, points: [{ x: 1500, y: 3.9 }] }
+      ]
+    };
+    const DRAWN = [
+      { label: dataTypeC.name, data: [[{ x: 1000, y: 400 }], [{ x: 1500, y: 3.9 }]] },
+      { label: 'Old/Topic', data: [[{ x: 1000, y: 4 }]] }
+    ];
+
+    const page = () => fixture.componentInstance;
+    const drawn = () => page().selectedDataTypeValuesSubject.map(({ label, updates }) => ({ label, data: updates.value }));
+    const opened = () => vi.waitFor(() => expect(page().rightHeader).toBe('Saved: Run #3'));
+    const pickFile = (name: string, content: BlobPart) => {
+      const input: HTMLInputElement = fixture.nativeElement.querySelector('input[type=file]');
+      Object.defineProperty(input, 'files', { value: [new File([content], name)], configurable: true });
+      input.dispatchEvent(new Event('change'));
+    };
+
+    it('draws a file in place of the selected topics, in the view it was saved with', async () => {
+      topicService.setSelectedDataTypes([dataTypeA]);
+      await mountLoaded();
+      pickFile('run-3.json', savedGraphToJson(SAVED));
+      await opened();
+
+      expect(drawn()).toEqual(DRAWN);
+      expect(page().realTime).toBe(false);
+      expect([page().showMultiYaxis, page().graphConfig.yMin, page().graphConfig.yMax]).toEqual([true, -1, 9]);
+      expect(topicService.getSelectedDataTypes().value).toEqual([dataTypeC, { name: 'Old/Topic', unit: '' }]);
+    });
+
+    it('draws a link, and takes it off the URL', async () => {
+      const { encoded } = await encodeGraphToFit(SAVED, 32_000);
+      await mountLoaded();
+      fragment.next(`graph=${encoded}`);
+      await opened();
+
+      expect(drawn()).toEqual(DRAWN);
+      expect(routerNavigate).toHaveBeenCalledWith([], expect.objectContaining({ replaceUrl: true, fragment: undefined }));
+    });
+
+    it('draws a link with every way to save switched off: flags hide ways to save, not saved graphs', async () => {
+      const features = TestBed.inject(FeatureOptionsService);
+      (['link', 'file', 'scylla-server', 'png'] as const).forEach((option) => features.set(SAVE_GRAPH, option, false));
+      const { encoded } = await encodeGraphToFit(SAVED, 32_000);
+      await mountLoaded();
+      fragment.next(`graph=${encoded}`);
+      await opened();
+      localStorage.clear();
+    });
+
+    it('draws a graph kept on scylla-server from its link', async () => {
+      const answer = JSON.stringify({ id: 7, graph: JSON.parse(savedGraphToJson(SAVED)) });
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(answer));
+      await mountLoaded();
+      fragment.next('graph-id=7');
+      await opened();
+
+      expect(fetchMock.mock.lastCall![0]).toMatch(/\/graphs\/7$/);
+      expect(drawn()).toEqual(DRAWN);
+    });
+
+    it('goes back to live values for Realtime', async () => {
+      await mountLoaded();
+      pickFile('run-3.json', savedGraphToJson(SAVED));
+      await opened();
+      page().onSetRealtime();
+
+      expect(page().rightHeader).toBe('Real Time');
+      expect(drawn()).toEqual([
+        { label: dataTypeC.name, data: [] },
+        { label: 'Old/Topic', data: [] }
+      ]);
+    });
+
+    it.each([
+      [
+        'a file that is not a graph',
+        () => pickFile('preset.json', '{}'),
+        'This is not a saved Argos graph, or it is damaged.'
+      ],
+      ['a picture with no graph in it', () => pickFile('cat.png', 'meow'), 'This picture has no graph in it.'],
+      ['a broken link', () => fragment.next('graph=abc'), 'This graph link is broken or incomplete.']
+    ])('says why for %s, and leaves the page as it was', async (_what, open, detail) => {
+      const toast = vi.spyOn(TestBed.inject(ToastService), 'add');
+      await mountLoaded();
+      open();
+      await vi.waitFor(() => expect(toast).toHaveBeenCalledWith(expect.objectContaining({ severity: 'error', detail })));
+      expect(page().rightHeader).toBe('Real Time');
+    });
+  });
 
   it('clears service and topics URL param when selection is explicitly cleared', () => {
     topicService.setSelectedDataTypes([dataTypeA]);
@@ -277,6 +384,7 @@ describe('GraphPageComponent — mobile nav toggle', () => {
       query: <T>() => neverLoads as unknown as QueryResponse<T>
     };
     const routeMock = {
+      fragment: new BehaviorSubject(null),
       queryParamMap: new BehaviorSubject<ParamMap>(convertToParamMap({})).asObservable(),
       snapshot: { queryParamMap: convertToParamMap({}) }
     };
