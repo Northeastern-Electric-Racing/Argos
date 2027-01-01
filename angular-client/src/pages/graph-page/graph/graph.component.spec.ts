@@ -1,11 +1,16 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
-import { BehaviorSubject } from 'rxjs';
+import { BehaviorSubject, Subject } from 'rxjs';
 import { Chart } from 'chart.js';
 import { BaseChartDirective } from 'ng2-charts';
 import { By } from '@angular/platform-browser';
+import { FeatureFlagService } from 'src/services/feature-flag.service';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
+import { decodeGraphSnapshot, fromWire, GraphSnapshot } from 'src/utils/graph-snapshot.utils';
 import CustomGraphComponent from './graph.component';
 import { formatTooltipDate, formatTooltipTime, nearestIndex } from './graph-chart.utils';
 import { GraphData, ObservableGraphInfo } from 'src/utils/types.utils';
+import { readEmbeddedGraph } from './graph-image.utils';
+import { GraphToSave } from '../save-graph-dialog/save-graph-dialog.component';
 
 type GraphConfig = ReturnType<CustomGraphComponent['graphConfig']>;
 
@@ -348,16 +353,99 @@ describe('CustomGraphComponent (Chart.js)', () => {
     expect(c.scales['x'].max - c.scales['x'].min).toBe(40_000);
   });
 
-  it('saves the chart as a PNG from the toolbar', async () => {
-    await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])] });
-    const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
+  /** Catches what the page downloads: each file's name and content. */
+  function catchDownloads(): { name: string; blob: Blob }[] {
+    const files: { name: string; blob: Blob }[] = [];
+    let blob: Blob;
+    vi.stubGlobal(
+      'URL',
+      class extends URL {
+        static override createObjectURL = (made: Blob) => ((blob = made), 'blob:graph');
+        static override revokeObjectURL = vi.fn();
+      }
+    );
+    vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+      files.push({ name: this.download, blob });
+    });
+    return files;
+  }
+
+  /** Two topics, the second with two values, its first hidden from the legend; and what a save of them holds. */
+  async function renderToSave() {
+    const c = await render({
+      valuesSubject: [
+        topic('V', [{ x: 1000, y: 1 }]),
+        { label: 'I', updates: new BehaviorSubject<GraphData[][]>([[{ x: 2000, y: 5 }], [{ x: 2500, y: 6 }]]) }
+      ],
+      title: 'Run #12'
+    });
+    c.setDatasetVisibility(1, false);
+    c.update('none');
+  }
+  const SAVED: GraphSnapshot = {
+    title: 'Run #12',
+    savedAt: expect.any(Number),
+    series: [
+      { topic: 'V', index: 0, points: [{ x: 1000, y: 1 }] },
+      { topic: 'I', index: 1, points: [{ x: 2500, y: 6 }] }
+    ]
+  };
+
+  it('saves the chart as a PNG that carries the series shown, from the toolbar', async () => {
+    await renderToSave();
+    // A real (1 x 1) PNG in place of the canvas mock's placeholder image
+    const png = Uint8Array.from(
+      atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=='),
+      (c) => c.charCodeAt(0)
+    );
+    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation((callback) =>
+      callback(new Blob([png], { type: 'image/png' }))
+    );
+    const files = catchDownloads();
 
     toolbarButton('Save PNG').click();
 
-    expect(download).toHaveBeenCalledTimes(1);
-    const saved = download.mock.contexts.at(-1) as unknown as HTMLAnchorElement;
-    expect(saved.download).toMatch(/\.png$/);
-    expect(saved.href).toMatch(/^data:image\/png/);
+    await vi.waitFor(() => expect(files).toHaveLength(1));
+    expect(files[0].name).toMatch(/\.png$/);
+    expect(files[0].blob.type).toBe('image/png');
+    const embedded = readEmbeddedGraph(new Uint8Array(await files[0].blob.arrayBuffer()));
+    expect(await decodeGraphSnapshot(embedded!)).toEqual(SAVED);
+  });
+
+  it('leaves Save PNG off the toolbar while the PNG option is off, and nothing else', async () => {
+    localStorage.clear();
+    await render({ valuesSubject: [topic('V', [{ x: 0, y: 1 }])] });
+
+    TestBed.inject(FeatureFlagService).turnOff('save-graph-png');
+    await settle();
+    expect(toolbarButton('Save PNG')).toBeUndefined();
+    expect(toolbarButton('Save CSV')).toBeDefined();
+
+    TestBed.inject(FeatureFlagService).turnOn('save-graph-png');
+    await settle();
+    expect(toolbarButton('Save PNG').disabled).toBe(false);
+  });
+
+  it('hands the dialog the graph to save, and passes on a saved graph it opens', async () => {
+    await renderToSave();
+    const files = catchDownloads();
+    const closed = new Subject<GraphSnapshot | undefined>();
+    const open = vi
+      .spyOn(TestBed.inject(UiDialogService), 'open')
+      .mockReturnValue({ closed } as unknown as ReturnType<UiDialogService['open']>);
+    const opened: GraphSnapshot[] = [];
+    fixture.componentInstance.savedGraphOpened.subscribe((graph) => opened.push(graph));
+
+    toolbarButton('Save / Open').click();
+    const graph = open.mock.calls[0][1]!.data as GraphToSave;
+    graph.saveFile();
+    closed.next(SAVED);
+
+    expect(graph.hasData()).toBe(true);
+    expect(graph.snapshot()).toEqual(SAVED);
+    expect(files[0].name).toMatch(/\.json$/);
+    expect(fromWire(JSON.parse(await files[0].blob.text()))).toEqual(SAVED);
+    expect(opened).toEqual([SAVED]);
   });
 
   it('downloads the series shown as CSV from the toolbar, leaving out those hidden from the legend', async () => {

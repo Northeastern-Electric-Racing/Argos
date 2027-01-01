@@ -1,0 +1,78 @@
+<div class="flex flex-col gap-3 font-sans text-fg">
+  <input #fileInput type="file" class="hidden" aria-hidden="true" (change)="onFilePicked($event)" />
+
+  @if (shown().length > 0) {
+    <p class="m-0 text-ctrl-sm text-fg-muted">
+      @if (choosing()) {
+        Switch off the ways to save you don't use. This browser remembers.
+      } @else if (graph.hasData()) {
+        Saves the lines on the graph now, with their data.
+      } @else {
+        Select a topic to have a graph to save, or open a saved one.
+      }
+    </p>
+  }
+
+  <ul class="m-0 flex list-none flex-col p-0" role="list">
+    @for (option of shown(); track option.flag) {
+      <li class="flex flex-col gap-2 border-t border-solid border-border py-3">
+        <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-2">
+          <ui-icon [name]="option.icon" class="text-fg-muted" />
+          <div class="min-w-0 flex-[1_1_200px]">
+            <h3 class="m-0 text-base font-semibold">{{ option.name }}</h3>
+            <p class="m-0 text-ctrl-sm text-fg-muted">{{ option.detail }}</p>
+          </div>
+          @if (choosing()) {
+            <ui-switch
+              [ariaLabel]="option.name"
+              [checked]="flags.isOn(option.flag)"
+              (checkedChange)="$event ? flags.turnOn(option.flag) : flags.turnOff(option.flag)"
+            />
+          } @else {
+            @switch (option.flag) {
+              @case ('save-graph-link') {
+                <button uiButton type="button" [disabled]="!graph.hasData()" (click)="copyLink()">Copy Link</button>
+              }
+              @case ('save-graph-file') {
+                <button uiButton variant="neutral" type="button" (click)="pickFile('.json')">Open File</button>
+                <button uiButton type="button" [disabled]="!graph.hasData()" (click)="graph.saveFile()">Save File</button>
+              }
+              @case ('save-graph-png') {
+                <button uiButton variant="neutral" type="button" (click)="pickFile('.png')">Open PNG</button>
+                <button uiButton type="button" [disabled]="!graph.hasData()" (click)="graph.savePng()">Save PNG</button>
+              }
+            }
+          }
+        </div>
+        @if (!choosing()) {
+          @if (option.flag === 'save-graph-link' && linkToCopy(); as link) {
+            <!-- Where the clipboard failed (plain HTTP has none): the link, selected, to copy by hand -->
+            <div class="flex items-center gap-2">
+              <label uiLabel for="graph-link-to-copy">Copy this link</label>
+              <input #linkField uiInput id="graph-link-to-copy" class="min-w-0 flex-auto" readonly [value]="link" />
+            </div>
+          }
+          @if (option.flag === 'save-graph-server') {
+            <server-graphs [graph]="graph" (opened)="open($event)" />
+          }
+        }
+      </li>
+    } @empty {
+      <li class="rounded-md border border-dashed border-border px-3 py-6 text-center">
+        <p class="m-0 mb-1">Every way to save a graph is switched off</p>
+        <p class="m-0 text-ctrl-sm text-fg-muted">Choose Options switches them back on</p>
+      </li>
+    }
+  </ul>
+
+  <div class="flex items-center justify-between gap-3 border-t border-solid border-border pt-3">
+    <p class="m-0 text-ctrl-sm text-fg-muted">
+      @if (offCount() > 0) {
+        {{ offCount() }} {{ offCount() === 1 ? 'option' : 'options' }} switched off
+      }
+    </p>
+    <button uiButton variant="neutral" type="button" (click)="choosing.set(!choosing())">
+      {{ choosing() ? 'Done' : 'Choose Options' }}
+    </button>
+  </div>
+</div>

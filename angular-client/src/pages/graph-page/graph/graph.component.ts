@@ -3,6 +3,7 @@ import {
   effect,
   input,
   OnDestroy,
+  output,
   ChangeDetectionStrategy,
   untracked,
   inject,
@@ -12,7 +13,7 @@ import {
   afterNextRender
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { Subject, takeUntil } from 'rxjs';
+import { Subject, take, takeUntil } from 'rxjs';
 import {
   Chart,
   Decimation,
@@ -27,7 +28,10 @@ import {
 import zoomPlugin from 'chartjs-plugin-zoom';
 import { BaseChartDirective, provideCharts } from 'ng2-charts';
 import { ButtonComponent } from 'src/components/argos-button/argos-button.component';
+import { FeatureFlagService } from 'src/services/feature-flag.service';
+import { UiDialogService } from 'src/ui/dialog/dialog.service';
 import { binarySearchInsertIndex } from 'src/utils/array.utils';
+import { encodeGraphSnapshot, GraphSnapshot, toWire } from 'src/utils/graph-snapshot.utils';
 import { GraphData, GraphInfo, ObservableGraphInfo } from 'src/utils/types.utils';
 import {
   buildBaseOptions,
@@ -41,19 +45,24 @@ import {
   SeriesDataset,
   yAxisIdFor
 } from './graph-chart.utils';
+import { embedGraph } from './graph-image.utils';
+import { GraphToSave, SaveGraphDialogComponent } from '../save-graph-dialog/save-graph-dialog.component';
 
 // The uPlot-style hover: every series at the cursor's time, in a tooltip beside the cursor (see chartOptions)
 Interaction.modes.nearestPerSeries = nearestPerSeries;
 Tooltip.positioners.cursor = cursorPositioner;
 
-/** Saves a URL's content as argos-graph-<time>.<extension>. */
-function download(href: string, extension: string): void {
+/** Saves the blob as argos-graph-<time>.<extension>. */
+function download(blob: Blob, extension: string): void {
+  const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.href = href;
+  link.href = url;
   // Joined rather than a template literal: tw-lint reads "graph-${" as a built h-* class
   const time = new Date().toISOString().replace(/[:.]/g, '-');
   link.download = 'argos-graph-' + time + '.' + extension;
   link.click();
+  // Released once the click has handed the file to the browser's download
+  setTimeout(() => URL.revokeObjectURL(url));
 }
 
 @Component({
@@ -72,6 +81,8 @@ function download(href: string, extension: string): void {
 })
 export default class CustomGraphComponent implements OnDestroy {
   private destroyRef = inject(DestroyRef);
+  private dialogService = inject(UiDialogService);
+  protected flags = inject(FeatureFlagService);
   /** Emits when the topics change, ending the subscriptions made for the previous ones. */
   private valuesChange$ = new Subject<void>();
   private chartDirective = viewChild<BaseChartDirective<'line', GraphData[]>>(BaseChartDirective);
@@ -88,6 +99,10 @@ export default class CustomGraphComponent implements OnDestroy {
     timeRangeMs: number;
   }>();
   range = input<number | undefined>(undefined);
+  /** What a saved graph is called, such as the Run it shows. */
+  title = input<string>('');
+  /** A saved graph the user opened from the dialog, for the page to show. */
+  savedGraphOpened = output<GraphSnapshot>();
 
   /** True once the user zooms or pans; live windowing pauses until they reset. */
   readonly zoomed = signal(false);
@@ -298,21 +313,54 @@ export default class CustomGraphComponent implements OnDestroy {
     this.chart?.zoom({ x: factor }, 'none');
   }
 
-  /** Downloads the series shown (not hidden from the legend) as CSV, at full resolution, not the decimated points drawn. */
-  saveCsv = () => {
+  /** The series shown (not hidden from the legend), at full resolution, not the decimated points drawn. */
+  private shownSeries(): Map<string, GraphData[]> {
     const { chart } = this;
     // Datasets follow the data's order; a series added since the last frame has none yet, and isn't hidden
-    const shown = new Map(
+    return new Map(
       Array.from(this.data).filter((_, i) => !chart || i >= chart.data.datasets.length || chart.isDatasetVisible(i))
     );
-    const url = URL.createObjectURL(new Blob([buildCsv(shown)], { type: 'text/csv' }));
-    download(url, 'csv');
-    // Released once the click has handed the file to the browser's download
-    setTimeout(() => URL.revokeObjectURL(url));
+  }
+
+  /** The series shown, as saved. */
+  private snapshot = (): GraphSnapshot => ({
+    title: this.title(),
+    savedAt: Date.now(),
+    // Keyed as graphInfoCallback keys them: "<topic> <value index>"
+    series: Array.from(this.shownSeries(), ([key, points]) => {
+      const split = key.lastIndexOf(' ');
+      return { topic: key.slice(0, split), index: Number(key.slice(split + 1)), points };
+    })
+  });
+
+  /** Opens the dialog with every way to save the graph that the user has on, and to open a saved one. */
+  openSaveDialog = () => {
+    const data: GraphToSave = {
+      hasData: this.hasData,
+      snapshot: this.snapshot,
+      saveFile: this.saveFile,
+      savePng: this.savePng
+    };
+    this.dialogService
+      .open<GraphSnapshot>(SaveGraphDialogComponent, { header: 'Save or Open a Graph', width: '560px', data })
+      .closed.pipe(take(1), takeUntilDestroyed(this.destroyRef))
+      .subscribe((graph) => {
+        if (graph) this.savedGraphOpened.emit(graph);
+      });
   };
 
-  /** Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). */
-  savePng = () => {
+  /** Downloads the series shown as CSV. */
+  saveCsv = () => download(new Blob([buildCsv(this.shownSeries())], { type: 'text/csv' }), 'csv');
+
+  /** Downloads the series shown as a file the dialog can open again. */
+  private saveFile = () =>
+    download(new Blob([JSON.stringify(toWire(this.snapshot()))], { type: 'application/json' }), 'json');
+
+  /**
+   * Downloads the chart as a PNG, on the page's background (the canvas itself is transparent). It carries the series
+   * shown too, so the dialog can open it again as a graph.
+   */
+  savePng = async () => {
     const { chart } = this;
     if (!chart) return;
     const image = document.createElement('canvas');
@@ -322,7 +370,10 @@ export default class CustomGraphComponent implements OnDestroy {
     context.fillStyle = getComputedStyle(document.body).backgroundColor;
     context.fillRect(0, 0, image.width, image.height);
     context.drawImage(chart.canvas, 0, 0);
-    download(image.toDataURL('image/png'), 'png');
+    const encoded = await encodeGraphSnapshot(this.snapshot());
+    const png = await new Promise<Blob | null>((resolve) => image.toBlob(resolve, 'image/png'));
+    if (png)
+      download(new Blob([embedGraph(new Uint8Array(await png.arrayBuffer()), encoded)], { type: 'image/png' }), 'png');
   };
 
   resetRange() {
